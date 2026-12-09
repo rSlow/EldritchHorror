@@ -1,0 +1,5 @@
+.app-container {
+  background-color: $color-primary; // Переменная доступна без импорта!
+  font-family: $font-main;
+  padding: 20px;
+}

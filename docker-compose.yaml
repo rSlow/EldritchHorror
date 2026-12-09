@@ -1,0 +1,70 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Утилитарный контейнер: делает миграции и собирает статику
+  backend-init:
+    build:
+      context: ./backend
+    profiles: ["prod", "init"]
+    env_file:
+      - .env
+    environment:
+      - POSTGRES_HOST=db
+    volumes:
+      - ./data/staticfiles:/app/src/backend/staticfiles
+      - ./data/media:/app/src/backend/media
+    depends_on:
+      db:
+        condition: service_healthy
+    # Переопределяем CMD из Dockerfile
+    command: >
+      sh -c "python src/backend/manage.py migrate --noinput &&
+             python src/backend/manage.py collectstatic --noinput"
+
+  # Основной бэкенд
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    profiles: ["prod"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - .env
+    environment:
+      - POSTGRES_HOST=db
+    volumes:
+      - ./data/staticfiles:/app/src/backend/staticfiles
+      - ./data/media:/app/src/backend/media
+    depends_on:
+      db:
+        condition: service_healthy
+      backend-init:
+        condition: service_completed_successfully # Ждем, пока backend-init успешно завершится
+
+  # Фронтенд
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    profiles: ["prod"]
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
