@@ -103,6 +103,15 @@ class Card(models.Model):
 class Game(models.Model):
     """Партия / комната.
 
+    Жизненный цикл статусов:
+        lobby -> in_progress <-> paused -> finished
+
+    - lobby: набор игроков, выбор сыщиков/Древнего/дополнений/мифов.
+    - in_progress: идёт игра.
+    - paused: хост поставил на паузу; игроки могут отключаться/возвращаться,
+      новые войти не могут; продолжить можно, когда все вернулись.
+    - finished: партия завершена (победой или поражением).
+
     Полное игровое состояние (колоды, позиции, счётчики и т.п.) хранится
     в JSON-поле `state`, чтобы партию можно было поставить на паузу и
     продолжить позже (в т.ч. после перезапуска сервера).
@@ -154,7 +163,8 @@ class Game(models.Model):
     # Конфигурация колоды мифов: этап -> цвет -> {easy, normal, hard}
     mythos_config = models.JSONField(default=dict, blank=True)
 
-    # Текущий ведущий сыщик (жетон ведущего)
+    # Текущий ведущий сыщик (жетон ведущего). Ходит первым в фазах;
+    # в конце фазы Мифа может передать жетон другому сыщику.
     lead_investigator = models.ForeignKey(
         "Player",
         on_delete=models.SET_NULL,
@@ -167,7 +177,8 @@ class Game(models.Model):
     current_round = models.PositiveIntegerField(default=0)
     current_phase = models.CharField(max_length=32, blank=True)
 
-    # Полный снапшот игрового состояния (для паузы/восстановления)
+    # Полный снапшот игрового состояния (для паузы/восстановления).
+    # Здесь: колода мифов и её индекс, позиции сыщиков, счётчики и т.п.
     state = models.JSONField(default=dict, blank=True)
 
     # Пауза
@@ -208,7 +219,12 @@ class Game(models.Model):
 
 
 class Player(models.Model):
-    """Участник партии (игрок за столом)."""
+    """Участник партии (игрок за столом).
+
+    Ограничения (constraints):
+    - один user не может быть дважды в одной партии;
+    - одного сыщика нельзя выбрать двум игрокам в одной партии.
+    """
 
     game = models.ForeignKey(Game, on_delete=models.CASCADE, related_name="players")
     user = models.ForeignKey(

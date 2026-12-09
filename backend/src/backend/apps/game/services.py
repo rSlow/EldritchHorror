@@ -3,13 +3,21 @@
 Здесь собрана логика, не привязанная к HTTP: создание комнаты, вход,
 выбор сыщика, старт игры, пауза, завершение. API-слой (api.py) вызывает
 эти функции и преобразует ошибки в HTTP-ответы.
+
+Ключевые принципы:
+- Все изменяющие операции обёрнуты в @transaction.atomic: либо всё
+  применяется, либо ничего (защита от «полу-применённых» изменений).
+- Ошибки бизнес-логики бросаются как LobbyError; API превращает их в 400.
+- После изменений вызывается broadcast_game_update — рассылка в WebSocket,
+  чтобы все участники лобби увидели обновление без перезагрузки.
+- Полное игровое состояние хранится в Game.state (JSON), поэтому партию
+  можно поставить на паузу и продолжить позже (в т.ч. после рестарта).
 """
 
 from __future__ import annotations
 
 import random
 import secrets
-import string
 from typing import Any
 
 from django.contrib.auth.hashers import check_password, make_password
@@ -36,7 +44,11 @@ class LobbyError(Exception):
 
 
 def generate_code() -> str:
-    """Генерирует уникальный код комнаты."""
+    """Генерирует уникальный код комнаты.
+
+    Код короткий (6 символов) и без похожих символов, чтобы его было
+    удобно диктовать/вводить. Проверяем уникальность в БД.
+    """
     for _ in range(20):
         code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
         if not Game.objects.filter(code=code).exists():
@@ -45,7 +57,11 @@ def generate_code() -> str:
 
 
 def get_active_game_for_user(user) -> Game | None:
-    """Возвращает активную партию пользователя (если есть)."""
+    """Возвращает активную партию пользователя (если есть).
+
+    Правило: один пользователь может участвовать только в ОДНОЙ активной
+    партии (лобби / идёт / пауза). Завершённые партии не блокируют.
+    """
     return (
         Game.objects.filter(
             players__user=user,
@@ -66,7 +82,14 @@ def create_game(
     expansion_codes: list[str] | None = None,
     turn_order_mode: str = Game.TurnOrderMode.JOIN,
 ) -> Game:
-    """Создаёт комнату. Хост автоматически становится игроком."""
+    """Создаёт комнату. Хост автоматически становится игроком.
+
+    Шаги:
+    1. Проверка, что у хоста нет другой активной партии.
+    2. Создание Game с уникальным кодом (для входа по ссылке).
+    3. Привязка выбранных дополнений (влияют на доступные колоды).
+    4. Хост добавляется первым игроком (seat_order=0).
+    """
     if get_active_game_for_user(host):
         raise LobbyError("У вас уже есть активная партия")
     if not (1 <= max_players <= 8):
@@ -93,7 +116,12 @@ def create_game(
 
 @transaction.atomic
 def join_game(user, code: str, password: str = "") -> Player:
-    """Вход в комнату по коду."""
+    """Вход в комнату по коду.
+
+    Проверки по порядку: комната существует, она в лобби (в идущую/на
+    паузе войти нельзя — «поезд ушёл»), пароль верный, игрок ещё не в
+    комнате, у него нет другой активной партии, есть свободные места.
+    """
     game = Game.objects.filter(code=code.upper()).first()
     if not game:
         raise LobbyError("Комната не найдена")
@@ -121,7 +149,10 @@ def join_game(user, code: str, password: str = "") -> Player:
 
 @transaction.atomic
 def leave_game(user, game: Game) -> None:
-    """Выход из комнаты (только в лобби)."""
+    """Выход из комнаты (только в лобби).
+
+    Хост не может просто выйти — он должен завершить комнату.
+    """
     if game.status != Game.Status.LOBBY:
         raise LobbyError("Нельзя выйти из идущей партии")
     player = Player.objects.filter(game=game, user=user).first()
@@ -136,7 +167,12 @@ def leave_game(user, game: Game) -> None:
 
 @transaction.atomic
 def select_investigator(user, game: Game, investigator_id: int) -> Player:
-    """Выбор сыщика игроком."""
+    """Выбор сыщика игроком.
+
+    Ограничения: только в лобби; сыщик должен быть из выбранных
+    дополнений; одного сыщика нельзя выбрать двум игрокам (уникальность
+    также гарантируется constraint'ом в БД).
+    """
     if game.status != Game.Status.LOBBY:
         raise LobbyError("Выбор сыщика доступен только в лобби")
     player = Player.objects.filter(game=game, user=user).first()
@@ -170,7 +206,10 @@ def select_investigator(user, game: Game, investigator_id: int) -> Player:
 
 @transaction.atomic
 def set_ready(user, game: Game, ready: bool) -> Player:
-    """Установка готовности игрока."""
+    """Установка готовности игрока.
+
+    Готовым можно стать только выбрав сыщика.
+    """
     if game.status != Game.Status.LOBBY:
         raise LobbyError("Готовность доступна только в лобби")
     player = Player.objects.filter(game=game, user=user).first()
@@ -186,7 +225,11 @@ def set_ready(user, game: Game, ready: bool) -> Player:
 
 @transaction.atomic
 def update_settings(host, game: Game, **fields) -> Game:
-    """Хост обновляет настройки лобби."""
+    """Хост обновляет настройки лобби.
+
+    Поддерживаемые поля: name, max_players, turn_order_mode, ancient_id,
+    expansion_codes. Менять может только хост и только в лобби.
+    """
     if game.host_id != host.id:
         raise LobbyError("Только хост может менять настройки")
     if game.status != Game.Status.LOBBY:
@@ -224,6 +267,7 @@ def update_settings(host, game: Game, **fields) -> Game:
 def get_ancient_mythos_requirements(ancient: Card) -> dict[str, dict[str, int]]:
     """Возвращает требуемое число карт по этапам и цветам для Древнего.
 
+    Берётся из таблицы колоды мифов на листе Древнего.
     Результат: {"stage_1": {"green": 1, "yellow": 2, "blue": 1}, ...}
     """
     deck = (ancient.data or {}).get("ancient", {}).get("panels", {}).get(
@@ -257,10 +301,12 @@ def _stage_key(stage: str) -> str:
     return ""
 
 
-def validate_mythos_config(
-    ancient: Card, config: dict[str, Any]
-) -> list[str]:
-    """Проверяет конфигурацию колоды мифов. Возвращает список ошибок."""
+def validate_mythos_config(ancient: Card, config: dict[str, Any]) -> list[str]:
+    """Проверяет конфигурацию колоды мифов. Возвращает список ошибок.
+
+    Для каждого этапа и цвета сумма сложностей (easy+normal+hard) должна
+    равняться требуемому числу карт этого цвета у Древнего.
+    """
     errors: list[str] = []
     required = get_ancient_mythos_requirements(ancient)
     if not required:
@@ -272,15 +318,13 @@ def validate_mythos_config(
             color_cfg = stage_cfg.get(color, {})
             total = sum(int(color_cfg.get(d, 0) or 0) for d in MYTHOS_DIFFICULTIES)
             if total != need:
-                errors.append(
-                    f"{stage_key}/{color}: нужно {need}, задано {total}"
-                )
+                errors.append(f"{stage_key}/{color}: нужно {need}, задано {total}")
     return errors
 
 
 @transaction.atomic
 def set_mythos_config(host, game: Game, config: dict[str, Any]) -> Game:
-    """Хост задаёт конфигурацию колоды мифов."""
+    """Хост задаёт конфигурацию колоды мифов (с валидацией)."""
     if game.host_id != host.id:
         raise LobbyError("Только хост может настраивать колоду мифов")
     if game.status != Game.Status.LOBBY:
@@ -301,9 +345,16 @@ def set_mythos_config(host, game: Game, config: dict[str, Any]) -> Game:
 def build_mythos_deck(game: Game) -> list[dict[str, Any]]:
     """Собирает колоду мифов по конфигурации.
 
-    Для каждого этапа: берём нужное число карт каждого цвета+сложности
-    случайно из пула (фильтр по дополнениям), перемешиваем внутри этапа.
-    Этапы идут по порядку I -> II -> III.
+    Механика (по правилам):
+    - У Древнего есть таблица: сколько карт каждого ЦВЕТА нужно на этап.
+    - СЛОЖНОСТЬ каждой карты выбирают игроки (в mythos_config).
+    - Для каждого этапа берём нужное число карт каждого цвета+сложности
+      случайно из пула (пул фильтруется по выбранным дополнениям).
+    - Внутри этапа карты перемешиваются между собой (все цвета вместе).
+    - Этапы НЕ перемешиваются между собой: идут по порядку I -> II -> III.
+
+    Результат — плоский список карт в порядке колоды (сначала этап I,
+    затем II, затем III).
     """
     if not game.ancient:
         raise LobbyError("Древний не выбран")
@@ -357,7 +408,13 @@ def build_mythos_deck(game: Game) -> list[dict[str, Any]]:
 
 @transaction.atomic
 def start_game(host, game: Game) -> Game:
-    """Старт партии с валидацией всех условий."""
+    """Старт партии с валидацией всех условий.
+
+    Условия старта: хост, статус lobby, есть Древний, все игроки выбрали
+    сыщика и готовы, колода мифов настроена корректно. Затем фиксируется
+    порядок рассадки (join/manual/random), собирается колода мифов,
+    ведущим становится первый по рассадке, статус -> in_progress.
+    """
     if game.host_id != host.id:
         raise LobbyError("Только хост может начать игру")
     if game.status != Game.Status.LOBBY:
@@ -413,7 +470,10 @@ def start_game(host, game: Game) -> Game:
 
 @transaction.atomic
 def pause_game(host, game: Game) -> Game:
-    """Хост ставит игру на паузу."""
+    """Хост ставит игру на паузу.
+
+    На паузе игроки могут отключаться и возвращаться; новые войти не могут.
+    """
     if game.host_id != host.id:
         raise LobbyError("Только хост может поставить на паузу")
     if game.status != Game.Status.IN_PROGRESS:
@@ -429,7 +489,12 @@ def pause_game(host, game: Game) -> Game:
 
 @transaction.atomic
 def resume_game(host, game: Game) -> Game:
-    """Хост снимает паузу (только если все игроки на месте)."""
+    """Хост снимает паузу.
+
+    По правилам продолжить можно, только когда все игроки вернулись.
+    Проверка присутствия игроков реализуется на уровне WebSocket/клиента
+    (кто подключён); здесь — только смена статуса хостом.
+    """
     if game.host_id != host.id:
         raise LobbyError("Только хост может снять паузу")
     if game.status != Game.Status.PAUSED:
@@ -445,7 +510,11 @@ def resume_game(host, game: Game) -> Game:
 
 @transaction.atomic
 def finish_game(host, game: Game, *, defeat: bool = False) -> Game:
-    """Завершение партии (хост). На паузе — можно завершить поражением."""
+    """Завершение партии (хост).
+
+    На паузе хост может завершить партию поражением, если не все игроки
+    вернулись (правило «автолуз»).
+    """
     if game.host_id != host.id:
         raise LobbyError("Только хост может завершить игру")
     if game.status == Game.Status.FINISHED:

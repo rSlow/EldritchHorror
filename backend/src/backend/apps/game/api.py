@@ -1,4 +1,15 @@
-"""API лобби и партии (django-ninja)."""
+"""API лобби и партии (django-ninja).
+
+Все эндпоинты требуют JWT (Bearer-токен). Логика вынесена в services.py;
+здесь — только HTTP-обвязка: приём запроса, вызов сервиса, преобразование
+LobbyError в HTTP 400.
+
+Группы эндпоинтов:
+- Справочники: /expansions, /ancients, /investigators
+- Лобби: создание/вход/выход, выбор сыщика, готовность, настройки
+- Колода мифов: /mythos-requirements, /mythos-config
+- Управление партией: /start, /pause, /resume, /finish
+"""
 
 from __future__ import annotations
 
