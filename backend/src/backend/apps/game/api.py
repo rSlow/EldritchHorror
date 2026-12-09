@@ -375,3 +375,82 @@ def finish_game(request, code: str, defeat: bool = False):
     except LobbyError as e:
         raise HttpError(400, str(e))
     return _game_out(game)
+
+# ---------------------------------------------------------------------------
+# Игровые действия (фаза действий / бой / жетон ведущего)
+# ---------------------------------------------------------------------------
+
+
+class ActionIn(Schema):
+    action: str
+    payload: dict[str, Any] = {}
+
+
+class FightIn(Schema):
+    token_id: int
+
+
+class TransferLeadIn(Schema):
+    to_player_id: int
+
+
+class GameStateOut(Schema):
+    state: dict[str, Any]
+    turn: dict[str, Any]
+    current_round: int
+    current_phase: str
+    lead_investigator_id: int | None = None
+
+
+@router.get("/games/{code}/state", response={200: GameStateOut, 400: ErrorOut})
+def get_state(request, code: str):
+    """Текущее игровое состояние (state + прогресс хода)."""
+    game = _get_game(code)
+    _require_member(game, request.user)
+    return services.get_game_state(game)
+
+
+@router.post("/games/{code}/action", response={200: dict, 400: ErrorOut})
+def perform_action(request, code: str, payload: ActionIn):
+    """Выполнить действие фазы действий."""
+    game = _get_game(code)
+    try:
+        result = services.perform_action(
+            request.user, game, payload.action, payload.payload
+        )
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return result
+
+
+@router.post("/games/{code}/pass", response={200: dict, 400: ErrorOut})
+def pass_turn(request, code: str):
+    """Завершить ход (передать следующему / сменить фазу)."""
+    game = _get_game(code)
+    try:
+        turn = services.pass_turn(request.user, game)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return turn
+
+
+@router.post("/games/{code}/combat", response={200: dict, 400: ErrorOut})
+def fight(request, code: str, payload: FightIn):
+    """Бой с монстром."""
+    game = _get_game(code)
+    try:
+        result = services.fight(request.user, game, payload.token_id)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return result
+
+
+@router.post("/games/{code}/lead", response={200: dict, 400: ErrorOut})
+def transfer_lead(request, code: str, payload: TransferLeadIn):
+    """Передать жетон ведущего (в конце фазы Мифа)."""
+    game = _get_game(code)
+    try:
+        result = services.transfer_lead(request.user, game, payload.to_player_id)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return result

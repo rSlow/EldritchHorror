@@ -135,6 +135,49 @@ PUT /api/game/games/{code}/mythos-config
 | POST | `/api/game/games/{code}/resume` | Снять паузу |
 | POST | `/api/game/games/{code}/finish?defeat=true` | Завершить (опц. поражением) |
 
+## Игровые действия
+
+Доступны только в идущей партии (status = in_progress). Требуют участия
+в партии. Логика — в `actions.py` / `combat.py` / `phases.py`.
+
+| Метод | Путь | Описание |
+|-------|------|----------|
+| GET | `/api/game/games/{code}/state` | Состояние партии + прогресс хода |
+| POST | `/api/game/games/{code}/action` | Выполнить действие фазы действий |
+| POST | `/api/game/games/{code}/pass` | Завершить ход / сменить фазу |
+| POST | `/api/game/games/{code}/combat` | Бой с монстром |
+| POST | `/api/game/games/{code}/lead` | Передать жетон ведущего |
+
+### Действие
+
+```json
+POST /api/game/games/ABCD12/action
+{ "action": "rest", "payload": { "enter_dreamlands": false } }
+```
+
+Типы действий (`action`): `rest`, `acquire`, `trade`, `travel`,
+`special`, `local`. Payload зависит от типа:
+
+- `rest`: `{enter_dreamlands?, spend_clue?}`
+- `acquire`: `{buy_card_ids?, take_loan?}`
+- `trade`: `{to_player_id, items: [{type, value}], allow_restricted?}`
+- `travel`: `{to_location, ticket?}`
+- `local`: `{location?}`
+
+### Бой
+
+```json
+POST /api/game/games/ABCD12/combat
+{ "token_id": 7 }
+```
+
+### Передача жетона ведущего
+
+```json
+POST /api/game/games/ABCD12/lead
+{ "to_player_id": 12 }
+```
+
 ## WebSocket
 
 Подключение к лобби/партии:

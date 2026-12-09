@@ -25,6 +25,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.game.models import Card, Expansion, Game, GameLog, Player
+from apps.game.state import build_initial_state
 
 # Допустимые символы для кода комнаты (без похожих: 0/O, 1/I/L)
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -458,10 +459,7 @@ def start_game(host, game: Game) -> Game:
     game.started_at = timezone.now()
     game.current_round = 1
     game.current_phase = "action"
-    game.state = {
-        "mythos_deck": mythos_deck,
-        "mythos_index": 0,
-    }
+    game.state = build_initial_state(game, mythos_deck)
     game.save()
     log(game, "Игра началась")
     broadcast_game_update(game, {"action": "game_started"})
@@ -558,3 +556,107 @@ def broadcast_game_update(game: Game, event: dict[str, Any] | None = None) -> No
     except Exception:  # noqa: BLE001
         # Redis может быть недоступен — не критично для основного API
         pass
+
+# ---------------------------------------------------------------------------
+# Игровые действия (фаза действий / бой / передача жетона)
+# ---------------------------------------------------------------------------
+
+
+def _require_in_progress(game: Game) -> None:
+    """Действия доступны только в идущей партии."""
+    if game.status != Game.Status.IN_PROGRESS:
+        raise LobbyError("Партия не идёт")
+
+
+def _player_of(game: Game, user) -> Player:
+    player = Player.objects.filter(game=game, user=user).first()
+    if not player:
+        raise LobbyError("Вы не участник этой партии")
+    return player
+
+
+@transaction.atomic
+def perform_action(user, game: Game, action: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Выполняет действие фазы действий от имени игрока."""
+    from apps.game import actions as actions_mod
+    from apps.game.phases import PhaseError
+
+    _require_in_progress(game)
+    player = _player_of(game, user)
+    try:
+        result = actions_mod.perform_action(game, player.id, action, payload or {})
+    except (actions_mod.ActionError, PhaseError) as e:
+        raise LobbyError(str(e))
+    game.save(update_fields=["state", "current_phase", "current_round"])
+    log(game, f"{user.name}: действие {action}")
+    broadcast_game_update(game, {"action": "action_performed", "result": result})
+    return result
+
+
+@transaction.atomic
+def pass_turn(user, game: Game) -> dict[str, Any]:
+    """Завершает ход активного игрока (передаёт следующему / меняет фазу)."""
+    from apps.game import phases
+
+    _require_in_progress(game)
+    player = _player_of(game, user)
+    turn = phases.get_turn_state(game)
+    if turn.get("active_player_id") != player.id:
+        raise LobbyError("Сейчас не ваш ход")
+    try:
+        new_turn = phases.advance_turn(game)
+    except phases.PhaseError as e:
+        raise LobbyError(str(e))
+    game.save(update_fields=["state", "current_phase", "current_round"])
+    log(game, f"{user.name}: ход завершён")
+    broadcast_game_update(game, {"action": "turn_passed", "turn": new_turn})
+    return new_turn
+
+
+@transaction.atomic
+def fight(user, game: Game, token_id: int) -> dict[str, Any]:
+    """Бой сыщика с монстром."""
+    from apps.game import combat
+
+    _require_in_progress(game)
+    player = _player_of(game, user)
+    try:
+        result = combat.fight_monster(game, player.id, token_id)
+    except combat.CombatError as e:
+        raise LobbyError(str(e))
+    game.save(update_fields=["state"])
+    log(game, f"{user.name}: бой с монстром {result.get('monster')}")
+    broadcast_game_update(game, {"action": "combat", "result": result})
+    return result
+
+
+@transaction.atomic
+def transfer_lead(user, game: Game, to_player_id: int) -> dict[str, Any]:
+    """Передаёт жетон ведущего (в конце фазы Мифа)."""
+    from apps.game import phases
+
+    _require_in_progress(game)
+    player = _player_of(game, user)
+    if game.lead_investigator_id != player.id:
+        raise LobbyError("Передать жетон может только ведущий")
+    try:
+        phases.transfer_lead(game, to_player_id)
+    except phases.PhaseError as e:
+        raise LobbyError(str(e))
+    game.save(update_fields=["lead_investigator"])
+    log(game, f"Жетон ведущего передан игроку {to_player_id}")
+    broadcast_game_update(game, {"action": "lead_transferred"})
+    return {"lead_investigator_id": game.lead_investigator_id}
+
+
+def get_game_state(game: Game) -> dict[str, Any]:
+    """Возвращает игровое состояние (state) и прогресс хода."""
+    from apps.game import phases
+
+    return {
+        "state": game.state or {},
+        "turn": phases.get_turn_state(game),
+        "current_round": game.current_round,
+        "current_phase": game.current_phase,
+        "lead_investigator_id": game.lead_investigator_id,
+    }

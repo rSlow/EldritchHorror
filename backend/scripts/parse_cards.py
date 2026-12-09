@@ -211,8 +211,35 @@ def _parse_sides(soup: BeautifulSoup) -> list[dict[str, Any]]:
     return sides
 
 
+def _find_label_block(soup: BeautifulSoup, label: str):
+    """Находит блок, идущий сразу после метки <span class="lbl">Текст</span>.
+
+    На странице сыщика блоки устроены однотипно: метка-заголовок
+    (span.lbl), а за ней — содержимое (ul/p/div). Возвращает этот
+    следующий элемент или None.
+    """
+    for el in soup.find_all(string=lambda t: t and label in t):
+        parent = el.find_parent()
+        if parent and "lbl" in (parent.get("class") or []):
+            return parent.find_next_sibling()
+    return None
+
+
 def _parse_investigator(soup: BeautifulSoup) -> dict[str, Any]:
-    """Парсит специфику листа сыщика: здоровье, рассудок, навыки, случаи."""
+    """Парсит специфику листа сыщика.
+
+    Извлекает:
+    - health, sanity — здоровье и рассудок;
+    - skills — 5 навыков (Знания, Общение, Внимание, Сила, Воля);
+    - abilities — список текстов способностей (обычно 2: активное действие
+      и пассивка, но структура гибкая — просто список текстов);
+    - quote — цитата сыщика;
+    - start_location — стартовая локация (пункт отправления);
+    - starting_items — ручная кладь (список строк: активы, заклинания,
+      улики, билеты, состояния, собранность, «улучшите навык» и т.п.);
+    - biography — биография;
+    - cases — тексты при смерти/расстройстве.
+    """
     data: dict[str, Any] = {}
 
     vit = soup.select_one(".pp-vit")
@@ -232,6 +259,47 @@ def _parse_investigator(soup: BeautifulSoup) -> dict[str, Any]:
             skills[small.get_text(strip=True)] = int(b.get_text(strip=True))
     if skills:
         data["skills"] = skills
+
+    # Способности: список <li> после метки «Особые приметы и свойства».
+    # Не закладываемся на «действие + пассивка»: просто сохраняем все
+    # тексты по порядку (у кого-то может быть 2 действия или 2 пассивки).
+    abilities_block = _find_label_block(soup, "Особые приметы")
+    if abilities_block is not None:
+        abilities = [
+            _text_with_icons(li) for li in abilities_block.select("li")
+        ]
+        abilities = [a for a in abilities if a]
+        if abilities:
+            data["abilities"] = abilities
+
+    # Цитата сыщика
+    quote = soup.select_one("p.pp-q")
+    if quote:
+        data["quote"] = quote.get_text(strip=True)
+
+    # Пункт отправления (стартовая локация)
+    loc_block = _find_label_block(soup, "Пункт отправления")
+    if loc_block is not None:
+        loc = loc_block.get_text(" ", strip=True)
+        if loc:
+            data["start_location"] = loc
+
+    # Ручная кладь (стартовые предметы) — свободный список строк
+    items_block = _find_label_block(soup, "Ручная кладь")
+    if items_block is not None:
+        items = [
+            _text_with_icons(li) for li in items_block.select("li")
+        ]
+        items = [i for i in items if i]
+        if items:
+            data["starting_items"] = items
+
+    # Биография
+    bio_block = _find_label_block(soup, "Биография")
+    if bio_block is not None:
+        bio = _text_with_icons(bio_block)
+        if bio:
+            data["biography"] = bio
 
     cases = {}
     for case in soup.select(".pp-case"):

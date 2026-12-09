@@ -1,0 +1,493 @@
+"""Действия фазы действий.
+
+Каждый сыщик за ход выполняет до двух РАЗНЫХ действий. Здесь — логика
+самих действий: валидация условий и изменение Game.state.
+
+Действия:
+- Отдых: +1 здоровье И +1 рассудок (до максимума); опц. вход в Мир грёз.
+- Приобретение активов: только в городе без монстров; проверка Общения
+  → успехи = «деньги»; можно взять «Долг» (+2 успеха); покупка из резерва.
+- Обмен: одно действие, любое число предметов; по умолчанию активы,
+  билеты, улики (остальное — если свойство разрешает).
+- Путешествие: перемещение в соседнюю локацию (упрощённо; граф путей —
+  позже). Тратит билеты.
+- Особое/Местное действие: хук (эффекты — Этап B).
+
+Модуль НЕ регистрирует действие в фазе и НЕ сохраняет игру — это делает
+сервис (services.py), оборачивая вызов в транзакцию и вызывая
+phases.register_action. Здесь только применение эффекта действия.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from apps.game import phases
+from apps.game.dice import roll_check
+from apps.game.models import Card, Game
+from apps.game.state import effective_skill, get_investigator_state
+
+# Идентификаторы действий (совпадают с тем, что пишется в actions_done)
+ACTION_REST = "rest"
+ACTION_ACQUIRE = "acquire"
+ACTION_TRADE = "trade"
+ACTION_TRAVEL = "travel"
+ACTION_SPECIAL = "special"
+ACTION_LOCAL = "local"
+
+ALL_ACTIONS = (
+    ACTION_REST,
+    ACTION_ACQUIRE,
+    ACTION_TRADE,
+    ACTION_TRAVEL,
+    ACTION_SPECIAL,
+    ACTION_LOCAL,
+)
+
+# Типы предметов, которые можно передавать при обмене по умолчанию
+TRADEABLE_DEFAULT = ("assets", "tickets", "clues")
+
+
+class ActionError(Exception):
+    """Ошибка выполнения действия (преобразуется в HTTP 400)."""
+
+
+# ---------------------------------------------------------------------------
+# Хелперы
+# ---------------------------------------------------------------------------
+
+
+def _inv(game: Game, player_id: int) -> dict[str, Any]:
+    """Состояние сыщика или ошибка, если его нет."""
+    inv = get_investigator_state(game, player_id)
+    if inv is None:
+        raise ActionError("Сыщик не найден в партии")
+    if inv.get("defeated"):
+        raise ActionError("Сыщик выбыл из игры")
+    return inv
+
+
+def _save_inv(game: Game, player_id: int, inv: dict[str, Any]) -> None:
+    """Записывает состояние сыщика обратно в game.state (без сохранения)."""
+    state = dict(game.state or {})
+    investigators = dict(state.get("investigators", {}))
+    investigators[str(player_id)] = inv
+    state["investigators"] = investigators
+    game.state = state
+
+
+def _clamp(value: int, low: int, high: int) -> int:
+    return max(low, min(high, value))
+
+
+# ---------------------------------------------------------------------------
+# Отдых
+# ---------------------------------------------------------------------------
+
+
+def do_rest(
+    game: Game,
+    player_id: int,
+    *,
+    enter_dreamlands: bool = False,
+    spend_clue: bool = False,
+    rng=None,
+) -> dict[str, Any]:
+    """Отдых: +1 здоровье И +1 рассудок (до максимума).
+
+    Опционально — вход в Мир грёз: потратить 1 улику ИЛИ пройти проверку
+    Воли − 1. При успехе сыщик перемещается в «Зачарованный лес».
+
+    Возвращает результат (для лога/UI).
+    """
+    inv = _inv(game, player_id)
+    result: dict[str, Any] = {"action": ACTION_REST}
+
+    # Восстановление: +1 здоровье и +1 рассудок, не выше максимума
+    before_h, before_s = inv["health"], inv["sanity"]
+    inv["health"] = _clamp(inv["health"] + 1, 0, inv["max_health"])
+    inv["sanity"] = _clamp(inv["sanity"] + 1, 0, inv["max_sanity"])
+    result["health_restored"] = inv["health"] - before_h
+    result["sanity_restored"] = inv["sanity"] - before_s
+
+    # Вход в Мир грёз
+    if enter_dreamlands:
+        inv_inv = inv["inventory"]
+        if spend_clue:
+            if inv_inv.get("clues", 0) < 1:
+                raise ActionError("Нет улики для входа в Мир грёз")
+            inv_inv["clues"] -= 1
+            inv["location"] = "Зачарованный лес"
+            result["dreamlands"] = "clue"
+        else:
+            check = roll_check(
+                effective_skill(inv, "Воля"),
+                modifier=-1,
+                skill="Воля",
+                rng=rng,
+            )
+            result["dreamlands_check"] = {
+                "successes": check.successes,
+                "passed": check.passed,
+            }
+            if check.passed:
+                inv["location"] = "Зачарованный лес"
+                result["dreamlands"] = "check_passed"
+            else:
+                result["dreamlands"] = "check_failed"
+
+    _save_inv(game, player_id, inv)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Приобретение активов
+# ---------------------------------------------------------------------------
+
+
+def do_acquire(
+    game: Game,
+    player_id: int,
+    *,
+    buy_card_ids: list[int] | None = None,
+    take_loan: bool = False,
+    rng=None,
+) -> dict[str, Any]:
+    """Приобретение активов.
+
+    Условия: сыщик в городе без монстров. Проверка Общения → успехи =
+    «деньги». Можно взять «Долг» (состояние) ради +2 успехов, если его
+    ещё нет. На «деньги» покупаются активы из резерва (по цене).
+
+    buy_card_ids — какие активы купить (id карт из резерва). Сумма цен
+    не должна превышать доступные «деньги».
+    """
+    inv = _inv(game, player_id)
+    buy_card_ids = buy_card_ids or []
+
+    # Проверка: город без монстров
+    location = inv.get("location", "")
+    if not _is_city(location):
+        raise ActionError("Приобретать активы можно только в городе")
+    if _monsters_in_location(game, location):
+        raise ActionError("В городе есть монстры — покупка невозможна")
+
+    # Проверка Общения
+    check = roll_check(effective_skill(inv, "Общение"), skill="Общение", rng=rng)
+    money = check.successes
+
+    # Банковская ссуда: +2 успеха, но состояние «Долг»
+    loan_taken = False
+    if take_loan:
+        conditions = inv["inventory"].get("conditions", [])
+        if "Долг" in conditions:
+            raise ActionError("Уже есть «Долг» — ссуду взять нельзя")
+        money += 2
+        loan_taken = True
+
+    # Покупка активов из резерва
+    purchased: list[dict[str, Any]] = []
+    spent = 0
+    for card_id in buy_card_ids:
+        card = Card.objects.filter(id=card_id, card_type="Актив").first()
+        if not card:
+            raise ActionError(f"Актив {card_id} не найден")
+        price = int(card.cost or 0)
+        if spent + price > money:
+            raise ActionError("Недостаточно средств для покупки")
+        spent += price
+        purchased.append({"card_id": card.id, "name": card.name, "cost": price})
+        inv["inventory"].setdefault("assets", []).append(
+            {"card_id": card.id, "name": card.name}
+        )
+
+    if loan_taken:
+        inv["inventory"].setdefault("conditions", []).append("Долг")
+
+    _save_inv(game, player_id, inv)
+    return {
+        "action": ACTION_ACQUIRE,
+        "check": {"successes": check.successes, "rolls": check.rolls},
+        "money": money,
+        "loan_taken": loan_taken,
+        "purchased": purchased,
+        "spent": spent,
+    }
+
+
+def _is_city(location: str) -> bool:
+    """Грубая проверка «это город?».
+
+    Полный список городов появится вместе с картой мира. Пока считаем
+    городом известные названия (базовая игра + крупные).
+    """
+    cities = {
+        "Аркхэм", "Лондон", "Рим", "Стамбул", "Токио", "Шанхай",
+        "Сидней", "Буэнос-Айрес", "Сан-Франциско", "Каир", "Кейптаун",
+        "Александрия", "Амарна", "Иннсмут",
+    }
+    return location in cities
+
+
+def _monsters_in_location(game: Game, location: str) -> list[dict[str, Any]]:
+    monsters = (game.state or {}).get("monsters", [])
+    return [m for m in monsters if m.get("location") == location]
+
+
+# ---------------------------------------------------------------------------
+# Обмен
+# ---------------------------------------------------------------------------
+
+
+def do_trade(
+    game: Game,
+    player_id: int,
+    *,
+    to_player_id: int,
+    items: list[dict[str, Any]],
+    allow_restricted: bool = False,
+) -> dict[str, Any]:
+    """Обмен: одно действие, любое число предметов.
+
+    items — список {type, value}:
+      - type="asset"/"spell"/"artifact"/"condition": value = card_id
+      - type="ticket": value = "train" | "ship"
+      - type="clue": value = количество
+      - type="focus"/"resources": value = количество
+
+    По умолчанию разрешены активы, билеты, улики. Остальное — только
+    если allow_restricted (свойство сыщика разрешает; Этап B).
+    """
+    if player_id == to_player_id:
+        raise ActionError("Нельзя обмениваться с самим собой")
+
+    from_inv = _inv(game, player_id)
+    to_inv = get_investigator_state(game, to_player_id)
+    if to_inv is None:
+        raise ActionError("Получатель не найден в партии")
+
+    if from_inv.get("location") != to_inv.get("location"):
+        raise ActionError("Обмен возможен только в одной локации")
+
+    if not items:
+        raise ActionError("Нечего передавать")
+
+    for item in items:
+        _transfer_item(from_inv, to_inv, item, allow_restricted)
+
+    _save_inv(game, player_id, from_inv)
+    _save_inv(game, to_player_id, to_inv)
+    return {"action": ACTION_TRADE, "to_player_id": to_player_id, "items": items}
+
+
+def _transfer_item(
+    from_inv: dict[str, Any],
+    to_inv: dict[str, Any],
+    item: dict[str, Any],
+    allow_restricted: bool,
+) -> None:
+    """Переносит один предмет из инвентаря в инвентарь."""
+    itype = item.get("type")
+    value = item.get("value")
+    src = from_inv["inventory"]
+    dst = to_inv["inventory"]
+
+    if itype in ("asset", "spell", "artifact", "condition"):
+        bucket = {"asset": "assets", "spell": "spells",
+                  "artifact": "artifacts", "condition": "conditions"}[itype]
+        if bucket not in TRADEABLE_DEFAULT and not allow_restricted:
+            raise ActionError(f"Передача «{itype}» требует особого свойства")
+        lst = src.get(bucket, [])
+        found = next((x for x in lst if x.get("card_id") == value), None)
+        if not found:
+            raise ActionError(f"Предмет {value} не найден у сыщика")
+        lst.remove(found)
+        dst.setdefault(bucket, []).append(found)
+
+    elif itype == "ticket":
+        if "tickets" not in TRADEABLE_DEFAULT and not allow_restricted:
+            raise ActionError("Передача билетов запрещена")
+        tickets = src.get("tickets", [])
+        if value not in tickets:
+            raise ActionError("Такого билета нет")
+        tickets.remove(value)
+        dst.setdefault("tickets", []).append(value)
+
+    elif itype == "clue":
+        amount = int(value or 0)
+        if amount <= 0 or src.get("clues", 0) < amount:
+            raise ActionError("Недостаточно улик")
+        src["clues"] -= amount
+        dst["clues"] = dst.get("clues", 0) + amount
+
+    elif itype in ("focus", "resources"):
+        amount = int(value or 0)
+        if amount <= 0 or src.get(itype, 0) < amount:
+            raise ActionError(f"Недостаточно «{itype}»")
+        src[itype] -= amount
+        dst[itype] = dst.get(itype, 0) + amount
+
+    else:
+        raise ActionError(f"Неизвестный тип предмета: {itype}")
+
+
+# ---------------------------------------------------------------------------
+# Путешествие
+# ---------------------------------------------------------------------------
+
+
+def do_travel(
+    game: Game,
+    player_id: int,
+    *,
+    to_location: str,
+    ticket: str | None = None,
+) -> dict[str, Any]:
+    """Путешествие в соседнюю локацию.
+
+    Упрощённая версия (граф путей — позже): перемещает в указанную
+    локацию. Если указан билет ("train"/"ship") — тратит его; иначе
+    перемещение по тропе (без билета).
+
+    TODO: проверка соседства по графу путей и тип пути.
+    """
+    inv = _inv(game, player_id)
+    if not to_location:
+        raise ActionError("Не указана целевая локация")
+
+    if ticket is not None:
+        if ticket not in ("train", "ship"):
+            raise ActionError("Неизвестный тип билета")
+        tickets = inv["inventory"].get("tickets", [])
+        if ticket not in tickets:
+            raise ActionError("Нет такого билета")
+        tickets.remove(ticket)
+
+    old = inv.get("location", "")
+    inv["location"] = to_location
+    _save_inv(game, player_id, inv)
+    return {
+        "action": ACTION_TRAVEL,
+        "from": old,
+        "to": to_location,
+        "ticket_used": ticket,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Особое / Местное действие (хуки)
+# ---------------------------------------------------------------------------
+
+
+def do_special(game: Game, player_id: int, **payload) -> dict[str, Any]:
+    """Особое действие сыщика (уникальное, с листа).
+
+    Эффекты реализуются на Этапе B (DSL). Пока — заглушка-хук.
+    """
+    _inv(game, player_id)
+    return {"action": ACTION_SPECIAL, "payload": payload, "applied": False}
+
+
+def do_local(
+    game: Game,
+    player_id: int,
+    *,
+    location: str | None = None,
+    **payload,
+) -> dict[str, Any]:
+    """Местное действие локации.
+
+    Местное действие — свойство ЛОКАЦИИ, а не сыщика: любой сыщик,
+    находящийся в локации, может выполнить её местное действие (даже
+    если карта с этим действием лежит у другого игрока). Главное —
+    быть в той же локации.
+
+    Ограничение: каждый сыщик может использовать местное действие
+    локации не чаще раза в раунд (учёт в inv["local_actions_used"],
+    сбрасывается в начале раунда).
+
+    location — локация, чьё местное действие выполняется (по умолчанию —
+    текущая локация сыщика). Эффект применяется на Этапе B (DSL); здесь
+    — валидация и отметка использования.
+    """
+    inv = _inv(game, player_id)
+    current = inv.get("location", "")
+    target = location or current
+
+    if target != current:
+        raise ActionError("Местное действие доступно только в своей локации")
+
+    used = list(inv.get("local_actions_used", []))
+    if target in used:
+        raise ActionError("Местное действие этой локации уже использовано в этом раунде")
+
+    used.append(target)
+    inv["local_actions_used"] = used
+    _save_inv(game, player_id, inv)
+
+    return {
+        "action": ACTION_LOCAL,
+        "location": target,
+        "payload": payload,
+        "applied": False,  # эффект — Этап B
+    }
+
+
+# ---------------------------------------------------------------------------
+# Диспетчер
+# ---------------------------------------------------------------------------
+
+
+def perform_action(
+    game: Game,
+    player_id: int,
+    action: str,
+    payload: dict[str, Any] | None = None,
+    *,
+    rng=None,
+) -> dict[str, Any]:
+    """Выполняет действие по типу и регистрирует его в фазе.
+
+    Валидация «чей ход / 2 разных действия» — в phases.register_action.
+    Здесь — применение эффекта действия и запись в actions_done.
+    """
+    payload = payload or {}
+    if action not in ALL_ACTIONS:
+        raise ActionError(f"Неизвестное действие: {action}")
+
+    # Сначала регистрируем (проверка хода/повторов/лимита)
+    phases.register_action(game, player_id, action)
+
+    if action == ACTION_REST:
+        return do_rest(
+            game, player_id,
+            enter_dreamlands=payload.get("enter_dreamlands", False),
+            spend_clue=payload.get("spend_clue", False),
+            rng=rng,
+        )
+    if action == ACTION_ACQUIRE:
+        return do_acquire(
+            game, player_id,
+            buy_card_ids=payload.get("buy_card_ids"),
+            take_loan=payload.get("take_loan", False),
+            rng=rng,
+        )
+    if action == ACTION_TRADE:
+        return do_trade(
+            game, player_id,
+            to_player_id=payload["to_player_id"],
+            items=payload.get("items", []),
+            allow_restricted=payload.get("allow_restricted", False),
+        )
+    if action == ACTION_TRAVEL:
+        return do_travel(
+            game, player_id,
+            to_location=payload.get("to_location", ""),
+            ticket=payload.get("ticket"),
+        )
+    if action == ACTION_SPECIAL:
+        return do_special(game, player_id, **payload)
+    if action == ACTION_LOCAL:
+        return do_local(game, player_id, **payload)
+
+    raise ActionError(f"Неизвестное действие: {action}")
