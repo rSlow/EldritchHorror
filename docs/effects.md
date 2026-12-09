@@ -49,6 +49,31 @@
 `trigger` определяет, в какой момент движок вызывает эффект. `steps` —
 что именно делать.
 
+### Двусторонние карты (front/back)
+
+У большинства карт есть **обратная сторона** с отдельным эффектом
+(например, «Благословение» → «Благословение Ноденса», «Иссушение» →
+побочный эффект по числу успехов). Поэтому разметка поддерживает две
+стороны:
+
+```jsonc
+// Card.effect — двусторонняя карта
+{
+  "front": {"trigger": "on_play", "steps": [ ... ]},
+  "back":  {"trigger": "on_play", "steps": [ ... ]}
+}
+```
+
+- `apply_effect(game, effect, ctx, side=0)` — `side=0` лицевая,
+  `side=1` обратная.
+- `op=flip_self` переворачивает карту-источник в инвентаре сыщика
+  (по `ctx["source_card_id"]`), переключая `side` 0↔1.
+- Плоский формат `{"trigger","steps"}` (без front/back) трактуется как
+  лицевая сторона; для `side=1` он пуст.
+
+В инвентаре предметы хранятся как `{"card_id", "name", "side"}`, где
+`side` — текущая активная сторона.
+
 ### Триггеры (`trigger`)
 
 | trigger          | Когда срабатывает                                   |
@@ -237,6 +262,10 @@
 
 ## Реализация
 
-- `apps/game/effects.py` — движок: `apply_effect`, `apply_steps`,
-  `validate_effect`, резолв `$...`, операции.
-- Тесты: `apps/game/test_effects.py`.
+- `apps/game/effects.py` — движок: `apply_effect` (с `side`),
+  `apply_steps`, `validate_effect`, резолв `$...`, операции,
+  двусторонние карты, Благословение/Проклятие (порог успеха).
+- `apps/game/models.py` — поле `Card.effect` (JSON, отдельно от `data`).
+- `apps/game/management/commands/mark_effects.py` — наложение разметки
+  из `backend/data/effects/*.json` на `Card.effect`.
+- Тесты: `apps/game/test_effects.py` (44 теста).

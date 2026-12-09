@@ -193,12 +193,31 @@ def _target_player_id(step: dict[str, Any], ctx: dict[str, Any]) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _side_effect(effect: dict[str, Any], side: int) -> dict[str, Any]:
+    """Возвращает эффект нужной стороны карты.
+
+    Поддерживает два формата разметки:
+    - двусторонний: {"front": {...}, "back": {...}};
+    - односторонний (плоский): {"trigger": ..., "steps": [...]} — как front.
+    """
+    if "front" in effect or "back" in effect:
+        key = "back" if side == 1 else "front"
+        return effect.get(key) or {}
+    # Плоский формат — только лицевая сторона
+    return effect if side == 0 else {}
+
+
 def apply_effect(
     game: Game,
     effect: dict[str, Any] | None,
     ctx: dict[str, Any] | None = None,
+    side: int = 0,
 ) -> dict[str, Any]:
-    """Применяет эффект карты целиком.
+    """Применяет эффект карты целиком (для указанной стороны).
+
+    side=0 — лицевая сторона, side=1 — обратная. Для двусторонних карт
+    разметка хранится как {"front": {...}, "back": {...}}; для
+    односторонних — плоский {"trigger","steps"} (трактуется как front).
 
     Возвращает {"applied": bool, "log": [...]}. Если эффект пуст/None —
     ничего не делает (applied=False).
@@ -206,7 +225,10 @@ def apply_effect(
     ctx = dict(ctx or {})
     if not effect:
         return {"applied": False, "log": []}
-    steps = effect.get("steps", [])
+    side_eff = _side_effect(effect, side)
+    steps = side_eff.get("steps", [])
+    if not steps:
+        return {"applied": False, "log": []}
     log = apply_steps(game, steps, ctx)
     return {"applied": True, "log": log}
 
@@ -595,7 +617,24 @@ def _op_discard_self(game, step, ctx):
 
 
 def _op_flip_self(game, step, ctx):
-    return {"op": "flip_self"}
+    """Переворачивает карту-источник (лицо <-> оборот) в инвентаре сыщика.
+
+    Карта-источник определяется по ctx["source_card_id"] и ctx["player_id"].
+    Если карта не найдена в инвентаре — просто фиксируем в логе (карта
+    могла быть разыграна «из руки» без хранения).
+    """
+    pid = ctx.get("player_id")
+    card_id = ctx.get("source_card_id")
+    if pid is None or card_id is None:
+        return {"op": "flip_self", "flipped": False}
+    inv = _inv(game, int(pid))
+    for bucket in ("assets", "spells", "artifacts", "conditions"):
+        for item in inv["inventory"].get(bucket, []):
+            if item.get("card_id") == card_id:
+                item["side"] = 1 - int(item.get("side", 0))
+                _save_inv(game, int(pid), inv)
+                return {"op": "flip_self", "flipped": True, "side": item["side"]}
+    return {"op": "flip_self", "flipped": False}
 
 
 def _op_log(game, step, ctx):
@@ -689,20 +728,39 @@ def validate_effect(effect: dict[str, Any] | None) -> list[str]:
     if not isinstance(effect, dict):
         return ["Эффект должен быть объектом"]
 
+    # Двусторонний формат: {"front": {...}, "back": {...}}
+    if "front" in effect or "back" in effect:
+        for side_key in ("front", "back"):
+            side_eff = effect.get(side_key)
+            if side_eff is None:
+                continue
+            if not isinstance(side_eff, dict):
+                errors.append(f"{side_key}: должен быть объектом")
+                continue
+            _validate_single_effect(side_eff, errors, prefix=f"{side_key}.")
+        return errors
+
+    # Плоский формат (односторонняя карта)
+    _validate_single_effect(effect, errors)
+    return errors
+
+
+def _validate_single_effect(
+    effect: dict[str, Any], errors: list[str], prefix: str = ""
+) -> None:
     trigger = effect.get("trigger")
     if trigger is not None and trigger not in TRIGGERS:
-        errors.append(f"Неизвестный триггер: {trigger}")
+        errors.append(f"{prefix}Неизвестный триггер: {trigger}")
 
     steps = effect.get("steps")
     if steps is None:
-        errors.append("У эффекта нет поля steps")
-        return errors
+        errors.append(f"{prefix}У эффекта нет поля steps")
+        return
     if not isinstance(steps, list):
-        errors.append("steps должен быть списком")
-        return errors
+        errors.append(f"{prefix}steps должен быть списком")
+        return
 
     _validate_steps(steps, errors)
-    return errors
 
 
 def _validate_steps(steps: list[Any], errors: list[str]) -> None:

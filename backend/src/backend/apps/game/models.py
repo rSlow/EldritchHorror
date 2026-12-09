@@ -76,6 +76,11 @@ class Card(models.Model):
     # Полные структурированные данные карты (стороны, зоны, способности и т.д.)
     data = models.JSONField(default=dict, blank=True)
 
+    # Разметка эффекта карты в DSL (см. docs/effects.md). Хранится ОТДЕЛЬНО
+    # от data, чтобы импорт карт (перезаписывающий data) не затирал разметку.
+    # Формат: {"trigger": "...", "steps": [...]} или {} (не размечено).
+    effect = models.JSONField(default=dict, blank=True)
+
     # Ссылка на источник и изображения
     source_url = models.URLField(blank=True)
     images = models.JSONField(default=list, blank=True)

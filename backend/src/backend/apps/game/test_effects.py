@@ -338,3 +338,66 @@ class BlessingCurseTests(EffectsTestBase):
         # С Проклятием 5 = промах → ветка else (sanity -1)
         self.assertEqual(self.inv(1)["sanity"], 2)
         self.assertEqual(self.inv(1)["inventory"]["clues"], 2)
+
+
+class TwoSidedTests(EffectsTestBase):
+    """Двусторонние карты: front/back и flip_self."""
+
+    def test_apply_front_side(self):
+        eff = {
+            "front": {"trigger": "on_play", "steps": [
+                {"op": "gain", "target": "self", "clues": 1}]},
+            "back": {"trigger": "on_play", "steps": [
+                {"op": "lose", "target": "self", "sanity": 1}]},
+        }
+        effects.apply_effect(self.game, eff, {"player_id": 1}, side=0)
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+        self.assertEqual(self.inv(1)["sanity"], 3)
+
+    def test_apply_back_side(self):
+        eff = {
+            "front": {"trigger": "on_play", "steps": [
+                {"op": "gain", "target": "self", "clues": 1}]},
+            "back": {"trigger": "on_play", "steps": [
+                {"op": "lose", "target": "self", "sanity": 1}]},
+        }
+        effects.apply_effect(self.game, eff, {"player_id": 1}, side=1)
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 2)
+        self.assertEqual(self.inv(1)["sanity"], 2)
+
+    def test_flat_effect_only_front(self):
+        eff = {"trigger": "on_acquire", "steps": [
+            {"op": "gain", "target": "self", "clues": 1}]}
+        # side=1 для плоского эффекта — ничего не делает
+        res = effects.apply_effect(self.game, eff, {"player_id": 1}, side=1)
+        self.assertFalse(res["applied"])
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 2)
+
+    def test_flip_self_toggles_side(self):
+        # Кладём заклинание в инвентарь
+        self.inv(1)["inventory"]["spells"].append(
+            {"card_id": 604, "name": "Иссушение", "side": 0})
+        eff = {"front": {"trigger": "on_play", "steps": [{"op": "flip_self"}]}}
+        effects.apply_effect(
+            self.game, eff,
+            {"player_id": 1, "source_card_id": 604}, side=0)
+        spell = self.inv(1)["inventory"]["spells"][0]
+        self.assertEqual(spell["side"], 1)
+
+    def test_flip_self_twice_returns(self):
+        self.inv(1)["inventory"]["spells"].append(
+            {"card_id": 604, "name": "Иссушение", "side": 0})
+        eff = {"front": {"trigger": "on_play", "steps": [{"op": "flip_self"}]}}
+        effects.apply_effect(self.game, eff,
+                             {"player_id": 1, "source_card_id": 604}, side=0)
+        effects.apply_effect(self.game, eff,
+                             {"player_id": 1, "source_card_id": 604}, side=0)
+        self.assertEqual(self.inv(1)["inventory"]["spells"][0]["side"], 0)
+
+    def test_validate_two_sided(self):
+        eff = {
+            "front": {"trigger": "on_play", "steps": [{"op": "flip_self"}]},
+            "back": {"trigger": "on_play", "steps": [{"op": "bad_op"}]},
+        }
+        errors = effects.validate_effect(eff)
+        self.assertTrue(any("bad_op" in e for e in errors))

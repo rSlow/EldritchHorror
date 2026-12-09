@@ -305,6 +305,11 @@ cython_debug/
 /data/
 
 # Backend: генерируемые данные и медиа
-backend/data/
+# Игнорируем содержимое backend/data/, но не саму папку — чтобы можно было
+# версионировать разметку эффектов (backend/data/effects/).
+backend/data/*
+# ...но разметка эффектов карт — исходник, её версионируем
+!backend/data/effects/
+!backend/data/effects/**
 backend/media/
 backend/staticfiles/

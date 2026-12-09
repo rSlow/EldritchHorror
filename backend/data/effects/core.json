@@ -1,0 +1,295 @@
+{
+  "204": {
+    "front": {
+      "trigger": "on_acquire",
+      "steps": [
+        {
+          "op": "damage_monsters_in_location",
+          "location": "$choice.location",
+          "amount": 4
+        },
+        {
+          "op": "discard_self"
+        }
+      ]
+    }
+  },
+  "205": {
+    "front": {
+      "trigger": "on_acquire",
+      "steps": [
+        {
+          "op": "restore",
+          "target": "self",
+          "health": 99,
+          "sanity": 99
+        },
+        {
+          "op": "discard_self"
+        }
+      ]
+    }
+  },
+  "217": {
+    "front": {
+      "trigger": "on_acquire",
+      "steps": [
+        {
+          "op": "modify_doom",
+          "amount": -1
+        },
+        {
+          "op": "discard_self"
+        }
+      ]
+    }
+  },
+  "218": {
+    "front": {
+      "trigger": "on_acquire",
+      "steps": [
+        {
+          "op": "discard_condition",
+          "target": "self",
+          "name": "$choice.condition"
+        },
+        {
+          "op": "discard_self"
+        }
+      ]
+    }
+  },
+  "604": {
+    "front": {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "check",
+          "skill": "Знания",
+          "then": [
+            {
+              "op": "damage_monster",
+              "token_id": "$ctx.monster_token_id",
+              "amount": 2
+            }
+          ]
+        },
+        {
+          "op": "flip_self"
+        }
+      ]
+    },
+    "back": {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "check_by_successes",
+          "skill": "Знания",
+          "branches": [
+            {
+              "min": 0,
+              "max": 1,
+              "steps": [
+                {
+                  "op": "lose",
+                  "target": "self",
+                  "sanity": 2
+                }
+              ]
+            },
+            {
+              "min": 2,
+              "max": 2,
+              "steps": []
+            },
+            {
+              "min": 3,
+              "steps": [
+                {
+                  "op": "damage_monster",
+                  "token_id": "$ctx.monster_token_id",
+                  "amount": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "flip_self"
+        }
+      ]
+    }
+  },
+  "605": {
+    "front": {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "check",
+          "skill": "Знания",
+          "then": [
+            {
+              "op": "damage_monster",
+              "token_id": "$ctx.monster_token_id",
+              "amount": 2
+            }
+          ]
+        },
+        {
+          "op": "flip_self"
+        }
+      ]
+    },
+    "back": {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "check_by_successes",
+          "skill": "Знания",
+          "branches": [
+            {
+              "min": 0,
+              "max": 1,
+              "steps": [
+                {
+                  "op": "lose",
+                  "target": "self",
+                  "sanity": 2
+                }
+              ]
+            },
+            {
+              "min": 2,
+              "max": 2,
+              "steps": []
+            },
+            {
+              "min": 3,
+              "steps": [
+                {
+                  "op": "damage_monster",
+                  "token_id": "$ctx.monster_token_id",
+                  "amount": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "flip_self"
+        }
+      ]
+    }
+  },
+  "828": {
+    "front": {
+      "trigger": "passive",
+      "steps": []
+    },
+    "back": {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "remove_monster",
+          "token_id": "$choice.monster_token_id"
+        },
+        {
+          "op": "flip_self"
+        }
+      ]
+    }
+  },
+  "829": {
+    "front": {
+      "trigger": "passive",
+      "steps": []
+    },
+    "back": {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "remove_monster",
+          "token_id": "$choice.monster_token_id"
+        },
+        {
+          "op": "flip_self"
+        }
+      ]
+    }
+  },
+  "830": {
+    "front": {
+      "trigger": "passive",
+      "steps": []
+    },
+    "back": {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "remove_monster",
+          "token_id": "$choice.monster_token_id"
+        },
+        {
+          "op": "flip_self"
+        }
+      ]
+    }
+  },
+  "822": {
+    "front": {
+      "trigger": "passive",
+      "steps": []
+    },
+    "back": {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "spawn_monster",
+          "location": "$self.location",
+          "count": 1
+        },
+        {
+          "op": "flip_self"
+        }
+      ]
+    }
+  },
+  "823": {
+    "front": {
+      "trigger": "passive",
+      "steps": []
+    },
+    "back": {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "spawn_monster",
+          "location": "$self.location",
+          "count": 1
+        },
+        {
+          "op": "flip_self"
+        }
+      ]
+    }
+  },
+  "831": {
+    "front": {
+      "trigger": "passive",
+      "steps": []
+    },
+    "back": {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "spawn_monster",
+          "location": "$self.location",
+          "count": 1
+        },
+        {
+          "op": "flip_self"
+        }
+      ]
+    }
+  }
+}

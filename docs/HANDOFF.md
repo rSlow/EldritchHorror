@@ -127,7 +127,11 @@
   - [x] `effects.py` — движок: `apply_effect`, `apply_steps`,
         `validate_effect`, резолв `$ctx/$choice`, ~25 операций,
         условия, Благословение/Проклятие (порог успеха) (38 тестов).
-  - [ ] Разметка карт базовой игры (`Card.data["effect"]`).
+  - [x] Поле `Card.effect` (JSON, отдельно от `data`) + миграция 0003.
+  - [x] Двусторонние карты (front/back), `flip_self` переключает сторону.
+  - [x] `mark_effects` — наложение разметки из `backend/data/effects/*.json`.
+  - [x] Разметка 12 карт базовой игры (услуги, Иссушение, Благословение/
+        Проклятие с оборотами).
   - [ ] Подключение эффектов к действиям/бою/контактам (сервисы).
 - **Этап C — фаза Мифа** (`mythos.py`): знамение, doom, врата, наплыв,
   улики, текст карты.
@@ -136,20 +140,21 @@
 
 - Готово: `dice.py`, `phases.py`, `actions.py`, `combat.py`
   (+тесты), `docs/phases.md`, `docs/HANDOFF.md`.
-- Готово (Этап B, движок): `docs/effects.md`, `effects.py`,
-  `test_effects.py`; `dice.py` расширен порогом успеха (`success_min`).
-- Тесты: **88 зелёных** (50 Этап A + 38 эффекты).
-- Незакоммичено (git): `docs/effects.md`, `effects.py`, `test_effects.py`,
-  `dice.py` (success_min), `docs/HANDOFF.md`.
+- Готово (Этап B): `docs/effects.md`, `effects.py` (двусторонние карты,
+  flip_self), `test_effects.py` (44), `Card.effect` + миграция 0003,
+  `mark_effects`, разметка `backend/data/effects/core.json` (12 карт).
+- Тесты: **94 зелёных** (50 Этап A + 44 эффекты).
+- Незакоммичено (git): `models.py`, миграция 0003, `effects.py`,
+  `test_effects.py`, `mark_effects.py`, `data/effects/core.json`,
+  `docs/effects.md`, `docs/HANDOFF.md`.
 
 ## Следующий шаг
 
-Движок эффектов готов (`effects.py`, 38 тестов). Далее по Этапу B:
-1. Разметить эффекты карт базовой игры (`Card.data["effect"]`) —
-   начать с активов/услуг (Медицинская помощь, Спецоперация, Радиосвязь),
-   заклинаний (Иссушение, Ясновидение), состояний (Благословение/Проклятие).
-2. Подключить `effects.apply_effect` к сервисам: получение карты
+Движок эффектов + разметка 12 карт core готовы (94 теста). Далее:
+1. Подключить `effects.apply_effect` к сервисам: получение карты
    (on_acquire), розыгрыш (on_play), отдых (on_rest), бой (on_combat).
+   Передавать `side` из инвентаря и `source_card_id` в ctx.
+2. Расширить разметку (остальные карты core, затем дополнения).
 3. Затем — Этап C (фаза Мифа, `mythos.py`).
 
 ## ВАЖНО (окружение)
