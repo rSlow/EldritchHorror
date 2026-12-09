@@ -1,0 +1,366 @@
+"""API лобби и партии (django-ninja)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ninja import Router, Schema
+from ninja.errors import HttpError
+from ninja_jwt.authentication import JWTAuth
+
+from apps.game import services
+from apps.game.models import Card, Expansion, Game, Player
+from apps.game.services import LobbyError
+
+router = Router(tags=["game"], auth=JWTAuth())
+
+
+# ---------------------------------------------------------------------------
+# Схемы
+# ---------------------------------------------------------------------------
+
+
+class ErrorOut(Schema):
+    detail: str
+
+
+class ExpansionOut(Schema):
+    code: str
+    name: str
+    kind: str
+
+
+class CardBrief(Schema):
+    id: int
+    name: str
+    card_type: str
+    subtype: str = ""
+    expansion_code: str | None = None
+
+
+class PlayerOut(Schema):
+    id: int
+    user_id: int
+    user_name: str
+    investigator: CardBrief | None = None
+    seat_order: int
+    is_ready: bool
+
+
+class GameOut(Schema):
+    id: int
+    code: str
+    name: str
+    status: str
+    host_id: int
+    max_players: int
+    turn_order_mode: str
+    ancient: CardBrief | None = None
+    expansions: list[ExpansionOut]
+    players: list[PlayerOut]
+    has_password: bool
+    current_round: int
+    current_phase: str
+    lead_investigator_id: int | None = None
+
+
+class CreateGameIn(Schema):
+    name: str = ""
+    max_players: int = 4
+    password: str = ""
+    expansion_codes: list[str] = []
+    turn_order_mode: str = "join"
+
+
+class JoinGameIn(Schema):
+    code: str
+    password: str = ""
+
+
+class SelectInvestigatorIn(Schema):
+    investigator_id: int
+
+
+class ReadyIn(Schema):
+    ready: bool
+
+
+class UpdateSettingsIn(Schema):
+    name: str | None = None
+    max_players: int | None = None
+    turn_order_mode: str | None = None
+    ancient_id: int | None = None
+    expansion_codes: list[str] | None = None
+
+
+class MythosConfigIn(Schema):
+    config: dict[str, Any]
+
+
+class MythosRequirementsOut(Schema):
+    requirements: dict[str, dict[str, int]]
+
+
+# ---------------------------------------------------------------------------
+# Хелперы
+# ---------------------------------------------------------------------------
+
+
+def _card_brief(card: Card | None) -> CardBrief | None:
+    if not card:
+        return None
+    return CardBrief(
+        id=card.id,
+        name=card.name,
+        card_type=card.card_type,
+        subtype=card.subtype,
+        expansion_code=card.expansion.code if card.expansion else None,
+    )
+
+
+def _player_out(p: Player) -> PlayerOut:
+    return PlayerOut(
+        id=p.id,
+        user_id=p.user_id,
+        user_name=p.user.name,
+        investigator=_card_brief(p.investigator),
+        seat_order=p.seat_order,
+        is_ready=p.is_ready,
+    )
+
+
+def _game_out(game: Game) -> GameOut:
+    return GameOut(
+        id=game.id,
+        code=game.code,
+        name=game.name,
+        status=game.status,
+        host_id=game.host_id,
+        max_players=game.max_players,
+        turn_order_mode=game.turn_order_mode,
+        ancient=_card_brief(game.ancient),
+        expansions=[
+            ExpansionOut(code=e.code, name=e.name, kind=e.kind)
+            for e in game.expansions.all()
+        ],
+        players=[
+            _player_out(p)
+            for p in game.players.select_related("user", "investigator").all()
+        ],
+        has_password=bool(game.password_hash),
+        current_round=game.current_round,
+        current_phase=game.current_phase,
+        lead_investigator_id=game.lead_investigator_id,
+    )
+
+
+def _get_game(code: str) -> Game:
+    game = Game.objects.filter(code=code.upper()).first()
+    if not game:
+        raise HttpError(404, "Комната не найдена")
+    return game
+
+
+def _require_member(game: Game, user) -> Player:
+    player = Player.objects.filter(game=game, user=user).first()
+    if not player:
+        raise HttpError(403, "Вы не участник этой партии")
+    return player
+
+
+# ---------------------------------------------------------------------------
+# Справочники (для лобби)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/expansions", response=list[ExpansionOut])
+def list_expansions(request):
+    """Список всех дополнений (для выбора в лобби)."""
+    return [
+        ExpansionOut(code=e.code, name=e.name, kind=e.kind)
+        for e in Expansion.objects.all()
+    ]
+
+
+@router.get("/ancients", response=list[CardBrief])
+def list_ancients(request, expansion_codes: str = ""):
+    """Список Древних (опционально — по кодам дополнений через запятую)."""
+    qs = Card.objects.filter(card_type="Лист Древнего")
+    if expansion_codes:
+        codes = [c.strip() for c in expansion_codes.split(",") if c.strip()]
+        qs = qs.filter(expansion__code__in=codes)
+    return [_card_brief(c) for c in qs]
+
+
+@router.get("/investigators", response=list[CardBrief])
+def list_investigators(request, expansion_codes: str = ""):
+    """Список сыщиков (опционально — по кодам дополнений)."""
+    qs = Card.objects.filter(card_type="Лист сыщика")
+    if expansion_codes:
+        codes = [c.strip() for c in expansion_codes.split(",") if c.strip()]
+        qs = qs.filter(expansion__code__in=codes)
+    return [_card_brief(c) for c in qs]
+
+
+# ---------------------------------------------------------------------------
+# Лобби
+# ---------------------------------------------------------------------------
+
+
+@router.post("/games", response={201: GameOut, 400: ErrorOut})
+def create_game(request, payload: CreateGameIn):
+    """Создать комнату (хост)."""
+    try:
+        game = services.create_game(
+            request.user,
+            name=payload.name,
+            max_players=payload.max_players,
+            password=payload.password,
+            expansion_codes=payload.expansion_codes,
+            turn_order_mode=payload.turn_order_mode,
+        )
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return 201, _game_out(game)
+
+
+@router.get("/games/active", response={200: GameOut, 404: ErrorOut})
+def active_game(request):
+    """Активная партия текущего пользователя (если есть)."""
+    game = services.get_active_game_for_user(request.user)
+    if not game:
+        raise HttpError(404, "Нет активной партии")
+    return _game_out(game)
+
+
+@router.post("/games/join", response={200: GameOut, 400: ErrorOut})
+def join_game(request, payload: JoinGameIn):
+    """Войти в комнату по коду."""
+    try:
+        services.join_game(request.user, payload.code, payload.password)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    game = _get_game(payload.code)
+    return _game_out(game)
+
+
+@router.get("/games/{code}", response=GameOut)
+def get_game(request, code: str):
+    """Детали комнаты."""
+    game = _get_game(code)
+    _require_member(game, request.user)
+    return _game_out(game)
+
+
+@router.post("/games/{code}/leave", response={200: dict, 400: ErrorOut})
+def leave_game(request, code: str):
+    """Покинуть комнату (в лобби)."""
+    game = _get_game(code)
+    try:
+        services.leave_game(request.user, game)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return {"ok": True}
+
+
+@router.post("/games/{code}/investigator", response={200: PlayerOut, 400: ErrorOut})
+def select_investigator(request, code: str, payload: SelectInvestigatorIn):
+    """Выбрать сыщика."""
+    game = _get_game(code)
+    try:
+        player = services.select_investigator(
+            request.user, game, payload.investigator_id
+        )
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return _player_out(player)
+
+
+@router.post("/games/{code}/ready", response={200: PlayerOut, 400: ErrorOut})
+def set_ready(request, code: str, payload: ReadyIn):
+    """Установить готовность."""
+    game = _get_game(code)
+    try:
+        player = services.set_ready(request.user, game, payload.ready)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return _player_out(player)
+
+
+@router.patch("/games/{code}/settings", response={200: GameOut, 400: ErrorOut})
+def update_settings(request, code: str, payload: UpdateSettingsIn):
+    """Хост: обновить настройки лобби."""
+    game = _get_game(code)
+    fields = payload.dict(exclude_unset=True)
+    try:
+        game = services.update_settings(request.user, game, **fields)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return _game_out(game)
+
+
+@router.get("/games/{code}/mythos-requirements", response=MythosRequirementsOut)
+def mythos_requirements(request, code: str):
+    """Требования к колоде мифов для выбранного Древнего."""
+    game = _get_game(code)
+    _require_member(game, request.user)
+    if not game.ancient:
+        raise HttpError(400, "Древний не выбран")
+    return MythosRequirementsOut(
+        requirements=services.get_ancient_mythos_requirements(game.ancient)
+    )
+
+
+@router.put("/games/{code}/mythos-config", response={200: GameOut, 400: ErrorOut})
+def set_mythos_config(request, code: str, payload: MythosConfigIn):
+    """Хост: задать конфигурацию колоды мифов."""
+    game = _get_game(code)
+    try:
+        game = services.set_mythos_config(request.user, game, payload.config)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return _game_out(game)
+
+
+@router.post("/games/{code}/start", response={200: GameOut, 400: ErrorOut})
+def start_game(request, code: str):
+    """Хост: начать игру."""
+    game = _get_game(code)
+    try:
+        game = services.start_game(request.user, game)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return _game_out(game)
+
+
+@router.post("/games/{code}/pause", response={200: GameOut, 400: ErrorOut})
+def pause_game(request, code: str):
+    """Хост: поставить на паузу."""
+    game = _get_game(code)
+    try:
+        game = services.pause_game(request.user, game)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return _game_out(game)
+
+
+@router.post("/games/{code}/resume", response={200: GameOut, 400: ErrorOut})
+def resume_game(request, code: str):
+    """Хост: снять паузу."""
+    game = _get_game(code)
+    try:
+        game = services.resume_game(request.user, game)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return _game_out(game)
+
+
+@router.post("/games/{code}/finish", response={200: GameOut, 400: ErrorOut})
+def finish_game(request, code: str, defeat: bool = False):
+    """Хост: завершить игру (опционально — поражением)."""
+    game = _get_game(code)
+    try:
+        game = services.finish_game(request.user, game, defeat=defeat)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return _game_out(game)

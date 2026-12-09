@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""
+Парсер базы карт «Древнего ужаса» (Eldritch Horror) с arkham.town.
+
+Обходит все наборы (дополнения), собирает ID карт, парсит каждую карту
+в структурированный JSON и сохраняет снапшот в backend/data/cards/.
+
+Запуск:
+    python backend/scripts/parse_cards.py
+
+Результат:
+    backend/data/cards/expansions.json  — список дополнений
+    backend/data/cards/cards.json       — все карты
+
+Скрипт не зависит от Django — это чистый Python + requests + BeautifulSoup.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import requests
+from bs4 import BeautifulSoup
+
+BASE_URL = "https://arkham.town"
+OUTPUT_DIR = Path(__file__).resolve().parent.parent / "data" / "cards"
+
+# Коды наборов (дополнений) на сайте. Порядок важен для стабильности вывода.
+EXPANSION_CODES = [
+    "core",       # Базовая игра
+    "fl",         # Забытые тайны
+    "mom",        # Хребты безумия
+    "sr",         # Таинственные руины
+    "utp",        # Под пирамидами
+    "soc",        # Знамения Каркозы
+    "dl",         # Мир грёз
+    "cir",        # Разрушенные города
+    "mon",        # Маски Ньярлатхотепа
+    "yuggoth",    # Дети Юггота (фанатское)
+    "journey",    # Путешествие в неизведанное (фанатское)
+    "outerworlds",  # Больше иных миров (фанатское)
+]
+
+# Иконки характеристик в тексте карт -> человекочитаемое имя
+ICON_MAP = {
+    "lore": "Знания",
+    "obs": "Внимание",
+    "str": "Сила",
+    "will": "Воля",
+    "infl": "Общение",
+    "rec": "Расплата",
+}
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+    )
+}
+
+
+def fetch(url: str, session: requests.Session, retries: int = 3) -> str:
+    """GET с ретраями и вежливой паузой."""
+    last_exc: Exception | None = None
+    for attempt in range(retries):
+        try:
+            resp = session.get(url, headers=HEADERS, timeout=30)
+            resp.raise_for_status()
+            return resp.text
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            time.sleep(1.5 * (attempt + 1))
+    raise RuntimeError(f"Не удалось загрузить {url}: {last_exc}")
+
+
+def collect_card_ids(session: requests.Session) -> dict[str, list[int]]:
+    """Собирает ID карт по каждому набору."""
+    result: dict[str, list[int]] = {}
+    for code in EXPANSION_CODES:
+        html = fetch(f"{BASE_URL}/eh/set/{code}", session)
+        ids = sorted({int(m) for m in re.findall(r"/eh/card/(\d+)", html)})
+        result[code] = ids
+        print(f"  {code}: {len(ids)} карт")
+        time.sleep(0.3)
+    return result
+
+
+def parse_expansions(session: requests.Session) -> list[dict[str, Any]]:
+    """Парсит страницу дополнений: код, название, тип, описание."""
+    html = fetch(f"{BASE_URL}/eh/expansions", session)
+    soup = BeautifulSoup(html, "html.parser")
+
+    expansions: list[dict[str, Any]] = []
+    for article in soup.select("article"):
+        link = article.select_one('a[href^="/eh/set/"]')
+        if not link:
+            continue
+        code = link["href"].rsplit("/", 1)[-1]
+        header = article.select_one("header")
+        if not header:
+            continue
+        title_el = header.select_one("h2")
+        kind_el = header.select_one(".xl-n")
+        desc_el = header.select_one("p")
+        expansions.append(
+            {
+                "code": code,
+                "name": title_el.get_text(strip=True) if title_el else code,
+                "kind": kind_el.get_text(strip=True) if kind_el else "",
+                "description": desc_el.get_text(strip=True) if desc_el else "",
+            }
+        )
+    return expansions
+
+
+def _text_with_icons(el) -> str:
+    """Извлекает текст, заменяя иконки характеристик на [Знания] и т.п."""
+    if el is None:
+        return ""
+    for ic in el.select("span.ic"):
+        classes = ic.get("class", [])
+        key = next((c[3:] for c in classes if c.startswith("ic-")), None)
+        label = ICON_MAP.get(key, key or "")
+        ic.replace_with(f"[{label}]")
+    text = el.get_text(" ", strip=True)
+    text = re.sub(r"\s+([.,;:!?)])", r"\1", text)
+    text = re.sub(r"\(\s+", "(", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _parse_meta(soup: BeautifulSoup) -> dict[str, str]:
+    """Парсит блок <dl> с метаданными (Вид, Набор, Номер, ...)."""
+    meta: dict[str, str] = {}
+    for div in soup.select("dl > div"):
+        dt = div.find("dt")
+        dd = div.find("dd")
+        if dt and dd:
+            key = dt.get_text(strip=True)
+            val = dd.get_text(" ", strip=True)
+            meta[key] = re.sub(r"\s+", " ", val).strip()
+    return meta
+
+
+def _parse_sides(soup: BeautifulSoup) -> list[dict[str, Any]]:
+    """Парсит стороны карты (лицо/оборот) с текстом и зонами."""
+    sides: list[dict[str, Any]] = []
+    for section in soup.select("section.tside"):
+        side_index = section.get("data-side", "0")
+        side: dict[str, Any] = {"side": int(side_index)}
+
+        ttl = section.select_one(".ttl")
+        if ttl:
+            coin = ttl.select_one(".coin")
+            title = ttl.select_one(".t")
+            if coin:
+                side["cost"] = coin.get_text(strip=True)
+            if title:
+                side["title"] = title.get_text(strip=True)
+
+        tr = section.select_one(".tr")
+        if tr:
+            side["subtitle"] = tr.get_text(strip=True)
+
+        zones = []
+        for zone in section.select(".zone"):
+            h4 = zone.find("h4")
+            p = zone.find("p")
+            zones.append(
+                {
+                    "name": h4.get_text(strip=True) if h4 else "",
+                    "text": _text_with_icons(p),
+                }
+            )
+        if zones:
+            side["zones"] = zones
+
+        plaque = section.select_one(".plaque")
+        if plaque:
+            side["plaque"] = plaque.get_text(strip=True)
+
+        body = section.select_one(".body")
+        if body:
+            kind = body.select_one(".kind")
+            p = body.find("p")
+            side["kind"] = kind.get_text(strip=True) if kind else ""
+            side["body_text"] = _text_with_icons(p)
+
+        recl = section.select_one(".recl")
+        if recl:
+            side["recl"] = _text_with_icons(recl)
+
+        paragraphs = []
+        for pad in section.select(".pad"):
+            for p in pad.find_all("p", recursive=False):
+                txt = _text_with_icons(p)
+                if txt:
+                    paragraphs.append(txt)
+        if paragraphs:
+            side["text"] = paragraphs
+
+        plainback = section.select_one(".plainback")
+        if plainback:
+            side["plainback"] = plainback.get_text(" ", strip=True)
+
+        sides.append(side)
+    return sides
+
+
+def _parse_investigator(soup: BeautifulSoup) -> dict[str, Any]:
+    """Парсит специфику листа сыщика: здоровье, рассудок, навыки, случаи."""
+    data: dict[str, Any] = {}
+
+    vit = soup.select_one(".pp-vit")
+    if vit:
+        hp = vit.select_one(".seal.hp")
+        san = vit.select_one(".seal.san")
+        if hp:
+            data["health"] = int(hp.get_text(strip=True))
+        if san:
+            data["sanity"] = int(san.get_text(strip=True))
+
+    skills = {}
+    for stamp in soup.select(".stamp"):
+        small = stamp.find("small")
+        b = stamp.find("b")
+        if small and b:
+            skills[small.get_text(strip=True)] = int(b.get_text(strip=True))
+    if skills:
+        data["skills"] = skills
+
+    cases = {}
+    for case in soup.select(".pp-case"):
+        h5 = case.find("h5")
+        p = case.find("p")
+        if h5 and p:
+            cases[h5.get_text(strip=True)] = _text_with_icons(p)
+    if cases:
+        data["cases"] = cases
+
+    return data
+
+
+def _parse_ancient(soup: BeautifulSoup) -> dict[str, Any]:
+    """Парсит специфику листа Древнего: культисты, подготовка, колода мифов,
+    способности, пробуждение."""
+    data: dict[str, Any] = {}
+
+    doom = soup.select_one(".ag-l .dn i")
+    if doom:
+        try:
+            data["doom"] = int(doom.get_text(strip=True))
+        except ValueError:
+            pass
+
+    panels: dict[str, Any] = {}
+    for panel in soup.select(".ag-l .panel"):
+        h5 = panel.find("h5")
+        if not h5:
+            continue
+        title = h5.get_text(strip=True)
+
+        if title == "Культисты":
+            cultist: dict[str, Any] = {}
+            tough = panel.select_one(".cultist .tough")
+            if tough:
+                cultist["toughness"] = tough.get_text(strip=True)
+            rows = []
+            for srow in panel.select(".cultist .srow"):
+                cells = srow.find_all("div", recursive=False)
+                if len(cells) >= 2:
+                    rows.append(
+                        {
+                            "check": _text_with_icons(cells[0]),
+                            "value": cells[1].get_text(strip=True),
+                        }
+                    )
+            if rows:
+                cultist["checks"] = rows
+            p = panel.select_one(".cultist p")
+            if p:
+                cultist["text"] = _text_with_icons(p)
+            panels["cultists"] = cultist
+
+        elif title == "Подготовка":
+            p = panel.find("p")
+            if p:
+                panels["setup"] = _text_with_icons(p)
+
+        elif title == "Колода Мифов":
+            deck = []
+            for tr in panel.select("table.deckt tr"):
+                tds = tr.find_all("td")
+                if len(tds) >= 4:
+                    deck.append(
+                        {
+                            "stage": tds[0].get_text(strip=True),
+                            "green": tds[1].get_text(strip=True),
+                            "yellow": tds[2].get_text(strip=True),
+                            "blue": tds[3].get_text(strip=True),
+                        }
+                    )
+            if deck:
+                panels["mythos_deck"] = deck
+
+    if panels:
+        data["panels"] = panels
+
+    ag_r = soup.select_one(".ag-r")
+    if ag_r:
+        ep = ag_r.select_one(".ep")
+        if ep:
+            data["epithet"] = ep.get_text(strip=True)
+        abilities = [_text_with_icons(li) for li in ag_r.select("ul li")]
+        if abilities:
+            data["abilities"] = abilities
+        lore = ag_r.select_one(".lore p")
+        if lore:
+            data["lore"] = _text_with_icons(lore)
+
+    back = soup.select_one('.tside[data-side="1"] .last')
+    if back:
+        t = back.select_one(".t")
+        fl = back.select_one(".fl p")
+        defeat = back.find("p", string=re.compile("проиграли"))
+        data["awakening"] = {
+            "title": t.get_text(strip=True) if t else "",
+            "text": _text_with_icons(fl),
+            "defeat": _text_with_icons(defeat) if defeat else "",
+        }
+
+    return data
+
+
+def parse_card(card_id: int, session: requests.Session) -> dict[str, Any] | None:
+    """Парсит одну карту по ID."""
+    url = f"{BASE_URL}/eh/card/{card_id}"
+    try:
+        html = fetch(url, session)
+    except RuntimeError as exc:
+        print(f"  ! карта {card_id}: {exc}", file=sys.stderr)
+        return None
+
+    soup = BeautifulSoup(html, "html.parser")
+
+    h1 = soup.find("h1")
+    name = h1.get_text(strip=True) if h1 else ""
+
+    chip = soup.select_one(".sub .chip")
+    card_type = ""
+    if chip:
+        swatch = chip.select_one(".swatch")
+        if swatch:
+            swatch.extract()
+        card_type = chip.get_text(strip=True)
+
+    meta = _parse_meta(soup)
+    sides = _parse_sides(soup)
+
+    card: dict[str, Any] = {
+        "id": card_id,
+        "name": name,
+        "type": card_type,
+        "meta": meta,
+        "sides": sides,
+        "url": url,
+    }
+
+    flipper = soup.select_one("#flipper")
+    if flipper:
+        imgs = flipper.find_all("img")
+        images = []
+        for img in imgs:
+            src = img.get("src", "")
+            if src:
+                images.append(BASE_URL + src if src.startswith("/") else src)
+        if images:
+            card["images"] = images
+
+    if card_type == "Лист сыщика":
+        inv = _parse_investigator(soup)
+        if inv:
+            card["investigator"] = inv
+
+    if card_type == "Лист Древнего":
+        anc = _parse_ancient(soup)
+        if anc:
+            card["ancient"] = anc
+
+    return card
+
+
+def main() -> None:
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    session = requests.Session()
+
+    print("Парсинг дополнений...")
+    expansions = parse_expansions(session)
+    print(f"  найдено дополнений: {len(expansions)}")
+
+    print("Сбор ID карт по наборам...")
+    ids_by_expansion = collect_card_ids(session)
+
+    all_ids = sorted({cid for ids in ids_by_expansion.values() for cid in ids})
+    print(f"Всего уникальных карт: {len(all_ids)}")
+
+    cards: list[dict[str, Any]] = []
+    for i, card_id in enumerate(all_ids, 1):
+        card = parse_card(card_id, session)
+        if card:
+            cards.append(card)
+        if i % 50 == 0:
+            print(f"  обработано {i}/{len(all_ids)}")
+        time.sleep(0.15)
+
+    exp_path = OUTPUT_DIR / "expansions.json"
+    cards_path = OUTPUT_DIR / "cards.json"
+
+    exp_path.write_text(
+        json.dumps(expansions, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    cards_path.write_text(
+        json.dumps(cards, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    print("\nГотово:")
+    print(f"  {exp_path} ({len(expansions)} дополнений)")
+    print(f"  {cards_path} ({len(cards)} карт)")
+
+
+if __name__ == "__main__":
+    main()

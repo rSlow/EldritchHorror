@@ -303,3 +303,8 @@ cython_debug/
 
 # Данные приложения (статика, медиа, локальная БД)
 /data/
+
+# Backend: генерируемые данные и медиа
+backend/data/
+backend/media/
+backend/staticfiles/

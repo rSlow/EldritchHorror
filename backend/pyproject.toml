@@ -9,7 +9,12 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "channels>=4.3.2",
+    "channels-redis>=4.3.0",
+    "daphne>=4.2.3",
     "django>=6.1",
+    "django-ninja>=1.8.0",
+    "django-ninja-jwt>=5.4.5",
     "djangorestframework>=3.18.0",
     "gunicorn>=27.0.1",
     "psycopg[binary]>=3.3.10",
@@ -22,3 +27,11 @@ dependencies = [
 [build-system]
 requires = ["uv_build>=0.12.5,<0.13.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "beautifulsoup4>=4.15.0",
+    "pillow>=13.0.0",
+    "requests>=2.34.2",
+    "websockets>=17.4",
+]

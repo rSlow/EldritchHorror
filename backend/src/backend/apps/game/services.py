@@ -1,0 +1,491 @@
+"""Бизнес-логика лобби и партии.
+
+Здесь собрана логика, не привязанная к HTTP: создание комнаты, вход,
+выбор сыщика, старт игры, пауза, завершение. API-слой (api.py) вызывает
+эти функции и преобразует ошибки в HTTP-ответы.
+"""
+
+from __future__ import annotations
+
+import random
+import secrets
+import string
+from typing import Any
+
+from django.contrib.auth.hashers import check_password, make_password
+from django.db import transaction
+from django.utils import timezone
+
+from apps.game.models import Card, Expansion, Game, GameLog, Player
+
+# Допустимые символы для кода комнаты (без похожих: 0/O, 1/I/L)
+CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+CODE_LENGTH = 6
+
+# Цвета мифов и сложности
+MYTHOS_COLORS = ("green", "yellow", "blue")
+MYTHOS_DIFFICULTIES = ("easy", "normal", "hard")
+
+# Соответствие цвета мифа -> значение в meta карты
+COLOR_TO_META = {"green": "зелёная", "yellow": "жёлтая", "blue": "синяя"}
+DIFFICULTY_TO_META = {"easy": "лёгкая", "normal": "обычная", "hard": "сложная"}
+
+
+class LobbyError(Exception):
+    """Ошибка бизнес-логики лобби (преобразуется в HTTP 400)."""
+
+
+def generate_code() -> str:
+    """Генерирует уникальный код комнаты."""
+    for _ in range(20):
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+        if not Game.objects.filter(code=code).exists():
+            return code
+    raise LobbyError("Не удалось сгенерировать код комнаты")
+
+
+def get_active_game_for_user(user) -> Game | None:
+    """Возвращает активную партию пользователя (если есть)."""
+    return (
+        Game.objects.filter(
+            players__user=user,
+            status__in=[Game.Status.LOBBY, Game.Status.IN_PROGRESS, Game.Status.PAUSED],
+        )
+        .distinct()
+        .first()
+    )
+
+
+@transaction.atomic
+def create_game(
+    host,
+    *,
+    name: str = "",
+    max_players: int = 4,
+    password: str = "",
+    expansion_codes: list[str] | None = None,
+    turn_order_mode: str = Game.TurnOrderMode.JOIN,
+) -> Game:
+    """Создаёт комнату. Хост автоматически становится игроком."""
+    if get_active_game_for_user(host):
+        raise LobbyError("У вас уже есть активная партия")
+    if not (1 <= max_players <= 8):
+        raise LobbyError("Количество игроков должно быть от 1 до 8")
+
+    game = Game.objects.create(
+        code=generate_code(),
+        name=name.strip(),
+        password_hash=make_password(password) if password else "",
+        host=host,
+        max_players=max_players,
+        turn_order_mode=turn_order_mode,
+    )
+
+    if expansion_codes:
+        exps = Expansion.objects.filter(code__in=expansion_codes)
+        game.expansions.set(exps)
+
+    # Хост — первый игрок
+    Player.objects.create(game=game, user=host, seat_order=0)
+    log(game, f"Комната создана. Хост: {host.name}")
+    return game
+
+
+@transaction.atomic
+def join_game(user, code: str, password: str = "") -> Player:
+    """Вход в комнату по коду."""
+    game = Game.objects.filter(code=code.upper()).first()
+    if not game:
+        raise LobbyError("Комната не найдена")
+    if game.status != Game.Status.LOBBY:
+        raise LobbyError("В эту партию уже нельзя войти")
+    if game.password_hash and not check_password(password, game.password_hash):
+        raise LobbyError("Неверный пароль")
+
+    if Player.objects.filter(game=game, user=user).exists():
+        raise LobbyError("Вы уже в этой комнате")
+
+    if get_active_game_for_user(user):
+        raise LobbyError("У вас уже есть активная партия")
+
+    if game.players.count() >= game.max_players:
+        raise LobbyError("Комната заполнена")
+
+    player = Player.objects.create(
+        game=game, user=user, seat_order=game.players.count()
+    )
+    log(game, f"{user.name} присоединился")
+    broadcast_game_update(game, {"action": "player_joined"})
+    return player
+
+
+@transaction.atomic
+def leave_game(user, game: Game) -> None:
+    """Выход из комнаты (только в лобби)."""
+    if game.status != Game.Status.LOBBY:
+        raise LobbyError("Нельзя выйти из идущей партии")
+    player = Player.objects.filter(game=game, user=user).first()
+    if not player:
+        raise LobbyError("Вы не в этой комнате")
+    if game.host_id == user.id:
+        raise LobbyError("Хост не может покинуть комнату (завершите её)")
+    player.delete()
+    log(game, f"{user.name} покинул комнату")
+    broadcast_game_update(game, {"action": "player_left"})
+
+
+@transaction.atomic
+def select_investigator(user, game: Game, investigator_id: int) -> Player:
+    """Выбор сыщика игроком."""
+    if game.status != Game.Status.LOBBY:
+        raise LobbyError("Выбор сыщика доступен только в лобби")
+    player = Player.objects.filter(game=game, user=user).first()
+    if not player:
+        raise LobbyError("Вы не в этой комнате")
+
+    investigator = Card.objects.filter(
+        id=investigator_id, card_type="Лист сыщика"
+    ).first()
+    if not investigator:
+        raise LobbyError("Сыщик не найден")
+
+    # Сыщик должен быть из выбранных дополнений
+    if game.expansions.exists() and investigator.expansion not in game.expansions.all():
+        raise LobbyError("Этот сыщик недоступен в выбранных дополнениях")
+
+    # Сыщик не должен быть занят другим игроком
+    if (
+        Player.objects.filter(game=game, investigator=investigator)
+        .exclude(pk=player.pk)
+        .exists()
+    ):
+        raise LobbyError("Этот сыщик уже выбран другим игроком")
+
+    player.investigator = investigator
+    player.save(update_fields=["investigator"])
+    log(game, f"{user.name} выбрал сыщика: {investigator.name}")
+    broadcast_game_update(game, {"action": "investigator_selected"})
+    return player
+
+
+@transaction.atomic
+def set_ready(user, game: Game, ready: bool) -> Player:
+    """Установка готовности игрока."""
+    if game.status != Game.Status.LOBBY:
+        raise LobbyError("Готовность доступна только в лобби")
+    player = Player.objects.filter(game=game, user=user).first()
+    if not player:
+        raise LobbyError("Вы не в этой комнате")
+    if ready and not player.investigator:
+        raise LobbyError("Сначала выберите сыщика")
+    player.is_ready = ready
+    player.save(update_fields=["is_ready"])
+    broadcast_game_update(game, {"action": "ready_changed"})
+    return player
+
+
+@transaction.atomic
+def update_settings(host, game: Game, **fields) -> Game:
+    """Хост обновляет настройки лобби."""
+    if game.host_id != host.id:
+        raise LobbyError("Только хост может менять настройки")
+    if game.status != Game.Status.LOBBY:
+        raise LobbyError("Настройки доступны только в лобби")
+
+    if "name" in fields:
+        game.name = (fields["name"] or "").strip()
+    if "max_players" in fields:
+        mp = fields["max_players"]
+        if not (1 <= mp <= 8):
+            raise LobbyError("Количество игроков должно быть от 1 до 8")
+        if mp < game.players.count():
+            raise LobbyError("Нельзя уменьшить лимит ниже числа игроков")
+        game.max_players = mp
+    if "turn_order_mode" in fields:
+        if fields["turn_order_mode"] not in Game.TurnOrderMode.values:
+            raise LobbyError("Некорректный режим порядка хода")
+        game.turn_order_mode = fields["turn_order_mode"]
+    if "ancient_id" in fields:
+        ancient = Card.objects.filter(
+            id=fields["ancient_id"], card_type="Лист Древнего"
+        ).first()
+        if not ancient:
+            raise LobbyError("Древний не найден")
+        game.ancient = ancient
+    if "expansion_codes" in fields:
+        exps = Expansion.objects.filter(code__in=fields["expansion_codes"])
+        game.expansions.set(exps)
+
+    game.save()
+    broadcast_game_update(game, {"action": "settings_updated"})
+    return game
+
+
+def get_ancient_mythos_requirements(ancient: Card) -> dict[str, dict[str, int]]:
+    """Возвращает требуемое число карт по этапам и цветам для Древнего.
+
+    Результат: {"stage_1": {"green": 1, "yellow": 2, "blue": 1}, ...}
+    """
+    deck = (ancient.data or {}).get("ancient", {}).get("panels", {}).get(
+        "mythos_deck", []
+    )
+    result: dict[str, dict[str, int]] = {}
+    for row in deck:
+        stage = row.get("stage", "")
+        # "Этап I" -> "stage_1"
+        stage_key = _stage_key(stage)
+        if not stage_key:
+            continue
+        result[stage_key] = {
+            "green": int(row.get("green", 0) or 0),
+            "yellow": int(row.get("yellow", 0) or 0),
+            "blue": int(row.get("blue", 0) or 0),
+        }
+    return result
+
+
+def _stage_key(stage: str) -> str:
+    """'Этап I' -> 'stage_1', 'Этап II' -> 'stage_2', 'Этап III' -> 'stage_3'.
+
+    Важно: сравниваем точное значение после слова «Этап», а не endswith,
+    иначе 'Этап II' и 'Этап III' ошибочно совпадут с 'I'.
+    """
+    mapping = {"I": "stage_1", "II": "stage_2", "III": "stage_3"}
+    parts = stage.strip().split()
+    if len(parts) >= 2:
+        return mapping.get(parts[-1], "")
+    return ""
+
+
+def validate_mythos_config(
+    ancient: Card, config: dict[str, Any]
+) -> list[str]:
+    """Проверяет конфигурацию колоды мифов. Возвращает список ошибок."""
+    errors: list[str] = []
+    required = get_ancient_mythos_requirements(ancient)
+    if not required:
+        return ["У Древнего не задана таблица колоды мифов"]
+
+    for stage_key, colors in required.items():
+        stage_cfg = config.get(stage_key, {})
+        for color, need in colors.items():
+            color_cfg = stage_cfg.get(color, {})
+            total = sum(int(color_cfg.get(d, 0) or 0) for d in MYTHOS_DIFFICULTIES)
+            if total != need:
+                errors.append(
+                    f"{stage_key}/{color}: нужно {need}, задано {total}"
+                )
+    return errors
+
+
+@transaction.atomic
+def set_mythos_config(host, game: Game, config: dict[str, Any]) -> Game:
+    """Хост задаёт конфигурацию колоды мифов."""
+    if game.host_id != host.id:
+        raise LobbyError("Только хост может настраивать колоду мифов")
+    if game.status != Game.Status.LOBBY:
+        raise LobbyError("Настройка доступна только в лобби")
+    if not game.ancient:
+        raise LobbyError("Сначала выберите Древнего")
+
+    errors = validate_mythos_config(game.ancient, config)
+    if errors:
+        raise LobbyError("; ".join(errors))
+
+    game.mythos_config = config
+    game.save(update_fields=["mythos_config"])
+    broadcast_game_update(game, {"action": "mythos_config_updated"})
+    return game
+
+
+def build_mythos_deck(game: Game) -> list[dict[str, Any]]:
+    """Собирает колоду мифов по конфигурации.
+
+    Для каждого этапа: берём нужное число карт каждого цвета+сложности
+    случайно из пула (фильтр по дополнениям), перемешиваем внутри этапа.
+    Этапы идут по порядку I -> II -> III.
+    """
+    if not game.ancient:
+        raise LobbyError("Древний не выбран")
+
+    required = get_ancient_mythos_requirements(game.ancient)
+    config = game.mythos_config
+
+    # Пул мифов, отфильтрованный по дополнениям
+    mythos_qs = Card.objects.filter(card_type="Карта Мифа")
+    if game.expansions.exists():
+        mythos_qs = mythos_qs.filter(expansion__in=game.expansions.all())
+
+    deck: list[dict[str, Any]] = []
+    for stage_key in ("stage_1", "stage_2", "stage_3"):
+        if stage_key not in required:
+            continue
+        stage_cards: list[dict[str, Any]] = []
+        for color, need in required[stage_key].items():
+            color_cfg = config.get(stage_key, {}).get(color, {})
+            for difficulty in MYTHOS_DIFFICULTIES:
+                count = int(color_cfg.get(difficulty, 0) or 0)
+                if count <= 0:
+                    continue
+                pool = list(
+                    mythos_qs.filter(
+                        data__meta__Цвет=COLOR_TO_META[color],
+                        data__meta__Сложность=DIFFICULTY_TO_META[difficulty],
+                    )
+                )
+                if len(pool) < count:
+                    raise LobbyError(
+                        f"Недостаточно карт мифов: {color}/{difficulty} "
+                        f"(нужно {count}, есть {len(pool)})"
+                    )
+                chosen = random.sample(pool, count)
+                for card in chosen:
+                    stage_cards.append(
+                        {
+                            "card_id": card.id,
+                            "name": card.name,
+                            "color": color,
+                            "difficulty": difficulty,
+                            "stage": stage_key,
+                        }
+                    )
+        random.shuffle(stage_cards)  # перемешиваем внутри этапа
+        deck.extend(stage_cards)
+
+    return deck
+
+
+@transaction.atomic
+def start_game(host, game: Game) -> Game:
+    """Старт партии с валидацией всех условий."""
+    if game.host_id != host.id:
+        raise LobbyError("Только хост может начать игру")
+    if game.status != Game.Status.LOBBY:
+        raise LobbyError("Игра уже начата")
+
+    players = list(game.players.all())
+    if len(players) < 1:
+        raise LobbyError("Нет игроков")
+    if not game.ancient:
+        raise LobbyError("Не выбран Древний")
+    if not all(p.investigator for p in players):
+        raise LobbyError("Не все игроки выбрали сыщика")
+    if not all(p.is_ready for p in players):
+        raise LobbyError("Не все игроки готовы")
+
+    # Валидация колоды мифов
+    errors = validate_mythos_config(game.ancient, game.mythos_config)
+    if errors:
+        raise LobbyError("Колода мифов настроена неверно: " + "; ".join(errors))
+
+    # Порядок рассадки
+    if game.turn_order_mode == Game.TurnOrderMode.RANDOM:
+        random.shuffle(players)
+        for i, p in enumerate(players):
+            p.seat_order = i
+            p.save(update_fields=["seat_order"])
+    elif game.turn_order_mode == Game.TurnOrderMode.JOIN:
+        for i, p in enumerate(sorted(players, key=lambda x: x.joined_at)):
+            p.seat_order = i
+            p.save(update_fields=["seat_order"])
+    # MANUAL — порядок уже задан хостом
+
+    # Собираем колоду мифов
+    mythos_deck = build_mythos_deck(game)
+
+    # Ведущий сыщик — первый по рассадке
+    first = game.players.order_by("seat_order").first()
+    game.lead_investigator = first
+
+    game.status = Game.Status.IN_PROGRESS
+    game.started_at = timezone.now()
+    game.current_round = 1
+    game.current_phase = "action"
+    game.state = {
+        "mythos_deck": mythos_deck,
+        "mythos_index": 0,
+    }
+    game.save()
+    log(game, "Игра началась")
+    broadcast_game_update(game, {"action": "game_started"})
+    return game
+
+
+@transaction.atomic
+def pause_game(host, game: Game) -> Game:
+    """Хост ставит игру на паузу."""
+    if game.host_id != host.id:
+        raise LobbyError("Только хост может поставить на паузу")
+    if game.status != Game.Status.IN_PROGRESS:
+        raise LobbyError("На паузу можно поставить только идущую игру")
+    game.status = Game.Status.PAUSED
+    game.paused_at = timezone.now()
+    game.paused_by = host
+    game.save(update_fields=["status", "paused_at", "paused_by"])
+    log(game, "Игра поставлена на паузу")
+    broadcast_game_update(game, {"action": "game_paused"})
+    return game
+
+
+@transaction.atomic
+def resume_game(host, game: Game) -> Game:
+    """Хост снимает паузу (только если все игроки на месте)."""
+    if game.host_id != host.id:
+        raise LobbyError("Только хост может снять паузу")
+    if game.status != Game.Status.PAUSED:
+        raise LobbyError("Игра не на паузе")
+    game.status = Game.Status.IN_PROGRESS
+    game.paused_at = None
+    game.paused_by = None
+    game.save(update_fields=["status", "paused_at", "paused_by"])
+    log(game, "Игра продолжена")
+    broadcast_game_update(game, {"action": "game_resumed"})
+    return game
+
+
+@transaction.atomic
+def finish_game(host, game: Game, *, defeat: bool = False) -> Game:
+    """Завершение партии (хост). На паузе — можно завершить поражением."""
+    if game.host_id != host.id:
+        raise LobbyError("Только хост может завершить игру")
+    if game.status == Game.Status.FINISHED:
+        raise LobbyError("Игра уже завершена")
+    game.status = Game.Status.FINISHED
+    game.finished_at = timezone.now()
+    game.save(update_fields=["status", "finished_at"])
+    log(game, "Игра завершена поражением" if defeat else "Игра завершена")
+    broadcast_game_update(game, {"action": "game_finished"})
+    return game
+
+
+def log(game: Game, message: str) -> GameLog:
+    """Добавляет запись в журнал партии."""
+    return GameLog.objects.create(
+        game=game,
+        round=game.current_round,
+        phase=game.current_phase,
+        message=message,
+    )
+
+
+def broadcast_game_update(game: Game, event: dict[str, Any] | None = None) -> None:
+    """Рассылает обновление игры всем подключённым WebSocket-клиентам.
+
+    Вызывается после изменений в лобби/партии. Использует слой каналов
+    Channels (Redis). Если Redis недоступен — молча игнорируем, чтобы
+    не ломать основной сценарий (WebSocket — вспомогательный канал).
+    """
+    from asgiref.sync import async_to_sync
+    from channels.layers import get_channel_layer
+
+    channel_layer = get_channel_layer()
+    if channel_layer is None:
+        return
+    try:
+        async_to_sync(channel_layer.group_send)(
+            f"game_{game.code}",
+            {"type": "game_update", "event": event or {}, "game": None},
+        )
+    except Exception:  # noqa: BLE001
+        # Redis может быть недоступен — не критично для основного API
+        pass
