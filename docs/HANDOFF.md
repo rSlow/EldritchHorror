@@ -147,6 +147,9 @@
   flip_self), `test_effects.py` (47), `Card.effect` + миграция 0003,
   `mark_effects`, `export_effects`, админка (валидация DSL + превью),
   разметка `backend/data/effects/core.json` (12 карт).
+- Снапшот карт разбит по набору и типу: `backend/data/cards/<set>/<group>.json`
+  (115 файлов, 2757 карт); маппинг — `backend/scripts/card_layout.py`;
+  парсер/импорт/скачивание картинок обновлены; `split_cards.py` — миграция.
 - Тесты: **97 зелёных** (50 Этап A + 47 эффекты).
 - Незакоммичено (git): `admin.py`, `export_effects.py`,
   `test_effects.py`, `data/effects/core.json` (переформатирован),

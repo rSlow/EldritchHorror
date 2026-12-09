@@ -9,8 +9,9 @@
     python backend/scripts/parse_cards.py
 
 Результат:
-    backend/data/cards/expansions.json  — список дополнений
-    backend/data/cards/cards.json       — все карты
+    backend/data/cards/expansions.json       — список дополнений
+    backend/data/cards/<set>/<group>.json    — карты по набору и типу
+        (напр. core/assets.json, fl/contacts.json; см. card_layout.py)
 
 Скрипт не зависит от Django — это чистый Python + requests + BeautifulSoup.
 """
@@ -26,6 +27,8 @@ from typing import Any
 
 import requests
 from bs4 import BeautifulSoup
+
+from card_layout import group_for, set_code_for
 
 BASE_URL = "https://arkham.town"
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "data" / "cards"
@@ -486,18 +489,28 @@ def main() -> None:
         time.sleep(0.15)
 
     exp_path = OUTPUT_DIR / "expansions.json"
-    cards_path = OUTPUT_DIR / "cards.json"
-
     exp_path.write_text(
         json.dumps(expansions, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    cards_path.write_text(
-        json.dumps(cards, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+
+    # Раскладываем карты по cards/<set>/<group>.json
+    from collections import defaultdict
+
+    buckets: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for card in cards:
+        buckets[(set_code_for(card), group_for(card))].append(card)
+
+    for (set_code, group), items in sorted(buckets.items()):
+        set_dir = OUTPUT_DIR / set_code
+        set_dir.mkdir(parents=True, exist_ok=True)
+        items.sort(key=lambda c: c.get("id", 0))
+        (set_dir / f"{group}.json").write_text(
+            json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
 
     print("\nГотово:")
     print(f"  {exp_path} ({len(expansions)} дополнений)")
-    print(f"  {cards_path} ({len(cards)} карт)")
+    print(f"  {len(buckets)} файлов карт в {OUTPUT_DIR} ({len(cards)} карт)")
 
 
 if __name__ == "__main__":

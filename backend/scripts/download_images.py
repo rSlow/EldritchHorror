@@ -17,7 +17,8 @@
     python backend/scripts/download_images.py --limit 20     # первые 20 (для теста)
     python backend/scripts/download_images.py --force        # перекачать существующие
 
-После скачивания обновляет поле images в cards.json на локальные пути.
+После скачивания обновляет поле images_local в cards/<set>/<group>.json
+на локальные пути.
 """
 
 from __future__ import annotations
@@ -129,12 +130,22 @@ def main() -> None:
     parser.add_argument("--force", action="store_true", help="Перекачать существующие")
     args = parser.parse_args()
 
-    cards_path = DATA_DIR / "cards.json"
-    if not cards_path.exists():
-        print(f"Не найден {cards_path}. Сначала запустите parse_cards.py", file=sys.stderr)
+    card_files = sorted(DATA_DIR.glob("*/*.json"))
+    if not card_files:
+        print(
+            f"Не найдены файлы карт в {DATA_DIR}/*/*.json. "
+            f"Сначала запустите parse_cards.py",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
-    cards = json.loads(cards_path.read_text(encoding="utf-8"))
+    # Загружаем карты из всех файлов, запоминая, откуда каждая пришла
+    cards: list[dict[str, Any]] = []
+    card_source: dict[int, Path] = {}
+    for path in card_files:
+        for card in json.loads(path.read_text(encoding="utf-8")):
+            cards.append(card)
+            card_source[card["id"]] = path
 
     # Фильтр по дополнению (по имени набора в meta)
     if args.expansion:
@@ -174,14 +185,19 @@ def main() -> None:
             print(f"  обработано {i}/{len(cards)}")
         time.sleep(0.1)
 
-    # Сохраняем обновлённый JSON
-    cards_path.write_text(
-        json.dumps(cards, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    # Сохраняем обновлённые файлы (только те, где что-то изменилось)
+    by_file: dict[Path, list[dict[str, Any]]] = {}
+    for card in cards:
+        by_file.setdefault(card_source[card["id"]], []).append(card)
+    for path, items in by_file.items():
+        items.sort(key=lambda c: c.get("id", 0))
+        path.write_text(
+            json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
 
     print(f"\nГотово. Обработано карт: {updated}/{len(cards)}")
     print(f"Изображения: {MEDIA_DIR}")
-    print(f"JSON обновлён: {cards_path}")
+    print(f"JSON обновлён: {len(by_file)} файлов в {DATA_DIR}")
 
 
 if __name__ == "__main__":

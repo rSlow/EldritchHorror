@@ -11,9 +11,30 @@
 - **2757 карт**: активы, заклинания, состояния, таланты, контакты,
   мифы, листы сыщиков, листы Древних.
 
-## Структура JSON
+## Структура снапшота
 
-Снапшот: `backend/data/cards/cards.json` (генерируется, не в git).
+Снапшот генерируется парсером (не в git) и разложен **по набору и типу**:
+
+```
+backend/data/cards/
+  expansions.json            # список дополнений
+  core/                      # папка набора (core, fl, mom, ...)
+    assets.json              # активы (обычные + уникальные)
+    spells.json              # заклинания
+    conditions.json          # состояния
+    contacts.json            # все виды контактов
+    mythos.json              # карты Мифа
+    mysteries.json           # тайны
+    monsters.json            # монстры (обычные + эпические)
+    investigators.json       # листы сыщиков
+    ancients.json            # листы Древних
+    ...
+  fl/  mom/  sr/  utp/  soc/  dl/  cir/  mon/  yuggoth/  journey/  outerworlds/
+```
+
+Маппинг «тип карты → файл» и «набор → папка» — в
+`backend/scripts/card_layout.py` (общий для парсера и импорта).
+Все виды контактов складываются в один `contacts.json`.
 
 Каждая карта:
 ```json
@@ -47,14 +68,28 @@
 - `ancient` — привязка к Древнему (для поисковых контактов);
 - `cost` — цена (для активов);
 - `data` — полные структурированные данные;
+- `effect` — разметка DSL-эффекта (см. `docs/effects.md`), отдельно от `data`;
 - `images` — URL изображений.
 
 ## Импорт
+
+Импорт читает `expansions.json` и все `cards/<set>/<group>.json` рекурсивно.
 
 ```bash
 cd backend
 uv run python src/backend/manage.py import_cards          # добавить/обновить
 uv run python src/backend/manage.py import_cards --flush  # очистить и залить заново
+```
+
+## Разбиение старого снапшота
+
+Если есть монолитный `cards.json` (старый формат), разложить его по новой
+структуре без перепарсинга:
+
+```bash
+cd backend/scripts
+python split_cards.py            # разложит и удалит cards.json
+python split_cards.py --keep     # оставить исходный файл
 ```
 
 ## Изображения

@@ -5,7 +5,8 @@
     python src/backend/manage.py import_cards --data-dir /path/to/cards
     python src/backend/manage.py import_cards --flush   # очистить перед импортом
 
-Ожидает файлы expansions.json и cards.json в backend/data/cards/.
+Ожидает expansions.json и карты в backend/data/cards/<set>/<group>.json
+(раскладка по набору и типу, см. backend/scripts/card_layout.py).
 """
 
 from __future__ import annotations
@@ -42,19 +43,27 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         data_dir = Path(options["data_dir"])
         exp_path = data_dir / "expansions.json"
-        cards_path = data_dir / "cards.json"
 
-        if not exp_path.exists() or not cards_path.exists():
+        if not exp_path.exists():
             raise CommandError(
-                f"Не найдены файлы в {data_dir}. "
-                f"Ожидались expansions.json и cards.json."
+                f"Не найден {exp_path}. Ожидался expansions.json."
+            )
+
+        # Карты лежат в подпапках наборов: cards/<set>/<group>.json
+        card_files = sorted(data_dir.glob("*/*.json"))
+        if not card_files:
+            raise CommandError(
+                f"Не найдены файлы карт в {data_dir}/*/*.json."
             )
 
         expansions = json.loads(exp_path.read_text(encoding="utf-8"))
-        cards = json.loads(cards_path.read_text(encoding="utf-8"))
+        cards: list[dict] = []
+        for path in card_files:
+            cards.extend(json.loads(path.read_text(encoding="utf-8")))
 
         self.stdout.write(
-            f"Загружено из JSON: {len(expansions)} дополнений, {len(cards)} карт"
+            f"Загружено из JSON: {len(expansions)} дополнений, "
+            f"{len(cards)} карт из {len(card_files)} файлов"
         )
 
         with transaction.atomic():
