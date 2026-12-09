@@ -4,6 +4,8 @@
 - Кубиков = значение навыка (+ модификаторы от имущества/эффектов),
   но не меньше 1.
 - Успех — выпало 5 или 6. Остальное — промах.
+- Порог успеха может меняться состояниями: «Благословение» — успех на
+  4, 5, 6 (success_min=4); «Проклятие» — только на 6 (success_min=6).
 - Улику можно потратить, чтобы перебросить один кубик (за каждую улику —
   один переброс одного кубика).
 
@@ -61,8 +63,8 @@ def _roll_die(rng: random.Random) -> int:
     return rng.randint(1, DICE_FACES)
 
 
-def _is_success(value: int) -> bool:
-    return value >= SUCCESS_MIN
+def _is_success(value: int, success_min: int = SUCCESS_MIN) -> bool:
+    return value >= success_min
 
 
 def roll_check(
@@ -71,6 +73,7 @@ def roll_check(
     modifier: int = 0,
     rerolls: int = 0,
     skill: str = "",
+    success_min: int = SUCCESS_MIN,
     rng: random.Random | None = None,
 ) -> CheckResult:
     """Бросает проверку навыка.
@@ -84,6 +87,8 @@ def roll_check(
             Каждый переброс перебрасывает ОДИН кубик с наименьшим
             результатом (оптимальная стратегия игрока).
         skill: имя навыка (для логов/UI).
+        success_min: минимальная грань, считающаяся успехом (по умолчанию
+            5). «Благословение» → 4, «Проклятие» → 6.
         rng: источник случайности (для тестов); по умолчанию random.
 
     Returns:
@@ -101,7 +106,7 @@ def roll_check(
     for _ in range(max(0, int(rerolls))):
         # индекс худшего (наименьшего) кубика
         worst_idx = min(range(len(rolls)), key=lambda i: rolls[i])
-        if _is_success(rolls[worst_idx]):
+        if _is_success(rolls[worst_idx], success_min):
             # все кубики — успехи, перебрасывать нечего
             break
         before = rolls[worst_idx]
@@ -110,7 +115,7 @@ def roll_check(
         reroll_log.append((worst_idx, before, after))
         rerolls_used += 1
 
-    successes = sum(1 for v in rolls if _is_success(v))
+    successes = sum(1 for v in rolls if _is_success(v, success_min))
 
     return CheckResult(
         skill=skill,

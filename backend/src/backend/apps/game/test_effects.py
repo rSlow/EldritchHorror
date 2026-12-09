@@ -1,0 +1,340 @@
+"""Тесты движка эффектов (effects.py)."""
+
+from __future__ import annotations
+
+import random
+
+from django.test import TestCase
+
+from apps.game import effects
+from apps.game.models import Game
+from apps.users.models import User
+
+
+class EffectsTestBase(TestCase):
+    def setUp(self):
+        self.host = User.objects.create_user(email="h@test.ru", password="x")
+        self.game = Game.objects.create(code="EFF001", host=self.host, max_players=4)
+        self.game.state = {
+            "investigators": {
+                "1": self._inv("Аркхэм"),
+                "2": self._inv("Лондон"),
+            },
+            "monsters": [],
+            "clues_on_board": [],
+            "doom": 15,
+        }
+        self.game.save(update_fields=["state"])
+
+    def _inv(self, location):
+        return {
+            "card_id": None, "name": "Test", "location": location,
+            "health": 3, "max_health": 5, "sanity": 3, "max_sanity": 5,
+            "skills": {"Знания": 2, "Общение": 3, "Внимание": 2, "Сила": 2, "Воля": 2},
+            "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
+            "inventory": {"assets": [], "spells": [], "artifacts": [],
+                          "conditions": [], "tickets": [], "clues": 2,
+                          "focus": 0, "resources": 0},
+            "defeated": False, "delayed": False,
+        }
+
+    def inv(self, pid):
+        return self.game.state["investigators"][str(pid)]
+
+
+class RestoreLoseTests(EffectsTestBase):
+    def test_restore_caps_at_max(self):
+        eff = {"trigger": "on_acquire", "steps": [
+            {"op": "restore", "target": "self", "health": 99, "sanity": 99}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["health"], 5)
+        self.assertEqual(self.inv(1)["sanity"], 5)
+
+    def test_lose_health_and_sanity(self):
+        eff = {"steps": [{"op": "lose", "target": "self", "health": 2, "sanity": 1}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["health"], 1)
+        self.assertEqual(self.inv(1)["sanity"], 2)
+
+    def test_lose_defeats_at_zero(self):
+        eff = {"steps": [{"op": "lose", "target": "self", "health": 99}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["health"], 0)
+        self.assertTrue(self.inv(1)["defeated"])
+
+
+class GainSpendTests(EffectsTestBase):
+    def test_gain_clues(self):
+        eff = {"steps": [{"op": "gain", "target": "self", "clues": 2}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 4)
+
+    def test_spend_insufficient_raises(self):
+        eff = {"steps": [{"op": "spend", "target": "self", "clues": 5}]}
+        with self.assertRaises(effects.EffectError):
+            effects.apply_effect(self.game, eff, {"player_id": 1})
+
+    def test_spend_ok(self):
+        eff = {"steps": [{"op": "spend", "target": "self", "clues": 1}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 1)
+
+
+class SkillItemTests(EffectsTestBase):
+    def test_modify_skill(self):
+        eff = {"steps": [{"op": "modify_skill", "target": "self", "skill": "Знания", "amount": 1}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["skill_modifiers"]["Знания"], 1)
+
+    def test_gain_and_discard_item(self):
+        gain = {"steps": [{"op": "gain_item", "target": "self", "item_type": "asset",
+                           "card_id": 10, "name": "Нож"}]}
+        effects.apply_effect(self.game, gain, {"player_id": 1})
+        self.assertEqual(len(self.inv(1)["inventory"]["assets"]), 1)
+        disc = {"steps": [{"op": "discard_item", "target": "self", "item_type": "asset",
+                           "card_id": 10}]}
+        effects.apply_effect(self.game, disc, {"player_id": 1})
+        self.assertEqual(len(self.inv(1)["inventory"]["assets"]), 0)
+
+    def test_gain_condition(self):
+        eff = {"steps": [{"op": "gain_condition", "target": "self", "name": "Долг"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertIn("Долг", self.inv(1)["inventory"]["conditions"])
+
+
+class MoveDelayTests(EffectsTestBase):
+    def test_move(self):
+        eff = {"steps": [{"op": "move", "target": "self", "to_location": "Рим"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["location"], "Рим")
+
+    def test_delay(self):
+        eff = {"steps": [{"op": "delay", "target": "self"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertTrue(self.inv(1)["delayed"])
+
+
+class CheckTests(EffectsTestBase):
+    def test_check_then_branch(self):
+        # rng с гарантированными успехами (5,6)
+        eff = {"steps": [{"op": "check", "skill": "Знания",
+                          "then": [{"op": "gain", "target": "self", "clues": 1}],
+                          "else": [{"op": "lose", "target": "self", "sanity": 1}]}]}
+        rng = random.Random(1)
+        effects.apply_effect(self.game, eff, {"player_id": 1, "rng": rng})
+        # Проверяем, что сработала одна из веток (не падает)
+        self.assertIn(self.inv(1)["inventory"]["clues"], (2, 3))
+
+    def test_check_by_successes_branch(self):
+        eff = {"steps": [{"op": "check_by_successes", "skill": "Знания",
+                          "branches": [
+                              {"min": 0, "max": 0, "steps": [{"op": "lose", "target": "self", "sanity": 1}]},
+                              {"min": 1, "steps": [{"op": "gain", "target": "self", "clues": 1}]},
+                          ]}]}
+        rng = random.Random(1)
+        effects.apply_effect(self.game, eff, {"player_id": 1, "rng": rng})
+        # Одна из веток применилась — состояние изменилось
+        self.assertTrue(self.inv(1)["inventory"]["clues"] != 2 or self.inv(1)["sanity"] != 3)
+
+
+class ConditionTests(EffectsTestBase):
+    def test_if_has_condition(self):
+        self.inv(1)["inventory"]["conditions"].append("Благословение")
+        eff = {"steps": [{"op": "if",
+                          "condition": {"type": "has_condition", "name": "Благословение"},
+                          "then": [{"op": "discard_condition", "target": "self", "name": "Благословение"}],
+                          "else": [{"op": "lose", "target": "self", "health": 2}]}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertNotIn("Благословение", self.inv(1)["inventory"]["conditions"])
+        self.assertEqual(self.inv(1)["health"], 3)
+
+    def test_if_else_lose(self):
+        eff = {"steps": [{"op": "if",
+                          "condition": {"type": "has_condition", "name": "Благословение"},
+                          "then": [{"op": "discard_condition", "target": "self", "name": "Благословение"}],
+                          "else": [{"op": "lose", "target": "self", "health": 2}]}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["health"], 1)
+
+    def test_condition_all_any_not(self):
+        cond = {"type": "all", "of": [
+            {"type": "in_location", "location": "Аркхэм"},
+            {"type": "not", "of": {"type": "has_condition", "name": "Долг"}},
+        ]}
+        self.assertTrue(effects.evaluate_condition(self.game, cond, {"player_id": 1}))
+
+
+class MonsterTests(EffectsTestBase):
+    def _add_monster(self, token_id, location, toughness=2, epic=False):
+        self.game.state["monsters"].append({
+            "token_id": token_id, "name": "Гуль", "location": location,
+            "toughness": toughness, "current_health": 0,
+            "horror": None, "damage": None, "epic": epic, "abilities": [],
+        })
+        self.game.save(update_fields=["state"])
+
+    def test_damage_monster(self):
+        self._add_monster(7, "Аркхэм", toughness=3)
+        eff = {"steps": [{"op": "damage_monster", "token_id": 7, "amount": 2}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        m = self.game.state["monsters"][0]
+        self.assertEqual(m["current_health"], 2)
+
+    def test_damage_monster_defeats(self):
+        self._add_monster(7, "Аркхэм", toughness=2)
+        eff = {"steps": [{"op": "damage_monster", "token_id": 7, "amount": 2}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(len(self.game.state["monsters"]), 0)
+
+    def test_damage_monsters_in_location(self):
+        self._add_monster(7, "Аркхэм", toughness=5)
+        self._add_monster(8, "Аркхэм", toughness=5)
+        self._add_monster(9, "Лондон", toughness=5)
+        eff = {"steps": [{"op": "damage_monsters_in_location",
+                          "location": "Аркхэм", "amount": 4}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        by_id = {m["token_id"]: m for m in self.game.state["monsters"]}
+        self.assertEqual(by_id[7]["current_health"], 4)
+        self.assertEqual(by_id[8]["current_health"], 4)
+        self.assertEqual(by_id[9]["current_health"], 0)
+
+    def test_remove_epic_monster_blocked(self):
+        self._add_monster(7, "Аркхэм", epic=True)
+        eff = {"steps": [{"op": "remove_monster", "token_id": 7}]}
+        with self.assertRaises(Exception):
+            effects.apply_effect(self.game, eff, {"player_id": 1})
+
+    def test_spawn_monster(self):
+        eff = {"steps": [{"op": "spawn_monster", "location": "Аркхэм", "count": 2}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(len(self.game.state["monsters"]), 2)
+
+
+class DoomClueTests(EffectsTestBase):
+    def test_modify_doom(self):
+        eff = {"steps": [{"op": "modify_doom", "amount": -2}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.game.state["doom"], 13)
+
+    def test_place_and_discard_clue(self):
+        place = {"steps": [{"op": "place_clue", "location": "Аркхэм", "count": 2}]}
+        effects.apply_effect(self.game, place, {"player_id": 1})
+        self.assertEqual(len(self.game.state["clues_on_board"]), 2)
+        disc = {"steps": [{"op": "discard_clue", "location": "Аркхэм"}]}
+        effects.apply_effect(self.game, disc, {"player_id": 1})
+        self.assertEqual(len(self.game.state["clues_on_board"]), 1)
+
+
+class ForEachTests(EffectsTestBase):
+    def test_for_each_investigator(self):
+        eff = {"steps": [{"op": "for_each_investigator", "steps": [
+            {"op": "lose", "target": "self", "health": 1}]}]}
+        effects.apply_effect(self.game, eff, {})
+        self.assertEqual(self.inv(1)["health"], 2)
+        self.assertEqual(self.inv(2)["health"], 2)
+
+
+class ResolveTests(EffectsTestBase):
+    def test_resolve_choice_location(self):
+        eff = {"steps": [{"op": "move", "target": "self", "to_location": "$choice.location"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1, "choice": {"location": "Каир"}})
+        self.assertEqual(self.inv(1)["location"], "Каир")
+
+    def test_resolve_ctx_monster(self):
+        self.game.state["monsters"].append({
+            "token_id": 7, "name": "Гуль", "location": "Аркхэм",
+            "toughness": 5, "current_health": 0, "horror": None,
+            "damage": None, "epic": False, "abilities": [],
+        })
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "damage_monster", "token_id": "$ctx.monster_token_id", "amount": 2}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1, "monster_token_id": 7})
+        self.assertEqual(self.game.state["monsters"][0]["current_health"], 2)
+
+
+class ValidateTests(EffectsTestBase):
+    def test_valid_effect(self):
+        eff = {"trigger": "on_acquire", "steps": [
+            {"op": "restore", "target": "self", "health": 1}]}
+        self.assertEqual(effects.validate_effect(eff), [])
+
+    def test_unknown_op(self):
+        eff = {"steps": [{"op": "explode"}]}
+        errors = effects.validate_effect(eff)
+        self.assertTrue(any("explode" in e for e in errors))
+
+    def test_unknown_trigger(self):
+        eff = {"trigger": "on_whatever", "steps": []}
+        errors = effects.validate_effect(eff)
+        self.assertTrue(any("триггер" in e for e in errors))
+
+    def test_nested_validation(self):
+        eff = {"steps": [{"op": "check", "skill": "Воля",
+                          "then": [{"op": "bad_op"}]}]}
+        errors = effects.validate_effect(eff)
+        self.assertTrue(any("bad_op" in e for e in errors))
+
+    def test_empty_effect_ok(self):
+        self.assertEqual(effects.validate_effect(None), [])
+
+
+class BlessingCurseTests(EffectsTestBase):
+    """Благословение (успех 4-6) и Проклятие (успех только 6)."""
+
+    def test_threshold_default(self):
+        self.assertEqual(effects.success_threshold(self.inv(1)), 5)
+
+    def test_threshold_blessed(self):
+        self.inv(1)["inventory"]["conditions"].append("Благословение")
+        self.assertEqual(effects.success_threshold(self.inv(1)), 4)
+
+    def test_threshold_cursed(self):
+        self.inv(1)["inventory"]["conditions"].append("Проклятие")
+        self.assertEqual(effects.success_threshold(self.inv(1)), 6)
+
+    def test_gain_blessing_replaces_curse(self):
+        self.inv(1)["inventory"]["conditions"].append("Проклятие")
+        eff = {"steps": [{"op": "gain_condition", "target": "self", "name": "Благословение"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        conds = self.inv(1)["inventory"]["conditions"]
+        self.assertIn("Благословение", conds)
+        self.assertNotIn("Проклятие", conds)
+        self.assertEqual(res["log"][0]["replaced"], "Проклятие")
+
+    def test_gain_curse_replaces_blessing(self):
+        self.inv(1)["inventory"]["conditions"].append("Благословение")
+        eff = {"steps": [{"op": "gain_condition", "target": "self", "name": "Проклятие"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        conds = self.inv(1)["inventory"]["conditions"]
+        self.assertIn("Проклятие", conds)
+        self.assertNotIn("Благословение", conds)
+
+    def test_check_uses_blessing_threshold(self):
+        # С Благословением успех на 4. rng, дающий 4, должен пройти.
+        self.inv(1)["inventory"]["conditions"].append("Благословение")
+        self.inv(1)["skills"]["Знания"] = 1  # 1 кубик
+        eff = {"steps": [{"op": "check", "skill": "Знания",
+                          "then": [{"op": "gain", "target": "self", "clues": 1}],
+                          "else": [{"op": "lose", "target": "self", "sanity": 1}]}]}
+        # rng, который выдаёт 4 на первом броске
+        class FixedRng:
+            def randint(self, a, b):
+                return 4
+        effects.apply_effect(self.game, eff, {"player_id": 1, "rng": FixedRng()})
+        # С Благословением 4 = успех → ветка then (clues +1)
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+
+    def test_check_uses_curse_threshold(self):
+        # С Проклятием успех только на 6. rng, дающий 5, должен провалить.
+        self.inv(1)["inventory"]["conditions"].append("Проклятие")
+        self.inv(1)["skills"]["Знания"] = 1
+        eff = {"steps": [{"op": "check", "skill": "Знания",
+                          "then": [{"op": "gain", "target": "self", "clues": 1}],
+                          "else": [{"op": "lose", "target": "self", "sanity": 1}]}]}
+        class FixedRng:
+            def randint(self, a, b):
+                return 5
+        effects.apply_effect(self.game, eff, {"player_id": 1, "rng": FixedRng()})
+        # С Проклятием 5 = промах → ветка else (sanity -1)
+        self.assertEqual(self.inv(1)["sanity"], 2)
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 2)
