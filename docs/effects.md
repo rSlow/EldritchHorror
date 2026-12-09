@@ -268,4 +268,27 @@
 - `apps/game/models.py` — поле `Card.effect` (JSON, отдельно от `data`).
 - `apps/game/management/commands/mark_effects.py` — наложение разметки
   из `backend/data/effects/*.json` на `Card.effect`.
-- Тесты: `apps/game/test_effects.py` (44 теста).
+- `apps/game/management/commands/export_effects.py` — выгрузка разметки
+  из БД обратно в `backend/data/effects/*.json` (для фиксации в git).
+- `apps/game/admin.py` — редактирование `Card.effect` в админке с
+  валидацией DSL и превью текста карты.
+- Тесты: `apps/game/test_effects.py` (47 тестов).
+
+## Редактирование разметки
+
+Разметку можно вести двумя способами, они синхронизируются командами:
+
+1. **В файлах** (`backend/data/effects/*.json`) → `mark_effects`
+   накладывает на БД.
+2. **В админке** (Django admin, карточка `Card`, поле «Эффект (DSL)») →
+   `export_effects` выгружает обратно в файлы для коммита.
+
+В админке:
+- поле `effect` — JSON с валидацией DSL при сохранении (ошибки не дают
+  сохранить);
+- рядом — превью текста сторон карты (лицо/оборот) для справки;
+- фильтр «разметка эффекта» (размечено / не размечено) и колонка
+  «Эффект» в списке карт.
+
+Цикл: `data/effects/*.json` ⇄ `Card.effect` (БД) → `apply_effect` →
+`Game.state`.

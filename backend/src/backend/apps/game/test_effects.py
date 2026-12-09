@@ -401,3 +401,71 @@ class TwoSidedTests(EffectsTestBase):
         }
         errors = effects.validate_effect(eff)
         self.assertTrue(any("bad_op" in e for e in errors))
+
+
+class AdminFormTests(EffectsTestBase):
+    """Валидация разметки эффекта в админке (CardAdminForm)."""
+
+    def _make_card(self, effect):
+        from apps.game.models import Card
+        return Card.objects.create(
+            external_id=999001, name="Тест", card_type="Актив",
+            effect=effect,
+        )
+
+    def test_form_accepts_valid_effect(self):
+        from apps.game.admin import CardAdminForm
+        card = self._make_card({})
+        form = CardAdminForm(
+            instance=card,
+            data={
+                "external_id": 999001, "name": "Тест", "card_type": "Актив",
+                "subtype": "", "number": "", "ancient": "", "cost": "",
+                "effect": '{"front": {"trigger": "on_acquire", '
+                          '"steps": [{"op": "discard_self"}]}}',
+                "data": "{}", "source_url": "", "images": "[]",
+            },
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_form_rejects_bad_effect(self):
+        from apps.game.admin import CardAdminForm
+        card = self._make_card({})
+        form = CardAdminForm(
+            instance=card,
+            data={
+                "external_id": 999001, "name": "Тест", "card_type": "Актив",
+                "subtype": "", "number": "", "ancient": "", "cost": "",
+                "effect": '{"steps": [{"op": "explode"}]}',
+                "data": "{}", "source_url": "", "images": "[]",
+            },
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("effect", form.errors)
+
+
+class ExportEffectsTests(EffectsTestBase):
+    """Экспорт разметки из БД в JSON-файлы."""
+
+    def test_export_writes_file(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from django.core.management import call_command
+
+        from apps.game.models import Card, Expansion
+
+        exp = Expansion.objects.create(code="core", name="Базовая игра")
+        Card.objects.create(
+            external_id=999002, name="Тест", card_type="Актив",
+            expansion=exp,
+            effect={"front": {"trigger": "on_acquire",
+                              "steps": [{"op": "discard_self"}]}},
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            call_command("export_effects", dir=tmp)
+            path = Path(tmp) / "core.json"
+            self.assertTrue(path.exists())
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertIn("999002", data)

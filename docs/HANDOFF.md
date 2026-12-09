@@ -130,6 +130,9 @@
   - [x] Поле `Card.effect` (JSON, отдельно от `data`) + миграция 0003.
   - [x] Двусторонние карты (front/back), `flip_self` переключает сторону.
   - [x] `mark_effects` — наложение разметки из `backend/data/effects/*.json`.
+  - [x] `export_effects` — выгрузка разметки из БД в файлы.
+  - [x] Админка: редактирование `Card.effect` с валидацией DSL,
+        превью текста карты, фильтр «размечено/не размечено».
   - [x] Разметка 12 карт базовой игры (услуги, Иссушение, Благословение/
         Проклятие с оборотами).
   - [ ] Подключение эффектов к действиям/бою/контактам (сервисы).
@@ -141,11 +144,12 @@
 - Готово: `dice.py`, `phases.py`, `actions.py`, `combat.py`
   (+тесты), `docs/phases.md`, `docs/HANDOFF.md`.
 - Готово (Этап B): `docs/effects.md`, `effects.py` (двусторонние карты,
-  flip_self), `test_effects.py` (44), `Card.effect` + миграция 0003,
-  `mark_effects`, разметка `backend/data/effects/core.json` (12 карт).
-- Тесты: **94 зелёных** (50 Этап A + 44 эффекты).
-- Незакоммичено (git): `models.py`, миграция 0003, `effects.py`,
-  `test_effects.py`, `mark_effects.py`, `data/effects/core.json`,
+  flip_self), `test_effects.py` (47), `Card.effect` + миграция 0003,
+  `mark_effects`, `export_effects`, админка (валидация DSL + превью),
+  разметка `backend/data/effects/core.json` (12 карт).
+- Тесты: **97 зелёных** (50 Этап A + 47 эффекты).
+- Незакоммичено (git): `admin.py`, `export_effects.py`,
+  `test_effects.py`, `data/effects/core.json` (переформатирован),
   `docs/effects.md`, `docs/HANDOFF.md`.
 
 ## Следующий шаг
