@@ -286,7 +286,9 @@
 4. [x] Местные пути — `paths.json` уже содержит рёбра `local`;
    `do_local_move` + эндпоинт `/local-move` готовы.
 
-Отложено (см. `docs/backlog.md`): рефакторинг `ctx` (dict) → класс
+Отложено (см. `docs/backlog.md`): разделение уникальных активов в
+отдельную колоду (сейчас в общей корзине `assets`, но `card_type`
+различается); рефакторинг `ctx` (dict) → класс
 `EffectContext`; typed views поверх `state`-словарей (Investigator/
 Monster/TurnState) без смены формата хранения. `step`/`effect` и
 `Game.state` остаются dict (JSON в БД). Решили не делать сейчас.
