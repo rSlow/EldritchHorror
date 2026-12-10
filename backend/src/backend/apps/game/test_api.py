@@ -122,7 +122,7 @@ class CombatApiTests(ApiTestBase):
             "token_id": 1, "name": "Гуль", "location": "Аркхэм",
             "toughness": 1, "current_health": 0,
             "horror": None, "damage": {"skill": "Сила", "modifier": 0, "amount": 1},
-            "epic": False, "is_cultist": False, "abilities": [],
+            "epic": False, "abilities": [],
         }]
         self.game.save()
         r = self.post("/api/game/games/API001/combat", {"token_id": 1}, 0)

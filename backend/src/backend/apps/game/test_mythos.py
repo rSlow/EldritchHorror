@@ -241,3 +241,125 @@ class ResolveMythosTests(MythosTestBase):
         self.make_mythos_card("Событие")
         res = mythos.resolve_mythos(self.game, rng=random.Random(1))
         self.assertNotEqual(res["gate"]["location"], "Аркхэм")
+
+
+class RealMonsterTests(MythosTestBase):
+    """Спавн реальных монстров из колоды (state["monster_deck"])."""
+
+    _mext = 70000
+
+    def make_monster_card(self, name, toughness, card_type="Монстр"):
+        type(self)._mext += 1
+        return Card.objects.create(
+            external_id=type(self)._mext, name=name, card_type=card_type,
+            data={"meta": {"Стойкость": str(toughness)}}, effect={},
+        )
+
+    def set_deck(self, cards):
+        self.state()["monster_deck"] = {
+            "cards": [c.id for c in cards], "index": 0,
+        }
+        self.game.save(update_fields=["state"])
+
+    def test_gate_spawns_real_monster(self):
+        card = self.make_monster_card("Глубоководный", 2)
+        self.set_deck([card])
+        res = mythos.open_gate(self.game, "Аркхэм", rng=random.Random(1))
+        m = self.state()["monsters"][0]
+        self.assertEqual(m["card_id"], card.id)
+        self.assertEqual(m["name"], "Глубоководный")
+        self.assertEqual(m["toughness"], 2)
+        self.assertFalse(m["epic"])
+        self.assertEqual(res["monster_token_id"], m["token_id"])
+
+    def test_surge_spawns_real_monsters(self):
+        c1 = self.make_monster_card("Гуль", 1)
+        c2 = self.make_monster_card("Бьякхи", 2)
+        self.set_deck([c1, c2])
+        self.add_gate("Аркхэм", "зелёный")
+        self.add_gate("Лондон", "зелёный")
+        mythos.monster_surge(self.game, rng=random.Random(1))
+        names = {m["name"] for m in self.state()["monsters"]}
+        self.assertEqual(names, {"Гуль", "Бьякхи"})
+
+    def test_deck_reshuffles_when_exhausted(self):
+        card = self.make_monster_card("Гуль", 1)
+        self.set_deck([card])
+        # Дважды тянем из колоды из одной карты — перетасовка
+        mythos.open_gate(self.game, "Аркхэм", rng=random.Random(1))
+        mythos.open_gate(self.game, "Лондон", rng=random.Random(2))
+        self.assertEqual(len(self.state()["monsters"]), 2)
+        self.assertTrue(all(m["card_id"] == card.id
+                            for m in self.state()["monsters"]))
+
+    def test_empty_deck_fallback(self):
+        self.state()["monster_deck"] = {"cards": [], "index": 0}
+        self.game.save(update_fields=["state"])
+        mythos.open_gate(self.game, "Аркхэм", rng=random.Random(1))
+        m = self.state()["monsters"][0]
+        self.assertIsNone(m["card_id"])
+        self.assertEqual(m["name"], "Монстр")
+
+
+class ReckoningTests(MythosTestBase):
+    """Расплата (on_reckoning): монстры, Древний, слухи, состояния."""
+
+    _rext = 80000
+
+    def make_card(self, name, card_type, effect):
+        type(self)._rext += 1
+        return Card.objects.create(
+            external_id=type(self)._rext, name=name, card_type=card_type,
+            data={"meta": {}}, effect=effect,
+        )
+
+    def test_monster_reckoning_applies(self):
+        # Монстр с расплатой: каждый сыщик в локации теряет 1 рассудок
+        effect = {"trigger": "on_reckoning", "steps": [
+            {"op": "for_each_investigator", "steps": [
+                {"op": "lose", "target": "self", "sanity": 1}]},
+        ]}
+        card = self.make_card("Глубоководный", "Монстр", effect)
+        self.state()["monsters"] = [{
+            "token_id": 1, "card_id": card.id, "name": "Глубоководный",
+            "location": "Аркхэм", "toughness": 2, "current_health": 0,
+            "horror": None, "damage": None, "epic": False, "abilities": [],
+        }]
+        self.make_mythos_card("Событие")
+        before = self.state()["investigators"][str(self.player.id)]["sanity"]
+        res = mythos.resolve_mythos(self.game, rng=random.Random(1))
+        after = self.state()["investigators"][str(self.player.id)]["sanity"]
+        self.assertEqual(after, before - 1)
+        self.assertTrue(any(a["source"] == "monster"
+                            for a in res["reckoning"]["applied"]))
+
+    def test_ancient_reckoning_applies(self):
+        effect = {"trigger": "on_reckoning", "steps": [
+            {"op": "modify_doom", "amount": 1}]}
+        ancient = self.make_card("Ктулху", "Лист Древнего", effect)
+        self.game.ancient = ancient
+        self.game.save(update_fields=["ancient"])
+        self.make_mythos_card("Событие")
+        before = self.state()["doom"]
+        res = mythos.resolve_mythos(self.game, rng=random.Random(1))
+        # +1 от расплаты Древнего (знамение без врат doom не меняет)
+        self.assertEqual(self.state()["doom"], before + 1)
+        self.assertTrue(any(a["source"] == "ancient"
+                            for a in res["reckoning"]["applied"]))
+
+    def test_condition_reckoning_applies(self):
+        effect = {"trigger": "on_reckoning", "steps": [
+            {"op": "lose", "target": "self", "health": 1}]}
+        cond = self.make_card("Проклятие", "Состояние", effect)
+        inv = self.state()["investigators"][str(self.player.id)]
+        inv["inventory"]["conditions"].append({"card_id": cond.id, "side": 0})
+        self.make_mythos_card("Событие")
+        before = inv["health"]
+        mythos.resolve_mythos(self.game, rng=random.Random(1))
+        self.assertEqual(inv["health"], before - 1)
+
+    def test_no_reckoning_when_no_sources(self):
+        self.make_mythos_card("Событие")
+        res = mythos.resolve_mythos(self.game, rng=random.Random(1))
+        self.assertEqual(res["reckoning"]["applied"], [])
+        self.assertEqual(res["reckoning"]["errors"], [])

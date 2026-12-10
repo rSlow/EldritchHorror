@@ -64,6 +64,8 @@ import random
 from enum import Enum
 from typing import Any
 
+from django.db.models import Q
+
 from apps.game import world as world_mod
 from apps.game.models import Card, Game, Player
 
@@ -170,6 +172,34 @@ def build_encounter_decks(
     return decks
 
 
+def build_monster_deck(
+    game: Game,
+    *,
+    rng: random.Random | None = None,
+) -> dict[str, Any]:
+    """Собирает и перемешивает колоду ОБЫЧНЫХ монстров для партии.
+
+    Только карты типа «Монстр» (эпические сюда НЕ входят — они
+    появляются лишь по прямому указанию: слух, тайна, расплата и т.п.).
+    Фильтр по текущему Древнему (meta.Древний), если он задан: монстры
+    этого Древнего + общие (без привязки).
+
+    Возвращает {"cards": [id, ...], "index": 0}.
+    """
+    rng = rng or random.Random()
+    expansion_codes = set(game.expansions.values_list("code", flat=True))
+    ancient_name = game.ancient.name if game.ancient else None
+
+    qs = Card.objects.filter(card_type="Монстр")
+    if expansion_codes:
+        qs = qs.filter(expansion__code__in=expansion_codes)
+    if ancient_name:
+        qs = qs.filter(Q(ancient=ancient_name) | Q(ancient__isnull=True) | Q(ancient=""))
+    ids = list(qs.values_list("id", flat=True))
+    rng.shuffle(ids)
+    return {"cards": ids, "index": 0}
+
+
 def init_investigator_state(player: Player) -> dict[str, Any]:
     """Создаёт начальное состояние сыщика из листа сыщика.
 
@@ -256,6 +286,9 @@ def build_initial_state(
     # Колоды контактов (перемешаны один раз)
     encounter_decks = build_encounter_decks(game, rng=rng)
 
+    # Колода обычных монстров (перемешана один раз)
+    monster_deck = build_monster_deck(game, rng=rng)
+
     return {
         "mythos_deck": mythos_deck,
         "mythos_index": 0,
@@ -268,6 +301,7 @@ def build_initial_state(
         "expedition": {},
         "world": world,
         "encounter_decks": encounter_decks,
+        "monster_deck": monster_deck,
     }
 
 

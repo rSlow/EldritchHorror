@@ -13,6 +13,7 @@ from apps.game.state import (
     EncounterDeck,
     build_encounter_decks,
     build_initial_state,
+    build_monster_deck,
 )
 from apps.users.models import User
 
@@ -254,6 +255,33 @@ class BuildEncounterDecksTests(TestCase):
             ANCIENT_FILTERED_DECKS,
             frozenset({EncounterDeck.SEARCH, EncounterDeck.SPECIAL}),
         )
+
+    def test_monster_deck_only_regular(self):
+        # В колоду монстров входят только обычные, эпические — нет
+        regular = self._card(1, "Монстр", self.core)
+        self._card(2, "Эпический монстр", self.core)
+        deck = build_monster_deck(self.game, rng=random.Random(1))
+        self.assertEqual(deck["cards"], [regular.id])
+        self.assertEqual(deck["index"], 0)
+
+    def test_monster_deck_excludes_disabled_expansion(self):
+        self._card(1, "Монстр", self.core)
+        self._card(2, "Монстр", self.utp)  # utp не включён
+        deck = build_monster_deck(self.game, rng=random.Random(1))
+        self.assertEqual(len(deck["cards"]), 1)
+
+    def test_monster_deck_filtered_by_ancient(self):
+        ancient = Card.objects.create(
+            external_id=100, name="Ктулху", card_type="Лист Древнего",
+            expansion=self.core,
+        )
+        self.game.ancient = ancient
+        self.game.save(update_fields=["ancient"])
+        own = self._card(1, "Монстр", self.core, ancient="Ктулху")
+        self._card(2, "Монстр", self.core, ancient="Хастур")
+        common = self._card(3, "Монстр", self.core, ancient="")
+        deck = build_monster_deck(self.game, rng=random.Random(1))
+        self.assertEqual(sorted(deck["cards"]), sorted([own.id, common.id]))
 
 
 class BuildInitialStateTests(TestCase):

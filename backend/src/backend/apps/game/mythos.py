@@ -192,7 +192,7 @@ def open_gate(
     # С вратами приходит монстр
     monsters = list(state.get("monsters", []))
     token_id = _next_token_id(monsters)
-    monsters.append(_make_monster(token_id, location, rng=rng))
+    monsters.append(_make_monster(game, token_id, location, rng=rng))
     state["monsters"] = monsters
     _save_state(game, state)
 
@@ -204,24 +204,75 @@ def open_gate(
     }
 
 
-def _make_monster(
-    token_id: int, location: str, *, rng: random.Random | None = None
-) -> dict[str, Any]:
-    """Создаёт простого монстра-заглушку (без карты).
+def _draw_monster_card(
+    game: Game, *, rng: random.Random | None = None
+) -> Card | None:
+    """Тянет верхнюю карту из колоды обычных монстров (state["monster_deck"]).
 
-    Полноценный монстр (имя, проверки) берётся из колоды монстров; здесь
-    минимальная структура, совместимая с combat.py.
+    При исчерпании колода перетасовывается. Возвращает Card или None,
+    если колода пуста (нет карт монстров в партии).
     """
+    rng = rng or random.Random()
+    state = _state(game)
+    deck = dict(state.get("monster_deck") or {})
+    cards = list(deck.get("cards", []))
+    index = int(deck.get("index", 0) or 0)
+    if not cards:
+        return None
+    if index >= len(cards):
+        rng.shuffle(cards)
+        index = 0
+    card_id = cards[index]
+    deck["cards"] = cards
+    deck["index"] = index + 1
+    state["monster_deck"] = deck
+    _save_state(game, state)
+    return Card.objects.filter(id=card_id).first()
+
+
+def _make_monster(
+    game: Game,
+    token_id: int,
+    location: str,
+    *,
+    rng: random.Random | None = None,
+) -> dict[str, Any]:
+    """Создаёт монстра на поле, вытягивая карту из колоды обычных монстров.
+
+    Берёт card_id, имя и стойкость (meta.Стойкость) из карты. Проверки
+    ужаса/ущерба (horror/damage) в данных карт отсутствуют — они на
+    жетонах монстров, поэтому здесь None (проверка не проходится).
+    Если колода пуста — монстр-заглушка без карты.
+    """
+    card = _draw_monster_card(game, rng=rng)
+    if card is None:
+        return {
+            "token_id": token_id,
+            "card_id": None,
+            "name": "Монстр",
+            "location": location,
+            "toughness": 1,
+            "current_health": 0,
+            "horror": None,
+            "damage": None,
+            "epic": False,
+            "abilities": [],
+        }
+    meta = (card.data or {}).get("meta", {}) or {}
+    try:
+        toughness = int(str(meta.get("Стойкость", "1")).strip() or 1)
+    except (TypeError, ValueError):
+        toughness = 1
     return {
         "token_id": token_id,
-        "name": "Монстр",
+        "card_id": card.id,
+        "name": card.name,
         "location": location,
-        "toughness": 1,
+        "toughness": toughness,
         "current_health": 0,
         "horror": None,
         "damage": None,
         "epic": False,
-        "is_cultist": False,
         "abilities": [],
     }
 
@@ -244,7 +295,7 @@ def monster_surge(game: Game, *, rng: random.Random | None = None) -> dict[str, 
     spawned: list[int] = []
     for gate in gates:
         token_id = _next_token_id(monsters)
-        monsters.append(_make_monster(token_id, gate.get("location", ""), rng=rng))
+        monsters.append(_make_monster(game, token_id, gate.get("location", ""), rng=rng))
         spawned.append(token_id)
     state["monsters"] = monsters
     _save_state(game, state)
@@ -319,13 +370,15 @@ def resolve_mythos(
     Шаги:
     1. Тянет карту из колоды мифов.
     2. Знамение: сдвиг жетона + doom за совпавшие врата.
-    3. Врата: открыть врата (с монстром) в случайной локации без врат.
-    4. Наплыв: монстры к вратам со знаком текущего знамения.
-    5. Улики: выложить улику.
-    6. Текст: применяет эффект карты (on_mythos); Слух/Процесс остаются
+    3. Расплата: эффекты on_reckoning (монстры, Древний, слухи, состояния).
+    4. Врата: открыть врата (с монстром) в случайной локации без врат.
+    5. Наплыв: монстры к вратам со знаком текущего знамения.
+    6. Улики: выложить улику.
+    7. Текст: применяет эффект карты (on_mythos); Слух/Процесс остаются
        в игре, Событие — в сброс.
 
-    Возвращает {card, omen, gates, surge, clues, text, log, effect_errors}.
+    Возвращает {card, omen, reckoning, gate, surge, clues, text, log,
+    effect_errors}.
     Меняет Game.state в памяти; сохранение и broadcast — в сервисе.
     """
     rng = rng or random.Random()
@@ -340,16 +393,19 @@ def resolve_mythos(
     # 1) Знамение
     omen = advance_omen(game, 1)
 
-    # 2) Врата (в случайной локации без врат)
+    # 2) Расплата (монстры, Древний, слухи, состояния — on_reckoning)
+    reckoning = effect_hooks.apply_reckoning(game, rng=rng)
+
+    # 3) Врата (в случайной локации без врат)
     gate = _open_random_gate(game, rng=rng)
 
-    # 3) Наплыв монстров
+    # 4) Наплыв монстров
     surge = monster_surge(game, rng=rng)
 
-    # 4) Улики
+    # 5) Улики
     clues = place_clues(game, CLUES_PER_MYTHOS, rng=rng)
 
-    # 5) Текст карты (эффект on_mythos)
+    # 6) Текст карты (эффект on_mythos)
     kind = _card_kind(card)
     ctx: dict[str, Any] = {"rng": rng, "mythos_kind": kind}
     res = effect_hooks.apply_card_effect(
@@ -363,6 +419,7 @@ def resolve_mythos(
     return {
         "card": {"id": card.id, "name": card.name, "kind": kind},
         "omen": omen,
+        "reckoning": reckoning,
         "gate": gate,
         "surge": surge,
         "clues": clues,

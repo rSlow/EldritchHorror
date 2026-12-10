@@ -209,6 +209,22 @@ class MonsterTests(EffectsTestBase):
         effects.apply_effect(self.game, eff, {"player_id": 1})
         self.assertEqual(len(self.game.state["monsters"]), 2)
 
+    def test_spawn_monster_by_card_id_epic(self):
+        # Эпический монстр появляется по явному card_id (слух/тайна/расплата)
+        from apps.game.models import Card
+        card = Card.objects.create(
+            external_id=99001, name="Орда зомби", card_type="Эпический монстр",
+            data={"meta": {"Стойкость": "7"}}, effect={},
+        )
+        eff = {"steps": [{"op": "spawn_monster", "location": "Аркхэм",
+                          "card_id": card.id}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        m = self.game.state["monsters"][0]
+        self.assertEqual(m["card_id"], card.id)
+        self.assertEqual(m["name"], "Орда зомби")
+        self.assertEqual(m["toughness"], 7)
+        self.assertTrue(m["epic"])
+
 
 class DoomClueTests(EffectsTestBase):
     def test_modify_doom(self):

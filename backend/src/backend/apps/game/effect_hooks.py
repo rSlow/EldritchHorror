@@ -122,3 +122,71 @@ def apply_inventory_trigger(
                 log.extend(res["log"])
 
     return {"applied": applied, "log": log, "errors": errors}
+
+
+def apply_reckoning(
+    game: Game,
+    *,
+    rng: Any = None,
+) -> dict[str, Any]:
+    """Расплата: применяет эффекты on_reckoning всех источников на поле.
+
+    По правилам в фазе Мифа (шаг «Расплата») срабатывает всё с красным
+    значком: монстры на поле, Древний, слухи/процессы, состояния сыщиков.
+    Для каждого источника берётся его карта (Card.effect) и применяется
+    сторона с trigger="on_reckoning".
+
+    Возвращает {"applied": [источник...], "log": [...], "errors": [...]}.
+    Меняет Game.state в памяти; сохранение/broadcast — в сервисе.
+    """
+    state = dict(game.state or {})
+    applied: list[dict[str, Any]] = []
+    log: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+
+    def _run(card_id: int | None, *, source: str, ctx: dict[str, Any]) -> None:
+        if card_id is None:
+            return
+        card = Card.objects.filter(id=card_id).first()
+        if not card or not card.effect:
+            return
+        res = apply_card_effect(
+            game, card, player_id=0, trigger="on_reckoning", side=0, ctx=ctx,
+        )
+        if res["error"]:
+            errors.append({"source": source, "card_id": card_id,
+                           "error": res["error"]})
+        elif res["applied"]:
+            applied.append({"source": source, "card_id": card_id,
+                            "name": card.name})
+            log.extend(res["log"])
+
+    # 1) Монстры на поле (по card_id)
+    for m in list(state.get("monsters", [])):
+        _run(m.get("card_id"), source="monster", ctx={
+            "rng": rng,
+            "monster_token_id": m.get("token_id"),
+            "location": m.get("location", ""),
+        })
+
+    # 2) Древний
+    if game.ancient is not None:
+        _run(game.ancient.id, source="ancient", ctx={"rng": rng})
+
+    # 3) Слухи и процессы
+    for key, source in (("rumors", "rumor"), ("processes", "process")):
+        for entry in list(state.get(key, [])):
+            _run(entry.get("card_id"), source=source, ctx={"rng": rng})
+
+    # 4) Состояния сыщиков (on_reckoning в инвентаре)
+    for pid in list(state.get("investigators", {}).keys()):
+        res = apply_inventory_trigger(
+            game, int(pid), "on_reckoning", ctx={"rng": rng},
+        )
+        for cid in res["applied"]:
+            applied.append({"source": "condition", "card_id": cid,
+                            "player_id": int(pid)})
+        log.extend(res["log"])
+        errors.extend(res["errors"])
+
+    return {"applied": applied, "log": log, "errors": errors}

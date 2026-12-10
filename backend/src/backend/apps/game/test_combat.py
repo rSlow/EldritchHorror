@@ -50,7 +50,7 @@ class CombatTestBase(TestCase):
             "toughness": 2, "current_health": 0,
             "horror": {"skill": "Воля", "modifier": 0, "amount": 1},
             "damage": {"skill": "Сила", "modifier": 0, "amount": 1},
-            "epic": False, "is_cultist": False, "abilities": [],
+            "epic": False, "abilities": [],
         }
         m.update(kw)
         self.game.state["monsters"].append(m)

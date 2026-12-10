@@ -23,7 +23,7 @@ from typing import Any
 
 from apps.game import combat
 from apps.game.dice import roll_check
-from apps.game.models import Game
+from apps.game.models import Card, Game
 from apps.game.state import effective_skill, get_investigator_state
 
 # Известные триггеры
@@ -35,6 +35,7 @@ TRIGGERS = (
     "on_combat",
     "on_encounter",
     "on_mythos",
+    "on_reckoning",
     "passive",
     "manual",
 )
@@ -592,8 +593,33 @@ def _op_remove_monster(game, step, ctx):
 
 
 def _op_spawn_monster(game, step, ctx):
+    """Выкладывает монстра(ов) на поле.
+
+    Если задан `card_id` — берёт имя/стойкость/тип из карты монстра
+    (так появляются эпические монстры по указанию слуха/тайны/расплаты).
+    Иначе — использует явные параметры шага (name/toughness/epic).
+    """
     location = _resolve(step.get("location"), ctx) or ctx.get("location")
     count = int(step.get("count", 1) or 1)
+    card_id = step.get("card_id")
+    card = None
+    if card_id is not None:
+        card = Card.objects.filter(id=card_id).first()
+
+    if card is not None:
+        meta = (card.data or {}).get("meta", {}) or {}
+        try:
+            card_toughness = int(str(meta.get("Стойкость", "1")).strip() or 1)
+        except (TypeError, ValueError):
+            card_toughness = 1
+        base_name = card.name
+        base_toughness = card_toughness
+        base_epic = card.card_type == "Эпический монстр"
+    else:
+        base_name = step.get("name", "Монстр")
+        base_toughness = int(step.get("toughness", 1) or 1)
+        base_epic = bool(step.get("epic", False))
+
     state = _state(game)
     monsters = list(state.get("monsters", []))
     next_id = max([m.get("token_id", 0) for m in monsters], default=0) + 1
@@ -601,14 +627,14 @@ def _op_spawn_monster(game, step, ctx):
     for _ in range(count):
         monster = {
             "token_id": next_id,
-            "name": step.get("name", "Монстр"),
+            "card_id": card.id if card is not None else None,
+            "name": base_name,
             "location": location,
-            "toughness": int(step.get("toughness", 1) or 1),
+            "toughness": base_toughness,
             "current_health": 0,
             "horror": step.get("horror"),
             "damage": step.get("damage"),
-            "epic": bool(step.get("epic", False)),
-            "is_cultist": bool(step.get("is_cultist", False)),
+            "epic": base_epic,
             "abilities": [],
         }
         monsters.append(monster)
