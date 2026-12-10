@@ -401,31 +401,67 @@ def do_travel(
 ) -> dict[str, Any]:
     """Путешествие в соседнюю локацию.
 
-    Упрощённая версия (граф путей — позже): перемещает в указанную
-    локацию. Если указан билет ("train"/"ship") — тратит его; иначе
-    перемещение по тропе (без билета).
+    По правилам (глоссарий «Путешествие»): сыщик перемещается из своей
+    локации в любую СОСЕДНЮЮ (связанную одним путём). После этого он
+    может потратить билеты, чтобы переместиться ещё на одну локацию по
+    пути поезда/корабля за каждый билет.
 
-    TODO: проверка соседства по графу путей и тип пути.
+    Здесь реализовано перемещение на ОДИН шаг:
+    - если `ticket` не указан — перемещение по тропе (path) или местному
+      пути (local), без билета;
+    - если `ticket` = "train"/"ship" — перемещение по пути этого типа,
+      билет тратится.
+
+    Проверяется, что локации соседние и тип пути соответствует способу
+    перемещения.
     """
+    from apps.game import paths
+
     inv = _inv(game, player_id)
     if not to_location:
         raise ActionError("Не указана целевая локация")
 
+    old = inv.get("location", "")
+    if old == to_location:
+        raise ActionError("Вы уже в этой локации")
+
+    # Граф путей хранится по id локаций; в state — имена. Переводим.
+    world = (game.state or {}).get("world", {}) or {}
+    old_id = (world.get(old) or {}).get("id")
+    to_id = (world.get(to_location) or {}).get("id")
+    if not old_id or not to_id:
+        raise ActionError("Неизвестная локация")
+
+    ptype = paths.path_type(old_id, to_id)
+    if ptype is None:
+        raise ActionError("Локация не является соседней")
+
     if ticket is not None:
         if ticket not in ("train", "ship"):
             raise ActionError("Неизвестный тип билета")
+        # Билет позволяет идти только по пути соответствующего типа
+        if ptype != ticket:
+            raise ActionError(
+                f"Путь типа «{ptype}» нельзя пройти по билету «{ticket}»"
+            )
         tickets = inv["inventory"].get("tickets", [])
         if ticket not in tickets:
             raise ActionError("Нет такого билета")
         tickets.remove(ticket)
+    else:
+        # Без билета — только тропа или местный путь
+        if ptype not in (paths.PATH_PATH, paths.PATH_LOCAL):
+            raise ActionError(
+                "Для этого пути нужен билет (поезд/корабль)"
+            )
 
-    old = inv.get("location", "")
     inv["location"] = to_location
     _save_inv(game, player_id, inv)
     return {
         "action": ACTION_TRAVEL,
         "from": old,
         "to": to_location,
+        "path_type": ptype,
         "ticket_used": ticket,
     }
 
@@ -447,10 +483,18 @@ def do_special(
 ) -> dict[str, Any]:
     """Особое действие сыщика.
 
-    По правилам «Особое действие» — это применение свойства с листа
-    сыщика ИЛИ карты с пометкой «Действие:» (заклинание/артефакт).
-    Розыгрыш такой карты — это НЕ отдельное действие фазы действий, а
-    именно Особое действие (см. arkham.town/eh/how-to-play, раздел 6).
+    По правилам (arkham.town, глоссарий «Особое действие») особое
+    действие дают ЛЮБЫЕ компоненты: лист сыщика, состояния, имущество
+    (активы, артефакты, заклинания). Кто может выполнить:
+    - действие с листа сыщика — только сам этот сыщик;
+    - действие с имущества/состояния — только владелец карты;
+    - местные действия — любой сыщик в той же локации (см. do_local).
+
+    Ограничение «раз в раунд» — на КОМПОНЕНТ, а не на сыщика: если
+    кто-то выполнил особое действие компонента, до конца раунда никто
+    (даже другой сыщик после передачи карты) не может повторить действие
+    того же компонента. Учёт — в state["special_actions_used"] (список
+    card_id), сбрасывается в начале раунда (phases._reset_round_flags).
 
     Если передан `card_id` — берём карту из инвентаря сыщика и применяем
     её эффект с триггером `on_play` (с учётом текущей стороны карты и
@@ -472,6 +516,16 @@ def do_special(
     card = Card.objects.filter(id=card_id).first()
     if not card:
         raise ActionError("Карта не найдена")
+
+    # Ограничение «раз в раунд на компонент» (а не на сыщика): если
+    # действие этого компонента уже выполняли в раунде — нельзя, даже
+    # другому сыщику после передачи карты.
+    state = dict(game.state or {})
+    used = list(state.get("special_actions_used", []))
+    if card_id in used:
+        raise ActionError(
+            "Особое действие этого компонента уже выполнено в этом раунде"
+        )
 
     side = int(item.get("side", 0) or 0)
 
@@ -499,6 +553,14 @@ def do_special(
     # discard_self: убираем карту из инвентаря (например, услуга/сброс)
     if _effect_discards_self(res):
         _remove_from_inventory(game, player_id, card_id)
+
+    # Отмечаем компонент как использованный в этом раунде
+    state = dict(game.state or {})
+    used = list(state.get("special_actions_used", []))
+    if card_id not in used:
+        used.append(card_id)
+    state["special_actions_used"] = used
+    game.state = state
 
     return {
         "action": ACTION_SPECIAL,

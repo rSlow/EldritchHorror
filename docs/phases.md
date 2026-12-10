@@ -247,6 +247,23 @@
   тайна, новые правила поражения).
 - После пробуждения doom не может снижаться.
 
+### Реализация (`mythos.py`)
+
+- `modify_doom(game, amount)` — меняет doom с учётом пробуждения
+  (при нуле ставит `state["ancient_awakened"]`, после — запрет снижения).
+- `advance_omen(game, steps)` — сдвиг жетона знамений по кругу
+  (`OMEN_SYMBOLS`), +1 doom за каждые врата с новым знаком.
+- `open_gate(game, location, symbol)` — открывает врата + монстр;
+  при `state["gates_exhausted"]` вместо этого +1 doom.
+- `monster_surge(game)` — монстры к вратам со знаком текущего знамения.
+- `place_clues(game, count)` — улики в случайные локации без улики.
+- `resolve_mythos(game)` — полный цикл: тянет карту из
+  `state["mythos_deck"]`, знамение → врата → наплыв → улики → текст
+  (эффект `on_mythos`); Слух/Процесс остаются в `state["rumors"]`/
+  `state["processes"]`, Событие — в сброс.
+- Сервис `services.resolve_mythos` (проверка фазы Мифа и хода ведущего),
+  эндпоинт `POST /games/{code}/mythos`. Тесты `test_mythos.py` (27).
+
 ## Проверки и кубики
 
 - Кубиков = значение навыка (+ модификаторы от имущества/эффектов),
@@ -298,6 +315,7 @@
 POST /api/game/games/{code}/action        # {type, payload} — действие
 POST /api/game/games/{code}/pass          # завершить ход в фазе
 POST /api/game/games/{code}/encounter     # {choice} — выбор контакта
+POST /api/game/games/{code}/mythos        # разыграть карту Мифа (ведущий)
 POST /api/game/games/{code}/combat        # {monster_id, rerolls} — бой
 POST /api/game/games/{code}/lead          # {player_id} — передать жетон
 ```

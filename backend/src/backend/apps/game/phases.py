@@ -234,15 +234,18 @@ def advance_phase(game: Game) -> dict[str, Any]:
 
 
 def _reset_round_flags(game: Game) -> None:
-    """Сбрасывает у всех сыщиков флаги, действующие «раз в раунд».
+    """Сбрасывает флаги, действующие «раз в раунд».
 
-    Сейчас — local_actions_used (местные действия локаций).
+    - local_actions_used (у сыщиков) — местные действия локаций;
+    - special_actions_used (глобально) — особые действия компонентов
+      (ограничение «раз в раунд на компонент», а не на сыщика).
     """
     state = dict(game.state or {})
     investigators = state.get("investigators", {})
     for inv in investigators.values():
         inv["local_actions_used"] = []
     state["investigators"] = investigators
+    state["special_actions_used"] = []
     game.state = state
 
 

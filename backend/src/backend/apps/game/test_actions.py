@@ -123,19 +123,69 @@ class TradeTests(ActionsTestBase):
 
 
 class TravelTests(ActionsTestBase):
-    def test_travel_with_ticket(self):
-        res = actions.do_travel(self.game, self.players[0].id, to_location="Лондон", ticket="train")
-        self.assertEqual(self.inv(0)["location"], "Лондон")
-        self.assertNotIn("train", self.inv(0)["inventory"]["tickets"])
-        self.assertEqual(res["ticket_used"], "train")
+    """Путешествие по графу путей (paths.py).
 
-    def test_travel_without_ticket(self):
-        actions.do_travel(self.game, self.players[0].id, to_location="Лондон")
+    Аркхэм (arkham) соседствует с: Лондон (ship), Клетка 5 (train),
+    Клетка 6 (train), Клетка 8 (ship), Клетка 9 (path).
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.game.state["world"] = {
+            "Аркхэм": {"id": "arkham", "type": "city"},
+            "Лондон": {"id": "london", "type": "city"},
+            "Клетка 5": {"id": "space-5", "type": "city"},
+            "Клетка 9": {"id": "space-9", "type": "wild"},
+            "Клетка 4": {"id": "space-4", "type": "wild"},
+            "Клетка 5": {"id": "space-5", "type": "city"},
+            "Токио": {"id": "tokyo", "type": "city"},
+        }
+        self.game.save(update_fields=["state"])
+
+    def test_travel_with_ticket(self):
+        self.inv(0)["inventory"]["tickets"].append("ship")
+        self.game.save(update_fields=["state"])
+        res = actions.do_travel(
+            self.game, self.players[0].id, to_location="Лондон", ticket="ship")
         self.assertEqual(self.inv(0)["location"], "Лондон")
+        self.assertNotIn("ship", self.inv(0)["inventory"]["tickets"])
+        self.assertEqual(res["ticket_used"], "ship")
+        self.assertEqual(res["path_type"], "ship")
+
+    def test_travel_without_ticket_on_path(self):
+        # Клетка 4 связана с Клеткой 5 тропой — без билета можно.
+        # Ставим сыщика в Клетку 4.
+        self.inv(0)["location"] = "Клетка 4"
+        self.game.save(update_fields=["state"])
+        actions.do_travel(self.game, self.players[0].id, to_location="Клетка 5")
+        self.assertEqual(self.inv(0)["location"], "Клетка 5")
+
+    def test_travel_without_ticket_on_train_blocked(self):
+        # Клетка 5 — путь поезда, без билета нельзя
+        with self.assertRaises(actions.ActionError):
+            actions.do_travel(
+                self.game, self.players[0].id, to_location="Клетка 5")
+
+    def test_travel_wrong_ticket_type_blocked(self):
+        # Лондон — путь корабля, билет поезда не подходит
+        with self.assertRaises(actions.ActionError):
+            actions.do_travel(
+                self.game, self.players[0].id, to_location="Лондон", ticket="train")
 
     def test_travel_missing_ticket(self):
         with self.assertRaises(actions.ActionError):
-            actions.do_travel(self.game, self.players[0].id, to_location="Лондон", ticket="ship")
+            actions.do_travel(
+                self.game, self.players[0].id, to_location="Лондон", ticket="ship")
+
+    def test_travel_not_neighbor_blocked(self):
+        # Токио не соседствует с Аркхэмом
+        with self.assertRaises(actions.ActionError):
+            actions.do_travel(
+                self.game, self.players[0].id, to_location="Токио", ticket="ship")
+
+    def test_travel_same_location_blocked(self):
+        with self.assertRaises(actions.ActionError):
+            actions.do_travel(self.game, self.players[0].id, to_location="Аркхэм")
 
 
 class PerformActionTests(ActionsTestBase):
@@ -169,3 +219,67 @@ class LocalActionTests(ActionsTestBase):
         # После нового раунда можно снова
         res = actions.do_local(self.game, self.players[0].id)
         self.assertEqual(res["location"], "Аркхэм")
+
+
+class SpecialActionTests(ActionsTestBase):
+    """Особое действие: ограничение «раз в раунд на компонент»."""
+
+    _ext = 9100
+
+    def _card(self, effect):
+        type(self)._ext += 1
+        return Card.objects.create(
+            external_id=type(self)._ext, name=f"Карта {type(self)._ext}",
+            card_type="Заклинание", effect=effect,
+        )
+
+    def _give(self, idx, card):
+        self.inv(idx)["inventory"]["spells"].append(
+            {"card_id": card.id, "name": card.name, "side": 0})
+        self.game.save(update_fields=["state"])
+
+    def _effect(self):
+        return {"trigger": "on_play", "steps": [
+            {"op": "restore", "target": "self", "sanity": 1},
+        ]}
+
+    def test_special_marks_component_used(self):
+        card = self._card(self._effect())
+        self._give(0, card)
+        actions.do_special(self.game, self.players[0].id, card_id=card.id)
+        self.assertIn(card.id, self.game.state["special_actions_used"])
+
+    def test_special_twice_same_round_blocked(self):
+        card = self._card(self._effect())
+        self._give(0, card)
+        actions.do_special(self.game, self.players[0].id, card_id=card.id)
+        with self.assertRaises(actions.ActionError):
+            actions.do_special(self.game, self.players[0].id, card_id=card.id)
+
+    def test_special_blocked_for_other_owner_same_round(self):
+        # Сыщик 0 выполнил действие компонента, передал карту сыщику 1 —
+        # сыщик 1 не может повторить действие того же компонента в раунде.
+        card = self._card(self._effect())
+        self._give(0, card)
+        actions.do_special(self.game, self.players[0].id, card_id=card.id)
+        # передаём карту сыщику 1
+        self.inv(0)["inventory"]["spells"] = []
+        self._give(1, card)
+        with self.assertRaises(actions.ActionError):
+            actions.do_special(self.game, self.players[1].id, card_id=card.id)
+
+    def test_special_allowed_again_new_round(self):
+        card = self._card(self._effect())
+        self._give(0, card)
+        actions.do_special(self.game, self.players[0].id, card_id=card.id)
+        phases.next_round(self.game)
+        # В новом раунде компонент снова доступен
+        res = actions.do_special(self.game, self.players[0].id, card_id=card.id)
+        self.assertTrue(res["applied"])
+
+    def test_special_reset_clears_list(self):
+        card = self._card(self._effect())
+        self._give(0, card)
+        actions.do_special(self.game, self.players[0].id, card_id=card.id)
+        phases.next_round(self.game)
+        self.assertEqual(self.game.state["special_actions_used"], [])

@@ -670,6 +670,36 @@ def resolve_encounter(
 
 
 @transaction.atomic
+def resolve_mythos(user, game: Game) -> dict[str, Any]:
+    """Разыгрывает верхнюю карту Мифа (фаза Мифа, ход ведущего).
+
+    Проверяет, что сейчас фаза Мифа и ход ведущего, тянет карту и
+    разыгрывает её слева направо (знамение/врата/наплыв/улики/текст).
+    Сохраняет state и рассылает обновление.
+    """
+    from apps.game import mythos, phases
+
+    _require_in_progress(game)
+    player = _player_of(game, user)
+
+    turn = phases.get_turn_state(game)
+    if turn.get("phase") != phases.PHASE_MYTHOS:
+        raise LobbyError("Сейчас не фаза Мифа")
+    if game.lead_investigator_id != player.id:
+        raise LobbyError("Карту Мифа разыгрывает ведущий")
+
+    try:
+        result = mythos.resolve_mythos(game)
+    except mythos.MythosError as e:
+        raise LobbyError(str(e))
+
+    game.save(update_fields=["state"])
+    log(game, f"{user.name}: карта Мифа «{result['card']['name']}»")
+    broadcast_game_update(game, {"action": "mythos_resolved", "result": result})
+    return result
+
+
+@transaction.atomic
 def resolve_reaction(
     user, game: Game, reaction_id: str, apply: bool
 ) -> dict[str, Any]:

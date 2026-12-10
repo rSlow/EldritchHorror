@@ -505,3 +505,14 @@ def resolve_encounter(request, code: str, payload: EncounterIn):
     except LobbyError as e:
         raise HttpError(400, str(e))
     return result
+
+
+@router.post("/games/{code}/mythos", response={200: dict, 400: ErrorOut})
+def resolve_mythos(request, code: str):
+    """Разыграть верхнюю карту Мифа (фаза Мифа, ход ведущего)."""
+    game = _get_game(code)
+    try:
+        result = services.resolve_mythos(request.user, game)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return result
