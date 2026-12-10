@@ -237,6 +237,7 @@ def _reset_round_flags(game: Game) -> None:
     """Сбрасывает флаги, действующие «раз в раунд».
 
     - local_actions_used (у сыщиков) — местные действия локаций;
+    - local_paths_used (у сыщиков) — перемещение по местному пути;
     - special_actions_used (глобально) — особые действия компонентов
       (ограничение «раз в раунд на компонент», а не на сыщика).
     """
@@ -244,6 +245,7 @@ def _reset_round_flags(game: Game) -> None:
     investigators = state.get("investigators", {})
     for inv in investigators.values():
         inv["local_actions_used"] = []
+        inv["local_paths_used"] = False
     state["investigators"] = investigators
     state["special_actions_used"] = []
     game.state = state

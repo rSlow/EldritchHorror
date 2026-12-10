@@ -390,6 +390,10 @@ class FightIn(Schema):
     token_id: int
 
 
+class LocalMoveIn(Schema):
+    to_location: str
+
+
 class TransferLeadIn(Schema):
     to_player_id: int
 
@@ -443,6 +447,17 @@ def pass_turn(request, code: str):
     except LobbyError as e:
         raise HttpError(400, str(e))
     return turn
+
+
+@router.post("/games/{code}/local-move", response={200: dict, 400: ErrorOut})
+def local_move(request, code: str, payload: LocalMoveIn):
+    """Перемещение по местному пути (без действия, раз в раунд)."""
+    game = _get_game(code)
+    try:
+        result = services.local_move(request.user, game, payload.to_location)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return result
 
 
 @router.post("/games/{code}/combat", response={200: dict, 400: ErrorOut})

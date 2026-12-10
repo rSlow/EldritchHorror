@@ -466,6 +466,59 @@ def do_travel(
     }
 
 
+def do_local_move(
+    game: Game,
+    player_id: int,
+    *,
+    to_location: str,
+) -> dict[str, Any]:
+    """Перемещение по местному пути (без действия, раз в раунд).
+
+    По правилам (глоссарий «Пути»): по местному пути (local) сыщик
+    перемещается в соседнюю локацию БЕЗ траты действия, но не чаще раза
+    в раунд. Задержанный сыщик перемещаться не может.
+
+    Это НЕ действие фазы действий: не регистрируется в phases и не
+    расходует лимит действий. Учёт — в inv["local_paths_used"]
+    (сбрасывается в начале раунда, phases._reset_round_flags).
+    """
+    from apps.game import paths
+
+    inv = _inv(game, player_id)
+    if inv.get("delayed"):
+        raise ActionError("Задержанный сыщик не может перемещаться")
+    if not to_location:
+        raise ActionError("Не указана целевая локация")
+
+    old = inv.get("location", "")
+    if old == to_location:
+        raise ActionError("Вы уже в этой локации")
+
+    world = (game.state or {}).get("world", {}) or {}
+    old_id = (world.get(old) or {}).get("id")
+    to_id = (world.get(to_location) or {}).get("id")
+    if not old_id or not to_id:
+        raise ActionError("Неизвестная локация")
+
+    ptype = paths.path_type(old_id, to_id)
+    if ptype != paths.PATH_LOCAL:
+        raise ActionError("Локации не связаны местным путём")
+
+    if inv.get("local_paths_used"):
+        raise ActionError("Перемещение по местному пути уже использовано "
+                          "в этом раунде")
+
+    inv["location"] = to_location
+    inv["local_paths_used"] = True
+    _save_inv(game, player_id, inv)
+    return {
+        "action": "local_move",
+        "from": old,
+        "to": to_location,
+        "path_type": ptype,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Особое / Местное действие (хуки)
 # ---------------------------------------------------------------------------

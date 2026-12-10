@@ -188,6 +188,91 @@ class TravelTests(ActionsTestBase):
             actions.do_travel(self.game, self.players[0].id, to_location="Аркхэм")
 
 
+class LocalMoveTests(ActionsTestBase):
+    """Перемещение по местному пути (без действия, раз в раунд).
+
+    Местные пути (paths.json): Каир — Пирамиды, Застава Мискатоника —
+    Антарктида, Зачарованный лес — Ултар.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.game.state["world"] = {
+            "Каир": {"id": "cairo", "type": "city"},
+            "Пирамиды": {"id": "pyramids", "type": "wild"},
+            "Аркхэм": {"id": "arkham", "type": "city"},
+            "Лондон": {"id": "london", "type": "city"},
+        }
+        self.game.save(update_fields=["state"])
+
+    def test_local_move_works(self):
+        self.inv(0)["location"] = "Каир"
+        self.game.save(update_fields=["state"])
+        res = actions.do_local_move(
+            self.game, self.players[0].id, to_location="Пирамиды")
+        self.assertEqual(self.inv(0)["location"], "Пирамиды")
+        self.assertEqual(res["path_type"], "local")
+        self.assertTrue(self.inv(0)["local_paths_used"])
+
+    def test_local_move_once_per_round(self):
+        self.inv(0)["location"] = "Каир"
+        self.game.save(update_fields=["state"])
+        actions.do_local_move(
+            self.game, self.players[0].id, to_location="Пирамиды")
+        with self.assertRaises(actions.ActionError):
+            actions.do_local_move(
+                self.game, self.players[0].id, to_location="Каир")
+
+    def test_local_move_reset_next_round(self):
+        self.inv(0)["location"] = "Каир"
+        self.game.save(update_fields=["state"])
+        actions.do_local_move(
+            self.game, self.players[0].id, to_location="Пирамиды")
+        phases.next_round(self.game)
+        self.assertFalse(self.inv(0)["local_paths_used"])
+        # Теперь снова можно
+        actions.do_local_move(
+            self.game, self.players[0].id, to_location="Каир")
+        self.assertEqual(self.inv(0)["location"], "Каир")
+
+    def test_local_move_not_local_path_blocked(self):
+        # Аркхэм — Лондон кораблём, не местный путь
+        with self.assertRaises(actions.ActionError):
+            actions.do_local_move(
+                self.game, self.players[0].id, to_location="Лондон")
+
+    def test_local_move_not_neighbor_blocked(self):
+        self.inv(0)["location"] = "Каир"
+        self.game.save(update_fields=["state"])
+        with self.assertRaises(actions.ActionError):
+            actions.do_local_move(
+                self.game, self.players[0].id, to_location="Аркхэм")
+
+    def test_local_move_delayed_blocked(self):
+        self.inv(0)["location"] = "Каир"
+        self.inv(0)["delayed"] = True
+        self.game.save(update_fields=["state"])
+        with self.assertRaises(actions.ActionError):
+            actions.do_local_move(
+                self.game, self.players[0].id, to_location="Пирамиды")
+
+    def test_local_move_same_location_blocked(self):
+        self.inv(0)["location"] = "Каир"
+        self.game.save(update_fields=["state"])
+        with self.assertRaises(actions.ActionError):
+            actions.do_local_move(
+                self.game, self.players[0].id, to_location="Каир")
+
+    def test_local_move_does_not_consume_action(self):
+        # Перемещение по местному пути не регистрируется как действие
+        self.inv(0)["location"] = "Каир"
+        self.game.save(update_fields=["state"])
+        actions.do_local_move(
+            self.game, self.players[0].id, to_location="Пирамиды")
+        turn = self.game.state["turn"]
+        self.assertEqual(turn.get("actions_done", []), [])
+
+
 class PerformActionTests(ActionsTestBase):
     def test_perform_registers_action(self):
         actions.perform_action(self.game, self.players[0].id, actions.ACTION_REST)

@@ -97,6 +97,25 @@ class ActionApiTests(ApiTestBase):
         self.assertEqual(r.json()["active_player_id"], self.players[1].id)
 
 
+class LocalMoveApiTests(ApiTestBase):
+    def test_local_move(self):
+        self.game.state["world"] = {
+            "Каир": {"id": "cairo", "type": "city"},
+            "Пирамиды": {"id": "pyramids", "type": "wild"},
+        }
+        self.game.state["investigators"][str(self.players[0].id)]["location"] = "Каир"
+        self.game.save()
+        r = self.post("/api/game/games/API001/local-move",
+                      {"to_location": "Пирамиды"}, 0)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["to"], "Пирамиды")
+
+    def test_local_move_not_local_path(self):
+        r = self.post("/api/game/games/API001/local-move",
+                      {"to_location": "Токио"}, 0)
+        self.assertEqual(r.status_code, 400)
+
+
 class CombatApiTests(ApiTestBase):
     def test_combat(self):
         self.game.state["monsters"] = [{

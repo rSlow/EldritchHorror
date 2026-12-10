@@ -593,6 +593,24 @@ def perform_action(user, game: Game, action: str, payload: dict[str, Any] | None
     return result
 
 
+def local_move(user, game: Game, to_location: str) -> dict[str, Any]:
+    """Перемещение по местному пути (без действия, раз в раунд)."""
+    from apps.game import actions as actions_mod
+
+    _require_in_progress(game)
+    player = _player_of(game, user)
+    try:
+        result = actions_mod.do_local_move(
+            game, player.id, to_location=to_location
+        )
+    except actions_mod.ActionError as e:
+        raise LobbyError(str(e))
+    game.save(update_fields=["state"])
+    log(game, f"{user.name}: местный путь {result['from']} -> {result['to']}")
+    broadcast_game_update(game, {"action": "local_move", "result": result})
+    return result
+
+
 @transaction.atomic
 def pass_turn(user, game: Game) -> dict[str, Any]:
     """Завершает ход активного игрока (передаёт следующему / меняет фазу)."""

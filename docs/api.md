@@ -146,6 +146,7 @@ PUT /api/game/games/{code}/mythos-config
 | POST | `/api/game/games/{code}/action` | Выполнить действие фазы действий |
 | POST | `/api/game/games/{code}/pass` | Завершить ход / сменить фазу |
 | POST | `/api/game/games/{code}/combat` | Бой с монстром |
+| POST | `/api/game/games/{code}/local-move` | Перемещение по местному пути (без действия) |
 | POST | `/api/game/games/{code}/lead` | Передать жетон ведущего |
 
 ### Действие
@@ -169,6 +170,16 @@ POST /api/game/games/ABCD12/action
 ```json
 POST /api/game/games/ABCD12/combat
 { "token_id": 7 }
+```
+
+### Перемещение по местному пути
+
+Перемещение по пути типа `local` (Египет, Антарктида, Мир грёз) — **без
+траты действия**, раз в раунд на сыщика. Задержанный сыщик не может.
+
+```json
+POST /api/game/games/ABCD12/local-move
+{ "to_location": "Пирамиды" }
 ```
 
 ### Передача жетона ведущего
