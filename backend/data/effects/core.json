@@ -60,26 +60,48 @@
     }
   },
   "604": {
+    "front": {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "check",
+          "skill": "Знания",
+          "then": [
+            {
+              "op": "damage_monster",
+              "token_id": "$ctx.monster_token_id",
+              "amount": 2
+            }
+          ]
+        },
+        {
+          "op": "flip_self",
+          "apply_back": true
+        }
+      ]
+    },
     "back": {
+      "trigger": "on_play",
       "steps": [
         {
           "op": "check_by_successes",
           "skill": "Знания",
+          "use_ctx_successes": true,
           "branches": [
             {
-              "max": 1,
               "min": 0,
+              "max": 1,
               "steps": [
                 {
                   "op": "lose",
-                  "sanity": 2,
-                  "target": "self"
+                  "target": "self",
+                  "sanity": 2
                 }
               ]
             },
             {
-              "max": 2,
               "min": 2,
+              "max": 2,
               "steps": []
             },
             {
@@ -87,8 +109,8 @@
               "steps": [
                 {
                   "op": "damage_monster",
-                  "amount": 1,
-                  "token_id": "$ctx.monster_token_id"
+                  "token_id": "$ctx.monster_token_id",
+                  "amount": 1
                 }
               ]
             }
@@ -97,50 +119,52 @@
         {
           "op": "flip_self"
         }
-      ],
-      "trigger": "on_play"
-    },
-    "front": {
-      "steps": [
-        {
-          "op": "check",
-          "then": [
-            {
-              "op": "damage_monster",
-              "amount": 2,
-              "token_id": "$ctx.monster_token_id"
-            }
-          ],
-          "skill": "Знания"
-        },
-        {
-          "op": "flip_self"
-        }
-      ],
-      "trigger": "on_play"
+      ]
     }
   },
   "605": {
+    "front": {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "check",
+          "skill": "Знания",
+          "then": [
+            {
+              "op": "damage_monster",
+              "token_id": "$ctx.monster_token_id",
+              "amount": 2
+            }
+          ]
+        },
+        {
+          "op": "flip_self",
+          "apply_back": true
+        }
+      ]
+    },
     "back": {
+      "trigger": "on_play",
       "steps": [
         {
           "op": "check_by_successes",
           "skill": "Знания",
+          "use_ctx_successes": true,
           "branches": [
             {
-              "max": 1,
               "min": 0,
+              "max": 1,
               "steps": [
                 {
                   "op": "lose",
-                  "sanity": 2,
-                  "target": "self"
+                  "target": "self",
+                  "sanity": 2
                 }
               ]
             },
             {
-              "max": 2,
               "min": 2,
+              "max": 2,
               "steps": []
             },
             {
@@ -148,8 +172,8 @@
               "steps": [
                 {
                   "op": "damage_monster",
-                  "amount": 1,
-                  "token_id": "$ctx.monster_token_id"
+                  "token_id": "$ctx.monster_token_id",
+                  "amount": 1
                 }
               ]
             }
@@ -158,27 +182,7 @@
         {
           "op": "flip_self"
         }
-      ],
-      "trigger": "on_play"
-    },
-    "front": {
-      "steps": [
-        {
-          "op": "check",
-          "then": [
-            {
-              "op": "damage_monster",
-              "amount": 2,
-              "token_id": "$ctx.monster_token_id"
-            }
-          ],
-          "skill": "Знания"
-        },
-        {
-          "op": "flip_self"
-        }
-      ],
-      "trigger": "on_play"
+      ]
     }
   },
   "822": {

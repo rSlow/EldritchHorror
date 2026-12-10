@@ -631,6 +631,127 @@ def fight(user, game: Game, token_id: int) -> dict[str, Any]:
 
 
 @transaction.atomic
+def resolve_encounter(
+    user,
+    game: Game,
+    kind: str,
+    *,
+    zone: str | None = None,
+    choice: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Разыгрывает контакт в фазе контактов от имени игрока.
+
+    Проверяет, что сейчас фаза контактов и ход игрока, что контакт
+    доступен в его локации, вытягивает карту и применяет эффект
+    on_encounter. Сохраняет state и рассылает обновление.
+    """
+    from apps.game import encounters, phases
+
+    _require_in_progress(game)
+    player = _player_of(game, user)
+
+    turn = phases.get_turn_state(game)
+    if turn.get("phase") != phases.PHASE_ENCOUNTER:
+        raise LobbyError("Сейчас не фаза контактов")
+    if turn.get("active_player_id") != player.id:
+        raise LobbyError("Сейчас не ваш ход")
+
+    try:
+        result = encounters.resolve_encounter(
+            game, player.id, kind, zone=zone, choice=choice
+        )
+    except encounters.EncounterError as e:
+        raise LobbyError(str(e))
+
+    game.save(update_fields=["state"])
+    log(game, f"{user.name}: контакт «{result['card']['name']}»")
+    broadcast_game_update(game, {"action": "encounter_resolved", "result": result})
+    return result
+
+
+@transaction.atomic
+def resolve_reaction(
+    user, game: Game, reaction_id: str, apply: bool
+) -> dict[str, Any]:
+    """Разрешает ожидающую реакцию (применить/отказаться) и продолжает.
+
+    Два вида продолжения (resume.kind):
+    - "effect_loss" — потеря здоровья/рассудка вне боя (из effects._op_lose):
+      применяем остаток потери к цели (target_player_id);
+    - иначе (бой) — combat.resume_after_reaction (продолжение боя).
+    """
+    from apps.game import combat, reactions
+
+    _require_in_progress(game)
+    player = _player_of(game, user)
+    try:
+        res = reactions.resolve(game, player.id, reaction_id, apply)
+    except reactions.ReactionError as e:
+        raise LobbyError(str(e))
+
+    resume_result = None
+    resume_data = res["pending"].get("resume") or {}
+    if resume_data.get("kind") == "effect_loss":
+        resume_result = _resume_effect_loss(game, res, resume_data)
+    elif resume_data:
+        # Продолжаем бой с остатком потери
+        try:
+            resume_result = combat.resume_after_reaction(
+                game, player.id, remaining_loss=res["remaining"],
+                resume=resume_data)
+        except combat.CombatError as e:
+            raise LobbyError(str(e))
+
+    game.save(update_fields=["state"])
+    kind = res["pending"].get("kind", "reaction")
+    label = {"reaction": "реакция", "optional": "необязательный шаг",
+             "grant": "передача действия"}.get(kind, "выбор")
+    log(game, f"{user.name}: {label} {'применён' if apply else 'отклонён'}")
+    broadcast_game_update(game, {
+        "action": "reaction_resolved",
+        "result": {"reaction": res, "resume": resume_result},
+    })
+    return {"reaction": res, "resume": resume_result}
+
+
+def _resume_effect_loss(
+    game: Game, res: dict[str, Any], resume_data: dict[str, Any]
+) -> dict[str, Any]:
+    """Применяет остаток потери (вне боя) к цели после ответа на реакцию."""
+    from apps.game.state import get_investigator_state
+
+    target_id = int(resume_data.get("target_player_id"))
+    event = resume_data.get("event")
+    remaining = int(res["remaining"])
+    inv = get_investigator_state(game, target_id)
+    if inv is None:
+        raise LobbyError("Цель потери не найдена в партии")
+
+    result: dict[str, Any] = {
+        "kind": "effect_loss",
+        "target_player_id": target_id,
+        "event": event,
+        "remaining_loss": remaining,
+        "defeated": False,
+    }
+    if remaining > 0:
+        if event == "health_lost":
+            inv["health"] = max(0, inv["health"] - remaining)
+        elif event == "sanity_lost":
+            inv["sanity"] = max(0, inv["sanity"] - remaining)
+    if inv["health"] <= 0 or inv["sanity"] <= 0:
+        inv["defeated"] = True
+        result["defeated"] = True
+
+    state = dict(game.state or {})
+    investigators = dict(state.get("investigators", {}))
+    investigators[str(target_id)] = inv
+    state["investigators"] = investigators
+    game.state = state
+    return result
+
+
+@transaction.atomic
 def transfer_lead(user, game: Game, to_player_id: int) -> dict[str, Any]:
     """Передаёт жетон ведущего (в конце фазы Мифа)."""
     from apps.game import phases

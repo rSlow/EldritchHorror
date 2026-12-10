@@ -1,0 +1,399 @@
+"""Тесты фазы контактов (encounters.py) и сборки колод (state.py)."""
+
+from __future__ import annotations
+
+import random
+
+from django.test import TestCase
+
+from apps.game import encounters
+from apps.game.models import Card, Expansion, Game, Player
+from apps.game.state import (
+    ANCIENT_FILTERED_DECKS,
+    EncounterDeck,
+    build_encounter_decks,
+    build_initial_state,
+)
+from apps.users.models import User
+
+
+class EncounterTestBase(TestCase):
+    def setUp(self):
+        self.host = User.objects.create_user(email="enc@test.ru", password="x")
+        self.game = Game.objects.create(code="ENC001", host=self.host, max_players=4)
+        self.player = Player.objects.create(
+            game=self.game, user=self.host, seat_order=0
+        )
+        self.game.state = {
+            "investigators": {str(self.player.id): self._inv("Аркхэм")},
+            "monsters": [],
+            "gates": [],
+            "clues_on_board": [],
+            "rumors": [],
+            "expedition": {},
+            "world": {
+                "Аркхэм": {"type": "city", "decks": ["america", "expedition"]},
+                "Лондон": {"type": "city", "decks": ["europe", "expedition"]},
+                "Клетка 2": {"type": "sea", "decks": ["general"]},
+                "Клетка 4": {"type": "wild", "decks": ["general"]},
+                "Амазония": {"type": "wild", "decks": ["expedition"]},
+                "Плато Ленг": {"type": "", "decks": ["mountains", "antarctica"]},
+            },
+        }
+        self.game.save(update_fields=["state"])
+
+    def _inv(self, location):
+        return {
+            "card_id": None, "name": "Test", "location": location,
+            "health": 5, "max_health": 5, "sanity": 5, "max_sanity": 5,
+            "skills": {"Знания": 2, "Общение": 2, "Внимание": 2, "Сила": 3, "Воля": 3},
+            "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
+            "inventory": {"assets": [], "spells": [], "artifacts": [],
+                          "conditions": [], "tickets": [], "clues": 0,
+                          "focus": 0, "resources": 0},
+            "defeated": False, "delayed": False, "local_actions_used": [],
+        }
+
+    def inv(self):
+        return self.game.state["investigators"][str(self.player.id)]
+
+    def set_location(self, location):
+        self.inv()["location"] = location
+        self.game.save(update_fields=["state"])
+
+    def add_monster(self, token_id=1, location="Аркхэм", epic=False):
+        self.game.state["monsters"].append({
+            "token_id": token_id, "name": "Гуль", "location": location,
+            "toughness": 2, "current_health": 0,
+            "horror": None, "damage": None, "epic": epic, "abilities": [],
+        })
+        self.game.save(update_fields=["state"])
+
+    def kinds(self):
+        return [e["kind"] for e in encounters.available_encounters(self.game, self.player.id)]
+
+
+class PendingCombatTests(EncounterTestBase):
+    def test_no_monsters(self):
+        self.assertEqual(encounters.pending_combat(self.game, self.player.id), [])
+
+    def test_monsters_in_location(self):
+        self.add_monster(token_id=1)
+        self.add_monster(token_id=2, epic=True)
+        order = encounters.pending_combat(self.game, self.player.id)
+        self.assertEqual([m["token_id"] for m in order], [1, 2])
+
+    def test_monsters_other_location_ignored(self):
+        self.add_monster(token_id=1, location="Лондон")
+        self.assertEqual(encounters.pending_combat(self.game, self.player.id), [])
+
+
+class AvailableEncounterTests(EncounterTestBase):
+    def test_city_base_decks(self):
+        # Аркхэм: america + expedition
+        self.assertEqual(self.kinds(), ["america", "expedition"])
+
+    def test_sea_uses_general(self):
+        self.set_location("Клетка 2")
+        self.assertEqual(self.kinds(), ["general"])
+
+    def test_wild_uses_general(self):
+        self.set_location("Клетка 4")
+        self.assertEqual(self.kinds(), ["general"])
+
+    def test_antarctica_decks(self):
+        self.set_location("Плато Ленг")
+        self.assertEqual(self.kinds(), ["mountains", "antarctica"])
+
+    def test_monsters_block_noncombat(self):
+        self.add_monster()
+        self.assertEqual(self.kinds(), [])
+
+    def test_gate_adds_otherworld(self):
+        self.game.state["gates"].append({"location": "Аркхэм"})
+        self.game.save(update_fields=["state"])
+        self.assertIn("otherworld", self.kinds())
+
+    def test_clue_adds_search(self):
+        self.game.state["clues_on_board"].append({"location": "Аркхэм"})
+        self.game.save(update_fields=["state"])
+        self.assertIn("search", self.kinds())
+
+    def test_expedition_adds_expedition(self):
+        # В Аркхэме expedition уже базовая; проверим на глуши без неё
+        self.set_location("Клетка 4")
+        self.game.state["expedition"] = {"location": "Клетка 4"}
+        self.game.save(update_fields=["state"])
+        self.assertIn("expedition", self.kinds())
+
+    def test_expedition_other_location_not_added(self):
+        self.set_location("Клетка 4")
+        self.game.state["expedition"] = {"location": "Амазония"}
+        self.game.save(update_fields=["state"])
+        self.assertNotIn("expedition", self.kinds())
+
+    def test_ruins_adds_ruins(self):
+        self.game.state["ruins"] = {"location": "Аркхэм"}
+        self.game.save(update_fields=["state"])
+        self.assertIn("ruins", self.kinds())
+
+    def test_rumor_adds_special(self):
+        self.game.state["rumors"] = [{"location": "Аркхэм"}]
+        self.game.save(update_fields=["state"])
+        self.assertIn("special", self.kinds())
+
+    def test_multiple_sources_all_listed(self):
+        # Город + врата + улика + экспедиция + руины + слух
+        self.game.state["gates"].append({"location": "Аркхэм"})
+        self.game.state["clues_on_board"].append({"location": "Аркхэм"})
+        self.game.state["expedition"] = {"location": "Аркхэм"}
+        self.game.state["ruins"] = {"location": "Аркхэм"}
+        self.game.state["rumors"] = [{"location": "Аркхэм"}]
+        self.game.save(update_fields=["state"])
+        kinds = self.kinds()
+        for expected in ("america", "expedition", "otherworld", "search",
+                         "ruins", "special"):
+            self.assertIn(expected, kinds)
+
+    def test_no_duplicates(self):
+        # expedition и как базовая, и как жетон — не дублируется
+        self.game.state["expedition"] = {"location": "Аркхэм"}
+        self.game.save(update_fields=["state"])
+        kinds = self.kinds()
+        self.assertEqual(kinds.count("expedition"), 1)
+
+    def test_unknown_location_empty(self):
+        self.set_location("Неизвестная локация")
+        self.assertEqual(self.kinds(), [])
+
+    def test_is_encounter_available(self):
+        self.assertTrue(
+            encounters.is_encounter_available(self.game, self.player.id, "america")
+        )
+        self.assertFalse(
+            encounters.is_encounter_available(self.game, self.player.id, "otherworld")
+        )
+
+    def test_source_labels(self):
+        self.game.state["gates"].append({"location": "Аркхэм"})
+        self.game.save(update_fields=["state"])
+        by_kind = {e["kind"]: e for e in encounters.available_encounters(
+            self.game, self.player.id)}
+        self.assertEqual(by_kind["america"]["source"], "location")
+        self.assertEqual(by_kind["otherworld"]["source"], "gate")
+
+
+class BuildEncounterDecksTests(TestCase):
+    def setUp(self):
+        self.host = User.objects.create_user(email="deck@test.ru", password="x")
+        self.game = Game.objects.create(code="DECK01", host=self.host, max_players=4)
+        self.core = Expansion.objects.create(code="core", name="Базовая игра")
+        self.utp = Expansion.objects.create(code="utp", name="Под пирамидами")
+        self.game.expansions.add(self.core)
+
+    def _card(self, ext_id, card_type, expansion, ancient=""):
+        return Card.objects.create(
+            external_id=ext_id, name=f"{card_type} {ext_id}",
+            card_type=card_type, expansion=expansion, ancient=ancient,
+        )
+
+    def test_decks_built_from_expansion(self):
+        general = self._card(1, "Общий контакт", self.core)
+        self._card(2, "Контакт в Америке", self.core)
+        decks = build_encounter_decks(self.game, rng=random.Random(1))
+        self.assertIn("general", decks)
+        self.assertIn("america", decks)
+        self.assertEqual(decks["general"]["cards"], [general.id])
+        self.assertEqual(decks["general"]["index"], 0)
+
+    def test_excluded_expansion_not_included(self):
+        self._card(1, "Общий контакт", self.core)
+        self._card(2, "Контакт в Египте", self.utp)  # utp не включён
+        decks = build_encounter_decks(self.game, rng=random.Random(1))
+        self.assertIn("general", decks)
+        self.assertNotIn("egypt", decks)
+
+    def test_empty_decks_omitted(self):
+        self._card(1, "Общий контакт", self.core)
+        decks = build_encounter_decks(self.game, rng=random.Random(1))
+        self.assertNotIn("america", decks)
+
+    def test_search_filtered_by_ancient(self):
+        ancient = Card.objects.create(
+            external_id=100, name="Ктулху", card_type="Лист Древнего",
+            expansion=self.core,
+        )
+        self.game.ancient = ancient
+        self.game.save(update_fields=["ancient"])
+        ktulhu = self._card(1, "Поисковый контакт", self.core, ancient="Ктулху")
+        self._card(2, "Поисковый контакт", self.core, ancient="Хастур")
+        decks = build_encounter_decks(self.game, rng=random.Random(1))
+        self.assertEqual(decks["search"]["cards"], [ktulhu.id])
+
+    def test_special_filtered_by_ancient(self):
+        ancient = Card.objects.create(
+            external_id=100, name="Хастур", card_type="Лист Древнего",
+            expansion=self.core,
+        )
+        self.game.ancient = ancient
+        self.game.save(update_fields=["ancient"])
+        hastur = self._card(1, "Особый контакт", self.core, ancient="Хастур")
+        self._card(2, "Особый контакт", self.core, ancient="Ктулху")
+        decks = build_encounter_decks(self.game, rng=random.Random(1))
+        self.assertEqual(decks["special"]["cards"], [hastur.id])
+
+    def test_deck_shuffled(self):
+        ids = [self._card(i, "Общий контакт", self.core).id for i in range(1, 21)]
+        decks = build_encounter_decks(self.game, rng=random.Random(42))
+        self.assertEqual(sorted(decks["general"]["cards"]), sorted(ids))
+        # Перемешано (с вероятностью ~1 порядок не совпадёт с исходным)
+        self.assertNotEqual(decks["general"]["cards"], ids)
+
+    def test_ancient_filtered_decks_constant(self):
+        self.assertEqual(
+            ANCIENT_FILTERED_DECKS,
+            frozenset({EncounterDeck.SEARCH, EncounterDeck.SPECIAL}),
+        )
+
+
+class BuildInitialStateTests(TestCase):
+    def setUp(self):
+        self.host = User.objects.create_user(email="init@test.ru", password="x")
+        self.game = Game.objects.create(code="INIT01", host=self.host, max_players=4)
+        self.core = Expansion.objects.create(code="core", name="Базовая игра")
+        self.game.expansions.add(self.core)
+        self.player = Player.objects.create(
+            game=self.game, user=self.host, seat_order=0
+        )
+
+    def test_state_has_world_and_decks(self):
+        state = build_initial_state(self.game, [], rng=random.Random(1))
+        self.assertIn("world", state)
+        self.assertIn("encounter_decks", state)
+        # Базовая игра: основное поле содержит Аркхэм
+        self.assertIn("Аркхэм", state["world"])
+        self.assertEqual(state["world"]["Аркхэм"]["type"], "city")
+
+    def test_world_excludes_disabled_expansions(self):
+        state = build_initial_state(self.game, [], rng=random.Random(1))
+        # Египет (utp) не включён — его локаций нет
+        self.assertNotIn("Александрия", state["world"])
+        # Антарктида (mom) не включена
+        self.assertNotIn("Плато Ленг", state["world"])
+
+    def test_world_includes_enabled_expansion(self):
+        self.game.expansions.add(Expansion.objects.create(code="utp", name="Под пирамидами"))
+        state = build_initial_state(self.game, [], rng=random.Random(1))
+        self.assertIn("Александрия", state["world"])
+
+
+class ResolveEncounterTests(EncounterTestBase):
+    """Розыгрыш контакта: вытягивание карты, эффект on_encounter, зона."""
+
+    def _make_contact(self, ext_id, card_type="Контакт в Америке",
+                      effect=None, zones=None):
+        card = Card.objects.create(
+            external_id=ext_id, name=f"Контакт {ext_id}",
+            card_type=card_type, effect=effect or {},
+            data={"sides": [{"side": 0, "zones": zones or []}]},
+        )
+        return card
+
+    def _set_deck(self, kind, card_ids, index=0):
+        self.game.state.setdefault("encounter_decks", {})[kind] = {
+            "cards": list(card_ids), "index": index,
+        }
+        self.game.save(update_fields=["state"])
+
+    def test_draw_advances_index(self):
+        c1 = self._make_contact(9001)
+        c2 = self._make_contact(9002)
+        self._set_deck("america", [c1.id, c2.id])
+        res = encounters.resolve_encounter(self.game, self.player.id, "america")
+        self.assertEqual(res["card"]["id"], c1.id)
+        deck = self.game.state["encounter_decks"]["america"]
+        self.assertEqual(deck["index"], 1)
+
+    def test_draw_second_card(self):
+        c1 = self._make_contact(9001)
+        c2 = self._make_contact(9002)
+        self._set_deck("america", [c1.id, c2.id])
+        encounters.resolve_encounter(self.game, self.player.id, "america")
+        res = encounters.resolve_encounter(self.game, self.player.id, "america")
+        self.assertEqual(res["card"]["id"], c2.id)
+
+    def test_deck_reshuffles_when_exhausted(self):
+        c1 = self._make_contact(9001)
+        self._set_deck("america", [c1.id], index=1)  # уже исчерпана
+        res = encounters.resolve_encounter(
+            self.game, self.player.id, "america", rng=random.Random(1))
+        self.assertEqual(res["card"]["id"], c1.id)
+        self.assertEqual(self.game.state["encounter_decks"]["america"]["index"], 1)
+
+    def test_unavailable_raises(self):
+        # otherworld недоступен (нет врат)
+        with self.assertRaises(encounters.EncounterError):
+            encounters.resolve_encounter(self.game, self.player.id, "otherworld")
+
+    def test_empty_deck_raises(self):
+        # america доступен (Аркхэм), но колода не собрана
+        with self.assertRaises(encounters.EncounterError):
+            encounters.resolve_encounter(self.game, self.player.id, "america")
+
+    def test_applies_on_encounter_effect(self):
+        effect = {"trigger": "on_encounter", "steps": [
+            {"op": "gain", "target": "self", "clues": 1}]}
+        card = self._make_contact(9001, effect=effect)
+        self._set_deck("america", [card.id])
+        encounters.resolve_encounter(self.game, self.player.id, "america")
+        self.assertEqual(self.inv()["inventory"]["clues"], 1)
+
+    def test_ignores_other_trigger(self):
+        # Эффект с другим триггером не применяется
+        effect = {"trigger": "on_rest", "steps": [
+            {"op": "gain", "target": "self", "clues": 1}]}
+        card = self._make_contact(9001, effect=effect)
+        self._set_deck("america", [card.id])
+        encounters.resolve_encounter(self.game, self.player.id, "america")
+        self.assertEqual(self.inv()["inventory"]["clues"], 0)
+
+    def test_zone_text_selected(self):
+        zones = [
+            {"name": "Город", "text": "Городской текст"},
+            {"name": "Глушь", "text": "Текст глуши"},
+        ]
+        card = self._make_contact(9001, zones=zones)
+        self._set_deck("america", [card.id])
+        res = encounters.resolve_encounter(
+            self.game, self.player.id, "america", zone="Глушь")
+        self.assertEqual(res["text"], "Текст глуши")
+        self.assertEqual(res["zone"], "Глушь")
+
+    def test_zone_text_all_when_no_zone(self):
+        zones = [
+            {"name": "Город", "text": "Городской текст"},
+            {"name": "Глушь", "text": "Текст глуши"},
+        ]
+        card = self._make_contact(9001, zones=zones)
+        self._set_deck("america", [card.id])
+        res = encounters.resolve_encounter(self.game, self.player.id, "america")
+        self.assertIn("Городской текст", res["text"])
+        self.assertIn("Текст глуши", res["text"])
+
+    def test_choice_passed_to_effect(self):
+        effect = {"trigger": "on_encounter", "steps": [
+            {"op": "move", "target": "self", "to_location": "$choice.location"}]}
+        card = self._make_contact(9001, effect=effect)
+        self._set_deck("america", [card.id])
+        encounters.resolve_encounter(
+            self.game, self.player.id, "america",
+            choice={"location": "Лондон"})
+        self.assertEqual(self.inv()["location"], "Лондон")
+
+    def test_effect_error_reported(self):
+        # Кривой эффект не роняет розыгрыш, а попадает в effect_errors
+        effect = {"trigger": "on_encounter", "steps": [{"op": "explode"}]}
+        card = self._make_contact(9001, effect=effect)
+        self._set_deck("america", [card.id])
+        res = encounters.resolve_encounter(self.game, self.player.id, "america")
+        self.assertTrue(res["effect_errors"])

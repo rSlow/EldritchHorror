@@ -66,6 +66,10 @@ OPS = (
     "for_each_investigator",
     "discard_self",
     "flip_self",
+    "prevent_loss",
+    "roll_die",
+    "optional",
+    "grant_action",
     "log",
 )
 
@@ -284,12 +288,38 @@ def _op_restore(game, step, ctx):
 
 
 def _op_lose(game, step, ctx):
+    """Потеря здоровья/рассудка.
+
+    Гибрид с реакциями: перед применением потери вызывается «страж»
+    ctx["loss_guard"] (если задан). Страж — колбэк guard(event, amount),
+    который проверяет, есть ли у КОГО-ЛИБО из сыщиков реакция on_event,
+    защищающая цель от этой потери. Если реакция есть — страж ставит
+    pending_reaction и возвращает True («отложено»): потеря НЕ
+    применяется здесь (её применит сервис после ответа игрока), шаг
+    пропускается. Так сохраняется порядок шагов, а движок эффектов не
+    знает про реакции (только про абстрактный колбэк).
+
+    Страж вызывается отдельно для здоровья (health_lost) и рассудка
+    (sanity_lost): это разные события.
+    """
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
+    guard = ctx.get("loss_guard")
+    deferred: list[str] = []
+
     if "health" in step:
-        inv["health"] = max(0, inv["health"] - int(step["health"]))
+        amount = int(step["health"])
+        if amount > 0 and guard is not None and guard("health_lost", amount, pid):
+            deferred.append("health")
+        else:
+            inv["health"] = max(0, inv["health"] - amount)
     if "sanity" in step:
-        inv["sanity"] = max(0, inv["sanity"] - int(step["sanity"]))
+        amount = int(step["sanity"])
+        if amount > 0 and guard is not None and guard("sanity_lost", amount, pid):
+            deferred.append("sanity")
+        else:
+            inv["sanity"] = max(0, inv["sanity"] - amount)
+
     defeated = inv["health"] <= 0 or inv["sanity"] <= 0
     if defeated:
         inv["defeated"] = True
@@ -300,7 +330,21 @@ def _op_lose(game, step, ctx):
         "health": inv["health"],
         "sanity": inv["sanity"],
         "defeated": defeated,
+        "deferred": deferred,
     }
+
+
+def _op_prevent_loss(game, step, ctx):
+    """Защита от потери (реакция): уменьшает остаток потери.
+
+    Используется в реакциях on_event («защитить от потери здоровья/
+    рассудка»). Пишет в ctx["prevented"] накопленную защиту; итоговая
+    потеря = amount - prevented (см. reactions.resolve).
+    """
+    amount = int(step.get("amount", 0) or 0)
+    ctx["prevented"] = int(ctx.get("prevented", 0) or 0) + amount
+    return {"op": "prevent_loss", "amount": amount,
+            "prevented_total": ctx["prevented"]}
 
 
 def _op_gain(game, step, ctx):
@@ -453,6 +497,9 @@ def _op_check(game, step, ctx):
         success_min=success_threshold(inv),
         rng=ctx.get("rng"),
     )
+    # Сохраняем успехи в контексте: оборот карты (flip_self + apply_back)
+    # может использовать их через check_by_successes(use_ctx_successes).
+    ctx["successes"] = check.successes
     branch = step.get("then", []) if check.passed else step.get("else", [])
     sub_log = apply_steps(game, branch, ctx)
     return {
@@ -469,14 +516,20 @@ def _op_check_by_successes(game, step, ctx):
     inv = _inv(game, pid)
     skill = step["skill"]
     modifier = int(step.get("modifier", 0) or 0)
-    check = roll_check(
-        effective_skill(inv, skill),
-        modifier=modifier,
-        skill=skill,
-        success_min=success_threshold(inv),
-        rng=ctx.get("rng"),
-    )
-    successes = check.successes
+    # use_ctx_successes: взять успехи уже сделанной проверки (например,
+    # проверки лица карты) вместо нового броска. Так работает «откат»
+    # заклинаний: оборот разыгрывается по успехам проверки лица.
+    if step.get("use_ctx_successes") and ctx.get("successes") is not None:
+        successes = int(ctx["successes"])
+    else:
+        check = roll_check(
+            effective_skill(inv, skill),
+            modifier=modifier,
+            skill=skill,
+            success_min=success_threshold(inv),
+            rng=ctx.get("rng"),
+        )
+        successes = check.successes
     chosen_steps: list[dict[str, Any]] = []
     for branch in step.get("branches", []):
         lo = int(branch.get("min", 0))
@@ -622,6 +675,12 @@ def _op_flip_self(game, step, ctx):
     Карта-источник определяется по ctx["source_card_id"] и ctx["player_id"].
     Если карта не найдена в инвентаре — просто фиксируем в логе (карта
     могла быть разыграна «из руки» без хранения).
+
+    `apply_back: true` — «откат»: сразу после переворота применить эффект
+    новой (оборотной) стороны в том же контексте. Так работают заклинания
+    вида «Затем переверните эту карту» (побочный эффект оборота по числу
+    успехов проверки лица). Без apply_back карта просто переворачивается
+    (например, «Благословение» → «Благословение Ноденса»).
     """
     pid = ctx.get("player_id")
     card_id = ctx.get("source_card_id")
@@ -633,8 +692,125 @@ def _op_flip_self(game, step, ctx):
             if item.get("card_id") == card_id:
                 item["side"] = 1 - int(item.get("side", 0))
                 _save_inv(game, int(pid), inv)
-                return {"op": "flip_self", "flipped": True, "side": item["side"]}
+                result = {"op": "flip_self", "flipped": True, "side": item["side"]}
+                if step.get("apply_back"):
+                    result["back_log"] = _apply_back_side(game, card_id, item["side"], ctx)
+                return result
     return {"op": "flip_self", "flipped": False}
+
+
+def _apply_back_side(
+    game: Game, card_id: int, side: int, ctx: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Применяет эффект текущей стороны карты-источника (для «отката»).
+
+    Берёт Card.effect по card_id, выбирает сторону `side` и применяет её
+    шаги в том же контексте (с уже сохранёнными успехами проверки лица).
+    """
+    from apps.game.models import Card
+
+    card = Card.objects.filter(id=card_id).first()
+    if not card or not card.effect:
+        return []
+    side_eff = _side_effect(card.effect, side)
+    steps = side_eff.get("steps", [])
+    if not steps:
+        return []
+    return apply_steps(game, steps, ctx)
+
+
+def _op_roll_die(game, step, ctx):
+    """Простой бросок кубика (НЕ проверка навыка).
+
+    «Бросьте кубик. Если выпало 4-6, получите улику.» — это не проверка
+    (улики/собранность не помогают, навык не важен), а чистый бросок d6.
+
+    Разметка:
+        {"op": "roll_die", "branches": [
+            {"min": 4, "max": 6, "steps": [...]},
+            {"min": 1, "max": 3, "steps": [...]}
+        ]}
+
+    Если branches не заданы — только бросаем и пишем результат в лог.
+    Результат также кладётся в ctx["die"] (для вложенных шагов).
+    """
+    rng = ctx.get("rng")
+    if rng is not None:
+        die = int(rng.randint(1, 6))
+    else:
+        import random
+        die = random.randint(1, 6)
+    ctx["die"] = die
+
+    chosen_steps: list[dict[str, Any]] = []
+    for branch in step.get("branches", []):
+        lo = int(branch.get("min", 1))
+        hi = branch.get("max")
+        if die >= lo and (hi is None or die <= int(hi)):
+            chosen_steps = branch.get("steps", [])
+            break
+    sub_log = apply_steps(game, chosen_steps, ctx)
+    return {"op": "roll_die", "die": die, "branch": sub_log}
+
+
+def _op_optional(game, step, ctx):
+    """Необязательный шаг «можете …» с опциональной ценой.
+
+    «Можете потратить 1 улику, чтобы …» / «Можете взять состояние
+    Тёмная сделка, чтобы …». Сервер НЕ применяет шаг молча: он ставит
+    pending_choice (kind="optional") и ждёт ответа игрока (как реакция).
+
+    Разметка:
+        {"op": "optional",
+         "cost": {"clues": 1},          # опционально: цена (проверяется)
+         "steps": [ ... ]}              # что произойдёт при согласии
+
+    Если цена не по карману — шаг пропускается (не предлагаем).
+    Если pending уже стоит — не перезаписываем (пропускаем).
+
+    Возвращает {"op": "optional", "pending": bool, "skipped": reason?}.
+    """
+    from apps.game import reactions
+
+    pid = _target_player_id(step, ctx)
+    inv = _inv(game, pid)
+
+    # Проверка цены: если не хватает — не предлагаем
+    cost = step.get("cost") or {}
+    if cost:
+        inv_inv = inv.get("inventory", {})
+        for key in ("clues", "focus", "resources"):
+            if key in cost and inv_inv.get(key, 0) < int(cost[key]):
+                return {"op": "optional", "pending": False,
+                        "skipped": f"недостаточно {key}"}
+
+    if reactions.get_pending(game) is not None:
+        return {"op": "optional", "pending": False,
+                "skipped": "уже ждём ответа"}
+
+    pending = reactions.build_optional_pending(
+        game,
+        player_id=pid,
+        steps=step.get("steps", []),
+        cost=cost,
+        prompt=step.get("prompt", ""),
+        resume=ctx.get("resume"),
+    )
+    return {"op": "optional", "pending": True, "pending_id": pending["id"]}
+
+
+def _op_grant_action(game, step, ctx):
+    """Передать действие другому сыщику (Этап 3 — механика хода).
+
+    Пока регистрируется как операция, но фактическая передача действия
+    (временная, с модификатором навыков) реализуется в phases.py на
+    Этапе 3. Здесь — только отметка в логе, чтобы разметка карт не
+    падала. См. docs/backlog.md.
+    """
+    target = step.get("target", "other")
+    modifier = step.get("modifier")
+    return {"op": "grant_action", "target": target, "modifier": modifier,
+            "deferred": True}
 
 
 def _op_log(game, step, ctx):
@@ -667,6 +843,10 @@ _HANDLERS = {
     "for_each_investigator": _op_for_each_investigator,
     "discard_self": _op_discard_self,
     "flip_self": _op_flip_self,
+    "prevent_loss": _op_prevent_loss,
+    "roll_die": _op_roll_die,
+    "optional": _op_optional,
+    "grant_action": _op_grant_action,
     "log": _op_log,
 }
 
@@ -711,6 +891,30 @@ def evaluate_condition(
         return inv["health"] < int(condition["amount"])
     if ctype == "sanity_below":
         return inv["sanity"] < int(condition["amount"])
+    if ctype == "skill_at_least":
+        return effective_skill(inv, condition["skill"]) >= int(condition["amount"])
+    if ctype == "no_condition":
+        return condition["name"] not in inv["inventory"].get("conditions", [])
+    if ctype == "has_any_condition":
+        names = condition.get("names", [])
+        conds = inv["inventory"].get("conditions", [])
+        return any(n in conds for n in names)
+    if ctype == "location_has_gate":
+        loc = condition.get("location") or inv.get("location")
+        gates = (game.state or {}).get("gates", [])
+        return any(g.get("location") == loc for g in gates)
+    if ctype == "location_has_clue":
+        loc = condition.get("location") or inv.get("location")
+        clues = (game.state or {}).get("clues_on_board", [])
+        return any(c.get("location") == loc for c in clues)
+    if ctype == "monsters_in_location":
+        loc = condition.get("location") or inv.get("location")
+        monsters = (game.state or {}).get("monsters", [])
+        return any(m.get("location") == loc for m in monsters)
+    if ctype == "doom_at_most":
+        return int((game.state or {}).get("doom", 0) or 0) <= int(condition["amount"])
+    if ctype == "round_at_least":
+        return int(game.current_round or 0) >= int(condition["amount"])
 
     raise EffectError(f"Неизвестное условие: {ctype}")
 

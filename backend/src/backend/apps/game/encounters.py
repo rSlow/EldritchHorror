@@ -1,0 +1,292 @@
+"""Фаза контактов: доступные контакты, боевой контроллер и розыгрыш.
+
+Модуль определяет, какие контакты доступны сыщику в его локации, порядок
+боя с монстрами и розыгрыш контакта (вытягивание карты + эффект).
+
+Правила (кратко):
+- В фазе контактов сыщик сначала вступает в бой с каждым монстром в
+  своей локации (обычные, затем эпические). Пока в локации есть монстры,
+  небоевые контакты недоступны.
+- После боя (или если монстров нет) сыщик может вступить в ОДИН контакт
+  из доступных в локации. Если доступно несколько — игрок выбирает сам.
+- Базовые контакты локации определяются картой мира (world.json):
+  город → региональная колода (america/europe/asia/...), глушь/море →
+  общая колода (general), египет → egypt/africa, Мир грёз →
+  dreamland/dreamquest, Антарктида → mountains/outpost.
+- Динамические контакты добавляются по состоянию поля:
+  врата → Контакт в Ином мире; улика → Поисковый контакт;
+  жетон экспедиции → Экспедиционный контакт; жетон руин → Контакт в
+  таинственных руинах; слух → Особый контакт (слух).
+
+Модуль чистый: меняет Game.state в памяти, без сохранения в БД и
+broadcast (это делают сервисы).
+"""
+
+from __future__ import annotations
+
+import random
+from typing import Any
+
+from apps.game import combat, effect_hooks
+from apps.game.models import Card, Game
+from apps.game.state import EncounterDeck, get_investigator_state
+
+
+class EncounterError(Exception):
+    """Ошибка фазы контактов (преобразуется в HTTP 400)."""
+
+
+# ---------------------------------------------------------------------------
+# Доступ к состоянию
+# ---------------------------------------------------------------------------
+
+
+def _state(game: Game) -> dict[str, Any]:
+    return dict(game.state or {})
+
+
+def _inv(game: Game, player_id: int) -> dict[str, Any]:
+    inv = get_investigator_state(game, player_id)
+    if inv is None:
+        raise EncounterError("Сыщик не найден в партии")
+    return inv
+
+
+def _location(game: Game, player_id: int) -> str:
+    return _inv(game, player_id).get("location", "")
+
+
+def _world(game: Game) -> dict[str, dict[str, Any]]:
+    return (game.state or {}).get("world", {}) or {}
+
+
+def _has_gate(state: dict[str, Any], location: str) -> bool:
+    return any(g.get("location") == location for g in state.get("gates", []))
+
+
+def _has_clue(state: dict[str, Any], location: str) -> bool:
+    return any(c.get("location") == location for c in state.get("clues_on_board", []))
+
+
+def _expedition_location(state: dict[str, Any]) -> str:
+    """Локация жетона текущей экспедиции ('' если экспедиции нет)."""
+    exp = state.get("expedition") or {}
+    return exp.get("location", "") if isinstance(exp, dict) else ""
+
+
+def _has_ruins(state: dict[str, Any], location: str) -> bool:
+    """Есть ли в локации жетон таинственных руин."""
+    ruins = state.get("ruins") or {}
+    if isinstance(ruins, dict):
+        return ruins.get("location") == location
+    return False
+
+
+def _has_rumor(state: dict[str, Any], location: str) -> bool:
+    """Есть ли в локации активный слух (особый контакт)."""
+    for rumor in state.get("rumors", []) or []:
+        if isinstance(rumor, dict) and rumor.get("location") == location:
+            return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Боевой контроллер
+# ---------------------------------------------------------------------------
+
+
+def pending_combat(game: Game, player_id: int) -> list[dict[str, Any]]:
+    """Монстры в локации сыщика в порядке боя (обычные → эпические).
+
+    Если список непуст — небоевые контакты недоступны: сначала нужно
+    победить всех монстров (или иным способом покинуть локацию).
+    """
+    location = _location(game, player_id)
+    return combat.monsters_in_location(game, location)
+
+
+# ---------------------------------------------------------------------------
+# Доступные контакты
+# ---------------------------------------------------------------------------
+
+
+def _base_decks(world: dict[str, dict[str, Any]], location: str) -> list[str]:
+    """Базовые колоды контактов локации (из карты мира)."""
+    place = world.get(location)
+    return list(place.get("decks", [])) if place else []
+
+
+def available_encounters(game: Game, player_id: int) -> list[dict[str, Any]]:
+    """Список доступных контактов в локации сыщика.
+
+    Возвращает список словарей:
+        {"kind": <код колоды>, "card_type": <тип карт>, "source": <причина>}
+
+    Если в локации есть монстры — возвращает пустой список (сначала бой;
+    см. pending_combat). Иначе — все доступные контакты; игрок выбирает
+    ОДИН из них.
+
+    source — откуда контакт доступен:
+        "location"  — базовая колода локации (по карте мира);
+        "gate"      — открыты врата (Контакт в Ином мире);
+        "clue"      — улика в локации (Поисковый контакт);
+        "expedition"— жетон текущей экспедиции;
+        "ruins"     — жетон таинственных руин;
+        "rumor"     — активный слух (Особый контакт).
+    """
+    if pending_combat(game, player_id):
+        return []
+
+    state = _state(game)
+    location = _location(game, player_id)
+    world = _world(game)
+
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def add(deck: EncounterDeck, source: str) -> None:
+        if deck.code in seen:
+            return
+        seen.add(deck.code)
+        result.append(
+            {"kind": deck.code, "card_type": deck.card_type, "source": source}
+        )
+
+    # 1) Базовые колоды локации (по карте мира)
+    for deck_code in _base_decks(world, location):
+        try:
+            deck = EncounterDeck(deck_code)
+        except ValueError:
+            continue  # неизвестный код колоды — пропускаем
+        add(deck, "location")
+
+    # 2) Динамические контакты по состоянию поля
+    if _has_gate(state, location):
+        add(EncounterDeck.OTHERWORLD, "gate")
+    if _has_clue(state, location):
+        add(EncounterDeck.SEARCH, "clue")
+    if _expedition_location(state) == location:
+        add(EncounterDeck.EXPEDITION, "expedition")
+    if _has_ruins(state, location):
+        add(EncounterDeck.RUINS, "ruins")
+    if _has_rumor(state, location):
+        add(EncounterDeck.SPECIAL, "rumor")
+
+    return result
+
+
+def is_encounter_available(game: Game, player_id: int, kind: str) -> bool:
+    """Доступен ли контакт указанного вида (код колоды) сыщику сейчас."""
+    return any(e["kind"] == kind for e in available_encounters(game, player_id))
+
+
+# ---------------------------------------------------------------------------
+# Розыгрыш контакта
+# ---------------------------------------------------------------------------
+
+
+def _draw_card(
+    game: Game, kind: str, *, rng: random.Random | None = None
+) -> int:
+    """Вытягивает верхнюю карту колоды контактов, возвращает её id.
+
+    Колода хранится в state["encounter_decks"][kind] = {"cards": [...],
+    "index": N}. При исчерпании колода перетасовывается (сброс) и
+    index сбрасывается в 0. Меняет state в памяти.
+    """
+    state = _state(game)
+    decks = dict(state.get("encounter_decks", {}))
+    deck = decks.get(kind)
+    if not deck or not deck.get("cards"):
+        raise EncounterError(f"Колода контактов «{kind}» пуста или не собрана")
+
+    cards = list(deck["cards"])
+    index = int(deck.get("index", 0) or 0)
+    if index >= len(cards):
+        # Колода исчерпана — перетасовываем (сброс) и начинаем заново
+        rng = rng or random.Random()
+        rng.shuffle(cards)
+        index = 0
+
+    card_id = cards[index]
+    decks[kind] = {"cards": cards, "index": index + 1}
+    state["encounter_decks"] = decks
+    game.state = state
+    return int(card_id)
+
+
+def resolve_encounter(
+    game: Game,
+    player_id: int,
+    kind: str,
+    *,
+    zone: str | None = None,
+    choice: dict[str, Any] | None = None,
+    rng: random.Random | None = None,
+) -> dict[str, Any]:
+    """Разыгрывает контакт указанного вида (код колоды) для сыщика.
+
+    Шаги:
+    1. Проверяет, что контакт доступен сыщику сейчас (available_encounters).
+    2. Вытягивает верхнюю карту колоды (при исчерпании — перетасовка).
+    3. Применяет эффект карты с триггером on_encounter (лицевая сторона),
+       передавая в контекст локацию, зону и выбор игрока.
+    4. Возвращает {card, text, zone, log, effect_errors}.
+
+    zone — выбранная зона для контактов, где нужно выбрать город/глушь/море
+    (например, общий контакт). choice — произвольный выбор игрока (передаётся
+    в эффект как $choice.*). rng — для детерминированных тестов.
+
+    Меняет Game.state в памяти (колода, эффекты); сохранение и broadcast —
+    на стороне сервиса.
+    """
+    if not is_encounter_available(game, player_id, kind):
+        raise EncounterError(f"Контакт «{kind}» недоступен в этой локации")
+
+    location = _location(game, player_id)
+    card_id = _draw_card(game, kind, rng=rng)
+
+    card = Card.objects.filter(id=card_id).first()
+    if card is None:
+        raise EncounterError(f"Карта контакта {card_id} не найдена")
+
+    ctx: dict[str, Any] = {
+        "player_id": player_id,
+        "location": location,
+        "zone": zone,
+        "choice": choice or {},
+        "rng": rng,
+    }
+    res = effect_hooks.apply_card_effect(
+        game, card, player_id=player_id, trigger="on_encounter", side=0, ctx=ctx
+    )
+
+    return {
+        "card": {
+            "id": card.id,
+            "name": card.name,
+            "card_type": card.card_type,
+        },
+        "text": _card_text(card, zone),
+        "zone": zone,
+        "log": res["log"],
+        "effect_errors": [res["error"]] if res["error"] else [],
+    }
+
+
+def _card_text(card: Card, zone: str | None = None) -> str:
+    """Текст лицевой стороны карты контакта (для лога/UI).
+
+    У контактов текст разбит по зонам (Город/Глушь/Море). Если zone задан —
+    возвращаем текст этой зоны; иначе — все зоны через пустую строку.
+    """
+    sides = (card.data or {}).get("sides") or []
+    if not sides:
+        return ""
+    zones = sides[0].get("zones") or []
+    if zone:
+        for z in zones:
+            if isinstance(z, dict) and z.get("name") == zone:
+                return z.get("text", "")
+    texts = [z.get("text", "") for z in zones if isinstance(z, dict)]
+    return "\n\n".join(t for t in texts if t)

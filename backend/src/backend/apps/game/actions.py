@@ -80,6 +80,26 @@ def _clamp(value: int, low: int, high: int) -> int:
     return max(low, min(high, value))
 
 
+def _effect_discards_self(res: dict[str, Any]) -> bool:
+    """Проверяет, содержит ли лог применения эффекта шаг discard_self."""
+    return any(entry.get("op") == "discard_self" for entry in res.get("log", []))
+
+
+def _remove_from_inventory(game: Game, player_id: int, card_id: int) -> None:
+    """Убирает карту из инвентаря сыщика (по card_id) во всех корзинах."""
+    inv = get_investigator_state(game, player_id)
+    if inv is None:
+        return
+    inventory = inv.get("inventory", {})
+    for bucket in ("assets", "spells", "artifacts", "conditions"):
+        lst = inventory.get(bucket, [])
+        for i, item in enumerate(lst):
+            if isinstance(item, dict) and item.get("card_id") == card_id:
+                lst.pop(i)
+                break
+    _save_inv(game, player_id, inv)
+
+
 # ---------------------------------------------------------------------------
 # Отдых
 # ---------------------------------------------------------------------------
@@ -137,6 +157,18 @@ def do_rest(
                 result["dreamlands"] = "check_failed"
 
     _save_inv(game, player_id, inv)
+
+    # Пассивные эффекты инвентаря, срабатывающие при отдыхе (on_rest).
+    # Применяются ПОСЛЕ базового восстановления, чтобы не перебивать его.
+    from apps.game import effect_hooks, reactions
+
+    rest_effects = effect_hooks.apply_inventory_trigger(
+        game, player_id, "on_rest", ctx={"location": inv.get("location", "")},
+        loss_guard=reactions.make_loss_guard(game),
+    )
+    if rest_effects["applied"] or rest_effects["errors"]:
+        result["effects"] = rest_effects
+
     return result
 
 
@@ -198,13 +230,36 @@ def do_acquire(
         spent += price
         purchased.append({"card_id": card.id, "name": card.name, "cost": price})
         inv["inventory"].setdefault("assets", []).append(
-            {"card_id": card.id, "name": card.name}
+            {"card_id": card.id, "name": card.name, "side": 0}
         )
 
     if loan_taken:
         inv["inventory"].setdefault("conditions", []).append("Долг")
 
     _save_inv(game, player_id, inv)
+
+    # Эффекты «Взяв эту карту, …» (on_acquire) для каждого купленного актива.
+    # Применяются ПОСЛЕ добавления в инвентарь, чтобы discard_self/flip_self
+    # могли найти карту-источник. Карта-услуга (discard_self) при этом
+    # убирается из инвентаря.
+    from apps.game import effect_hooks, reactions
+
+    loss_guard = reactions.make_loss_guard(game)
+    acquire_effects: list[dict[str, Any]] = []
+    for item in purchased:
+        card = Card.objects.filter(id=item["card_id"]).first()
+        if not card:
+            continue
+        res = effect_hooks.apply_card_effect(
+            game, card, player_id=player_id, trigger="on_acquire", side=0,
+            ctx={"location": location}, loss_guard=loss_guard,
+        )
+        if res["applied"] or res["error"]:
+            acquire_effects.append({"card_id": card.id, **res})
+        # discard_self: убираем карту-услугу из инвентаря
+        if _effect_discards_self(res):
+            _remove_from_inventory(game, player_id, card.id)
+
     return {
         "action": ACTION_ACQUIRE,
         "check": {"successes": check.successes, "rolls": check.rolls},
@@ -212,6 +267,7 @@ def do_acquire(
         "loan_taken": loan_taken,
         "purchased": purchased,
         "spent": spent,
+        "effects": acquire_effects,
     }
 
 
@@ -379,13 +435,88 @@ def do_travel(
 # ---------------------------------------------------------------------------
 
 
-def do_special(game: Game, player_id: int, **payload) -> dict[str, Any]:
-    """Особое действие сыщика (уникальное, с листа).
+def do_special(
+    game: Game,
+    player_id: int,
+    *,
+    card_id: int | None = None,
+    monster_token_id: int | None = None,
+    choice: dict[str, Any] | None = None,
+    rng=None,
+    **payload,
+) -> dict[str, Any]:
+    """Особое действие сыщика.
 
-    Эффекты реализуются на Этапе B (DSL). Пока — заглушка-хук.
+    По правилам «Особое действие» — это применение свойства с листа
+    сыщика ИЛИ карты с пометкой «Действие:» (заклинание/артефакт).
+    Розыгрыш такой карты — это НЕ отдельное действие фазы действий, а
+    именно Особое действие (см. arkham.town/eh/how-to-play, раздел 6).
+
+    Если передан `card_id` — берём карту из инвентаря сыщика и применяем
+    её эффект с триггером `on_play` (с учётом текущей стороны карты и
+    source_card_id). Цель передаётся через `monster_token_id`/`choice`.
+
+    Если `card_id` не указан — это «особое свойство с листа сыщика»
+    (разметка листов — позже); пока возвращаем applied=False.
     """
-    _inv(game, player_id)
-    return {"action": ACTION_SPECIAL, "payload": payload, "applied": False}
+    inv = _inv(game, player_id)
+
+    if card_id is None:
+        return {"action": ACTION_SPECIAL, "payload": payload, "applied": False}
+
+    # Карта должна быть в инвентаре сыщика
+    item = _find_inventory_item(inv, card_id)
+    if item is None:
+        raise ActionError("Этой карты нет у сыщика")
+
+    card = Card.objects.filter(id=card_id).first()
+    if not card:
+        raise ActionError("Карта не найдена")
+
+    side = int(item.get("side", 0) or 0)
+
+    from apps.game import effect_hooks, reactions
+
+    ctx: dict[str, Any] = {"location": inv.get("location", "")}
+    if monster_token_id is not None:
+        ctx["monster_token_id"] = monster_token_id
+    if choice is not None:
+        ctx["choice"] = choice
+    if rng is not None:
+        ctx["rng"] = rng
+
+    # Страж потерь: если эффект теряет здоровье/рассудок, а у кого-то есть
+    # реакция — потеря откладывается (pending_reaction), шаг пропускается.
+    loss_guard = reactions.make_loss_guard(game)
+
+    res = effect_hooks.apply_card_effect(
+        game, card, player_id=player_id, trigger="on_play", side=side, ctx=ctx,
+        loss_guard=loss_guard,
+    )
+    if res["error"]:
+        raise ActionError(res["error"])
+
+    # discard_self: убираем карту из инвентаря (например, услуга/сброс)
+    if _effect_discards_self(res):
+        _remove_from_inventory(game, player_id, card_id)
+
+    return {
+        "action": ACTION_SPECIAL,
+        "card_id": card_id,
+        "side": side,
+        "applied": res["applied"],
+        "log": res["log"],
+    }
+
+
+def _find_inventory_item(inv: dict[str, Any], card_id: int) -> dict[str, Any] | None:
+    """Ищет предмет в инвентаре сыщика по card_id (во всех корзинах)."""
+    inventory = inv.get("inventory", {})
+    for bucket in ("assets", "spells", "artifacts", "conditions"):
+        for item in inventory.get(bucket, []):
+            if isinstance(item, dict) and item.get("card_id") == card_id:
+                return item
+    return None
 
 
 def do_local(

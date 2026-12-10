@@ -47,18 +47,127 @@
     "gates": [],                 # открытые врата
     "monsters": [],              # монстры на поле
     "clues_on_board": [],        # улики на поле
-    "expedition": {...}          # текущая экспедиция
+    "expedition": {...},         # текущая экспедиция
+    "world": {                   # карта мира (локации включённых полей)
+        "Аркхэм": {"type": "city", "decks": ["america", "expedition"], ...}
+    },
+    "encounter_decks": {         # перемешанные колоды контактов
+        "america": {"cards": [id, ...], "index": 0},
+        ...
+    }
 }
 """
 
 from __future__ import annotations
 
+import random
+from enum import Enum
 from typing import Any
 
+from apps.game import world as world_mod
 from apps.game.models import Card, Game, Player
 
 # Базовые навыки сыщика (порядок важен для UI)
 SKILL_NAMES = ("Знания", "Общение", "Внимание", "Сила", "Воля")
+
+
+# ---------------------------------------------------------------------------
+# Колоды контактов
+# ---------------------------------------------------------------------------
+
+
+class EncounterDeck(str, Enum):
+    """Колоды контактов: код колоды (как в world.json/state) + тип карт.
+
+    Наследуемся от str, чтобы значение (value) оставалось строкой —
+    совместимо с world.json и JSON-полем state. card_type — тип карт
+    (Card.card_type), из которых собирается колода.
+    """
+
+    # Базовые колоды локаций (из world.json)
+    GENERAL = ("general", "Общий контакт")
+    AMERICA = ("america", "Контакт в Америке")
+    EUROPE = ("europe", "Контакт в Европе")
+    ASIA = ("asia", "Контакт в Азии и Австралии")
+    EGYPT = ("egypt", "Контакт в Египте")
+    AFRICA = ("africa", "Контакт в Африке")
+    DREAMLAND = ("dreamland", "Контакт в Мире грёз")
+    DREAMQUEST = ("dreamquest", "Сновидческий контакт")
+    MOUNTAINS = ("mountains", "Контакт в горах")
+    OUTPOST = ("outpost", "Контакт в Мискатоникской экспедиции")
+    ANTARCTICA = ("antarctica", "Поисковый контакт в Антарктиде")
+    EXPEDITION = ("expedition", "Экспедиционный контакт")
+    # Динамические колоды (добавляются по состоянию поля)
+    OTHERWORLD = ("otherworld", "Контакт в Ином мире")
+    SPECIAL = ("special", "Особый контакт")
+    RUINS = ("ruins", "Контакт в таинственных руинах")
+    SEARCH = ("search", "Поисковый контакт")
+
+    def __new__(cls, code: str, card_type: str):
+        obj = str.__new__(cls, code)
+        obj._value_ = code
+        obj.card_type = card_type
+        return obj
+
+    @property
+    def code(self) -> str:
+        return self.value
+
+
+# Колоды, карты которых фильтруются по Древнему партии (meta.Древний).
+ANCIENT_FILTERED_DECKS = frozenset({EncounterDeck.SEARCH, EncounterDeck.SPECIAL})
+
+
+def _deck_card_ids(
+    card_type: str,
+    expansion_codes: set[str],
+    ancient_name: str | None,
+    *,
+    filter_ancient: bool,
+) -> list[int]:
+    """Собирает id карт колоды по типу и включённым дополнениям.
+
+    filter_ancient — оставить только карты текущего Древнего (meta.Древний).
+    """
+    qs = Card.objects.filter(card_type=card_type)
+    if expansion_codes:
+        qs = qs.filter(expansion__code__in=expansion_codes)
+    if filter_ancient and ancient_name:
+        qs = qs.filter(ancient=ancient_name)
+    return list(qs.values_list("id", flat=True))
+
+
+def build_encounter_decks(
+    game: Game,
+    *,
+    rng: random.Random | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Собирает и перемешивает колоды контактов для партии.
+
+    Берёт карты контактов включённых дополнений, для поисковых/особых —
+    только карты текущего Древнего. Каждая колода перемешивается один раз
+    (порядок фиксируется в state для паузы/восстановления).
+
+    Возвращает {deck_code: {"cards": [id, ...], "index": 0}}.
+    Пустые колоды не включаются.
+    """
+    rng = rng or random.Random()
+    expansion_codes = set(game.expansions.values_list("code", flat=True))
+    ancient_name = game.ancient.name if game.ancient else None
+
+    decks: dict[str, dict[str, Any]] = {}
+    for deck in EncounterDeck:
+        ids = _deck_card_ids(
+            deck.card_type,
+            expansion_codes,
+            ancient_name,
+            filter_ancient=deck in ANCIENT_FILTERED_DECKS,
+        )
+        if not ids:
+            continue
+        rng.shuffle(ids)
+        decks[deck.code] = {"cards": ids, "index": 0}
+    return decks
 
 
 def init_investigator_state(player: Player) -> dict[str, Any]:
@@ -117,10 +226,16 @@ def _clean_location(raw: str) -> str:
     return raw.strip()
 
 
-def build_initial_state(game: Game, mythos_deck: list[dict[str, Any]]) -> dict[str, Any]:
+def build_initial_state(
+    game: Game,
+    mythos_deck: list[dict[str, Any]],
+    *,
+    rng: random.Random | None = None,
+) -> dict[str, Any]:
     """Собирает начальное Game.state при старте партии.
 
-    Включает колоду мифов, состояние всех сыщиков, безысходность и т.п.
+    Включает колоду мифов, состояние всех сыщиков, безысходность, карту
+    мира (локации включённых дополнений) и перемешанные колоды контактов.
     """
     investigators: dict[str, Any] = {}
     for player in game.players.select_related("investigator").all():
@@ -130,6 +245,13 @@ def build_initial_state(game: Game, mythos_deck: list[dict[str, Any]]) -> dict[s
     doom = 0
     if game.ancient:
         doom = int((game.ancient.data or {}).get("ancient", {}).get("doom", 0) or 0)
+
+    # Карта мира: только поля включённых дополнений
+    expansion_codes = list(game.expansions.values_list("code", flat=True))
+    world = world_mod.build_world(expansion_codes)
+
+    # Колоды контактов (перемешаны один раз)
+    encounter_decks = build_encounter_decks(game, rng=rng)
 
     return {
         "mythos_deck": mythos_deck,
@@ -141,6 +263,8 @@ def build_initial_state(game: Game, mythos_deck: list[dict[str, Any]]) -> dict[s
         "monsters": [],
         "clues_on_board": [],
         "expedition": {},
+        "world": world,
+        "encounter_decks": encounter_decks,
     }
 
 

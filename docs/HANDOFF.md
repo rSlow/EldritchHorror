@@ -135,7 +135,52 @@
         превью текста карты, фильтр «размечено/не размечено».
   - [x] Разметка 12 карт базовой игры (услуги, Иссушение, Благословение/
         Проклятие с оборотами).
-  - [ ] Подключение эффектов к действиям/бою/контактам (сервисы).
+  - [x] `effect_hooks.py` — мост «событие → эффект»; подключено к
+        действиям/бою: отдых (on_rest), приобретение (on_acquire),
+        бой (on_combat), Особое действие (on_play) (17 тестов).
+  - [x] Откат карты: `flip_self(apply_back)` + `check_by_successes(
+        use_ctx_successes)` — оборот по успехам лица («Иссушение»).
+  - [x] Реактивные триггеры (`on_event`) в бою: pending reaction,
+        `prevent_loss`, эндпоинт `/reaction` (10 тестов).
+  - [x] Реакции вне боя: `loss_guard` в `effects._op_lose` (гибрид),
+        `reactions.make_loss_guard` / `find_reactions_for_target`,
+        `targets` (self/other/any), `services._resume_effect_loss`
+        (7 тестов, всего 17 в test_reactions).
+  - [x] Правила фазы контактов изучены (arkham.town `/eh/rules`),
+        спецификация записана в `docs/phases.md` (боевые/небоевые
+        контакты, типы по `meta.Вид`, условия доступа, составные).
+  - [x] Этап 1 DSL: `roll_die`, `optional` (pending_choice),
+        `grant_action` (заглушка), новые условия (см. docs/effects.md).
+  - [x] Парсер контактов: разбор `div.tc` (городские `div.loc` → `zones`,
+        составные `.pt/.ok/.bad` и `.tag/.tag.first/.tag.bad` → `parts`
+        с метками Вступление/Успех/Провал). Перепарсены все 1184 контакта,
+        БД обновлена. Текст теперь в `Card.data.sides[0]` (`zones`/`parts`).
+  - [x] Парсер карты мира: `scripts/parse_world.py` -> `data/world.json`.
+        4 поля (base/core, egypt/utp, dreamlands/dl, antarctica/mom),
+        55 локаций с типом (city/wild/sea) и базовыми колодами контактов.
+        Поля привязаны к дополнениям — при старте берём только включённые.
+  - [x] Шаг 1 фазы контактов:
+        - `world.py` — загрузка `data/world.json` с фильтром по дополнениям;
+        - `state.py`: `EncounterDeck(str, Enum)` (код колоды + card_type),
+          `build_encounter_decks` (перемешанные колоды, поисковые/особые —
+          по Древнему), `build_initial_state` кладёт `world` и
+          `encounter_decks` в state;
+        - `encounters.py`: `pending_combat` (монстры в локации, обычные→
+          эпические), `available_encounters` (базовые колоды локации +
+          врата/улика/экспедиция/руины/слух; монстры блокируют небоевые),
+          `is_encounter_available`;
+        - тесты `test_encounters.py` (29 шт.).
+  - [x] Шаг 2 фазы контактов:
+        - `encounters.resolve_encounter` — вытягивание карты из колоды
+          (при исчерпании — перетасовка), применение `on_encounter`
+          (лицевая сторона), передача `location`/`zone`/`choice` в ctx;
+          `_draw_card`, `_card_text` (текст по зоне);
+        - `services.resolve_encounter` — проверка фазы контактов и хода,
+          сохранение state, лог, broadcast;
+        - эндпоинты `GET /games/{code}/encounters` (доступные + бой) и
+          `POST /games/{code}/encounter` (розыгрыш);
+        - тесты `ResolveEncounterTests` (11 шт., всего 40 в файле).
+  - [ ] `on_mythos` (фаза Мифа).
 - **Этап C — фаза Мифа** (`mythos.py`): знамение, doom, врата, наплыв,
   улики, текст карты.
 
@@ -147,32 +192,110 @@
   flip_self), `test_effects.py` (47), `Card.effect` + миграция 0003,
   `mark_effects`, `export_effects`, админка (валидация DSL + превью),
   разметка `backend/data/effects/core.json` (12 карт).
+- Готово (интеграция эффектов): `effect_hooks.py` (`apply_card_effect`,
+  `apply_inventory_trigger`), подключён к `actions.do_rest` (on_rest),
+  `actions.do_acquire` (on_acquire + discard_self услуги),
+  `combat.fight_monster` (on_combat), `actions.do_special` (on_play —
+  розыгрыш карты «Действие:»); `test_effect_hooks.py` (17).
+- Готово (откат): `flip_self` с `apply_back` (перевернуть и сразу
+  применить оборот), `check` сохраняет успехи в `ctx["successes"]`,
+  `check_by_successes` с `use_ctx_successes` берёт их. Разметка
+  «Иссушения» (604/605) обновлена. `test_effects.py` (52).
+- Готово (реакции, Этап 1 — бой): `reactions.py` (`find_reactions`,
+  `build_pending`, `resolve`), op `prevent_loss`, pending reaction в
+  `combat.fight_monster` (пауза перед потерей здоровья/рассудка),
+  `combat.resume_after_reaction`, сервис `resolve_reaction`, эндпоинт
+  `POST /games/{code}/reaction`. Отвечает только владелец карты.
+  `test_reactions.py` (10).
 - Снапшот карт разбит по набору и типу: `backend/data/cards/<set>/<group>.json`
   (115 файлов, 2757 карт); маппинг — `backend/scripts/card_layout.py`;
   парсер/импорт/скачивание картинок обновлены; `split_cards.py` — миграция.
-- Тесты: **97 зелёных** (50 Этап A + 47 эффекты).
-- Всё закоммичено. Последние коммиты:
-  `8e6632c` (разбиение снапшота), `90784c4` (админка+export_effects),
-  `f52d8e6` (разметка+двусторонние), `147bff8` (движок эффектов).
+- Готово (реакции вне боя): `effects._op_lose` вызывает «страж»
+  `ctx["loss_guard"]` перед потерей; `reactions.make_loss_guard` +
+  `find_reactions_for_target` (ищет реакции у ВСЕХ сыщиков, фильтр по
+  `targets`: self/other/any); `effect_hooks` прокидывает `loss_guard`;
+  `actions.do_special/do_rest/do_acquire` создают страж;
+  `services._resume_effect_loss` применяет остаток потери к цели.
+  `test_reactions.py` (17).
+- Готово (Этап 1 DSL): `op=roll_die` (простой d6, ветвление),
+  `op=optional` («можете …» через `pending_choice` kind=optional),
+  `op=grant_action` (заглушка, Этап 3); новые условия
+  (`skill_at_least`, `no_condition`, `has_any_condition`,
+  `location_has_gate/clue`, `monsters_in_location`, `doom_at_most`,
+  `round_at_least`). `pending_reaction` обобщён до `pending_choice`
+  (kind: reaction/optional/grant), обратная совместимость сохранена.
+- Готово (фаза контактов, Шаг 1): `world.py` (карта мира из
+  `data/world.json`, фильтр по дополнениям); `state.EncounterDeck(str,Enum)`,
+  `build_encounter_decks` (перемешанные колоды, поисковые/особые — по
+  Древнему), `build_initial_state` кладёт `world` + `encounter_decks`;
+  `encounters.pending_combat` / `available_encounters` /
+  `is_encounter_available`; `test_encounters.py` (29).
+- Готово (фаза контактов, Шаг 2): `encounters.resolve_encounter`
+  (вытягивание карты, перетасовка при исчерпании, `on_encounter`,
+  зона/choice), `services.resolve_encounter`, эндпоинты
+  `GET /encounters` и `POST /encounter`; `test_encounters.py` (40).
+- Тесты: **195 зелёных** (13 tests + 8 api + 64 эффекты + 24 реакции +
+  17 effect_hooks + 20 actions + 9 combat + 40 encounters).
+- Незакоммичено (git): `effect_hooks.py`, `test_effect_hooks.py`,
+  `actions.py`, `combat.py`, `effects.py`, `test_effects.py`,
+  `reactions.py`, `test_reactions.py`, `services.py`, `api.py`,
+  `data/effects/core.json`, `docs/effects.md`, `docs/HANDOFF.md`,
+  `docs/backlog.md` (новый), `world.py` (новый), `encounters.py` (новый),
+  `test_encounters.py` (новый), `state.py`, `scripts/parse_world.py`,
+  `data/world.json` (новый).
 
 ## Следующий шаг
 
-Движок эффектов + разметка 12 карт core готовы (97 тестов). Далее:
-1. Подключить `effects.apply_effect` к сервисам: получение карты
-   (on_acquire), розыгрыш (on_play), отдых (on_rest), бой (on_combat).
-   Передавать `side` из инвентаря и `source_card_id` в ctx.
-   Смотреть `services.py` (получение карты/приобретение активов).
-2. Расширить разметку (остальные карты core, затем дополнения).
-3. Затем — Этап C (фаза Мифа, `mythos.py`).
+Фаза контактов готова (Шаг 1 + Шаг 2, 195 тестов). Далее:
+1. `on_mythos` — фаза Мифа (`mythos.py`): знамение, doom, врата,
+   наплыв, улики, текст карты (Этап C).
+2. Связи локаций (соседство/пути) — статический справочник, см.
+   `docs/backlog.md` (нужно для перемещения и билетов).
+3. Расширить разметку эффектов (остальные карты core, затем дополнения).
+4. Рефакторинг строковых значений → Enum (см. `docs/backlog.md`).
+
+Отложено (см. `docs/backlog.md`): рефакторинг `ctx` (dict) → класс
+`EffectContext`; typed views поверх `state`-словарей (Investigator/
+Monster/TurnState) без смены формата хранения. `step`/`effect` и
+`Game.state` остаются dict (JSON в БД). Решили не делать сейчас.
 
 ## ВАЖНО (окружение)
 
+> ⚠️ **ГЛАВНОЕ ПРАВИЛО: инструмент редактирования файлов (edit_existing_file,
+> single_find_and_replace) НЕ ПИШЕТ НА ДИСК.** Он меняет только буфер IDE.
+> `read_file` при этом показывает СТАРОЕ содержимое с диска — правки
+> «исчезают». Это повторяется в КАЖДОМ чате — не трать время на отладку,
+> сразу пиши на диск через python.
+
+- **Как правильно править существующие файлы** (единственный надёжный
+  способ в этом окружении):
+  ```bash
+  cd backend && python3 - <<'PYEOF'
+  import io
+  p = "src/backend/apps/game/actions.py"
+  s = io.open(p, encoding="utf-8").read()
+  old = "..."   # точный фрагмент
+  new = "..."   # замена
+  assert old in s, "NOT FOUND"
+  s = s.replace(old, new, 1)
+  io.open(p, "w", encoding="utf-8").write(s)
+  print("OK")
+  PYEOF
+  ```
+  - heredoc `python3 - <<'PYEOF'` РАБОТАЕТ (в этом чате проверено).
+  - `create_new_file` для НОВЫХ файлов пишет на диск нормально.
+  - После ЛЮБОЙ правки проверяй: `grep -n "фрагмент" путь` — если пусто,
+    правка не записалась.
+  - Делай `assert old in s` перед replace: иначе молчаливая замена не
+    сработает и файл запишется без изменений.
 - **Переход в новый чат.** Примерно каждые ~100 сообщений (или когда
   контекст раздувается) переходим в новый чат: сначала обновить этот
   HANDOFF (статус, следующий шаг, незакоммиченное), затем в новом чате
   сказать «прочитай docs/HANDOFF.md и продолжаем».
-- Инструмент редактирования файлов пишет в буфер IDE, но НЕ на диск.
-  После правок проверять запись через grep/sed; при проблемах писать
-  файлы через printf ... | python3 -c (heredoc и sudo блокируются).
+- **ЯЗЫК ОБЩЕНИЯ — РУССКИЙ.** Новый чат ВСЕГДА начинается на английском
+  (это дефолт модели) — это НЕ ошибка пользователя. С первой же реплики
+  отвечай по-русски, даже если первое сообщение пользователя короткое
+  или на английском. Весь диалог, комментарии в коде и документация —
+  на русском.
 - БД/Redis поднимаются через docker compose (db redis).
 - Тесты: cd backend && uv run python src/backend/manage.py test apps.game.

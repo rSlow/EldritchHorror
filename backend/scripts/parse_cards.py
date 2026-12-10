@@ -149,6 +149,64 @@ def _parse_meta(soup: BeautifulSoup) -> dict[str, str]:
     return meta
 
 
+def _parse_tc(section) -> dict[str, Any]:
+    """Парсит блок div.tc (контакты: городские и составные).
+
+    Три структуры:
+    - tc--region: div.loc (h4 = город/локация + p) -> zones;
+    - составные (tc--ow/tc--special/tc--exp): части с метками
+      Вступление/Успех/Провал в div.pt / div.ok / div.bad или
+      div.tag / div.tag.first / div.tag.bad -> parts;
+    - заголовок в div.t (title).
+
+    Возвращает {"title": str|None, "zones": [...], "parts": [...]}.
+    """
+    out: dict[str, Any] = {}
+    tc = section.select_one(".tc")
+    if tc is None:
+        return out
+
+    title = tc.select_one(".t")
+    if title:
+        out["title"] = title.get_text(strip=True)
+
+    # Городские контакты: div.loc (h4 + p)
+    zones = []
+    for loc in tc.select(".loc"):
+        h4 = loc.find("h4")
+        p = loc.find("p")
+        zones.append(
+            {
+                "name": h4.get_text(strip=True) if h4 else "",
+                "text": _text_with_icons(p),
+            }
+        )
+    if zones:
+        out["zones"] = zones
+
+    # Составные контакты: части с метками (Вступление/Успех/Провал).
+    # Классы частей: pt/ok/bad (иной мир, особый) или tag/tag.first/tag.bad
+    # (экспедиция, руины). Берём все прямые дочерние div с <p> и меткой.
+    parts = []
+    for part in tc.find_all("div", recursive=False):
+        classes = part.get("class") or []
+        if not any(c in ("pt", "ok", "bad", "tag") for c in classes):
+            continue
+        p = part.find("p")
+        if p is None:
+            continue
+        lbl = part.select_one(".lbl")
+        label = lbl.get_text(strip=True) if lbl else ""
+        # Часть без метки — это «Вступление» (исходная ситуация).
+        if not label:
+            label = "Вступление"
+        parts.append({"label": label, "text": _text_with_icons(p)})
+    if parts:
+        out["parts"] = parts
+
+    return out
+
+
 def _parse_sides(soup: BeautifulSoup) -> list[dict[str, Any]]:
     """Парсит стороны карты (лицо/оборот) с текстом и зонами."""
     sides: list[dict[str, Any]] = []
@@ -181,6 +239,15 @@ def _parse_sides(soup: BeautifulSoup) -> list[dict[str, Any]]:
             )
         if zones:
             side["zones"] = zones
+
+        # Контакты: городские (div.loc) и составные (Вступление/Успех/Провал)
+        tc_data = _parse_tc(section)
+        if tc_data.get("title") and "title" not in side:
+            side["title"] = tc_data["title"]
+        if tc_data.get("zones") and "zones" not in side:
+            side["zones"] = tc_data["zones"]
+        if tc_data.get("parts"):
+            side["parts"] = tc_data["parts"]
 
         plaque = section.select_one(".plaque")
         if plaque:

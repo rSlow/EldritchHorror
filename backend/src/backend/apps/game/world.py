@@ -1,0 +1,95 @@
+"""Карта игрового мира (локации и их типы).
+
+Источник данных — `backend/data/world.json` (см. scripts/parse_world.py).
+На странице arkham.town/eh/world несколько ОТДЕЛЬНЫХ полей, каждое
+привязано к дополнению:
+
+    base        — основное поле (города/моря/глуши) — базовая игра (core)
+    egypt       — египетское поле — «Под пирамидами» (utp)
+    dreamlands  — Мир грёз — «Мир грёз» (dl)
+    antarctica  — Антарктида — «Хребты безумия» (mom)
+
+При старте партии берём только поля ВКЛЮЧЁННЫХ дополнений: локации
+отключённых полей в игру не попадают.
+
+Каждая локация:
+    {
+        "id": "arkham",
+        "name": "Аркхэм",
+        "kind": "city" | "wild" | "space" | "mark",
+        "type": "city" | "wild" | "sea" | "",   # тип локации ("" у mark)
+        "decks": ["america", "expedition"],      # базовые колоды контактов
+        "linked_cards": [1825, 1826]             # карты, привязанные к локации
+    }
+
+Модуль только читает снапшот и фильтрует по дополнениям; он не трогает
+Game.state. Сборка карты в state — в state.build_initial_state.
+"""
+
+from __future__ import annotations
+
+import json
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+# backend/data/world.json — относительно корня backend/
+# (этот файл: backend/src/backend/apps/game/world.py)
+WORLD_PATH = Path(__file__).resolve().parents[4] / "data" / "world.json"
+
+
+class WorldError(Exception):
+    """Ошибка загрузки карты мира."""
+
+
+@lru_cache(maxsize=1)
+def _load_raw() -> tuple[dict[str, Any], ...]:
+    """Читает world.json один раз (кэш). Возвращает кортеж полей."""
+    if not WORLD_PATH.exists():
+        raise WorldError(f"Не найден файл карты мира: {WORLD_PATH}")
+    data = json.loads(WORLD_PATH.read_text(encoding="utf-8"))
+    return tuple(data)
+
+
+def build_world(expansion_codes: list[str] | set[str] | None) -> dict[str, dict[str, Any]]:
+    """Собирает карту мира для набора дополнений.
+
+    Возвращает map: имя локации -> данные локации (см. docstring модуля).
+    Включаются только поля, чьё дополнение входит в expansion_codes.
+    Если expansion_codes пуст/None — включаются ВСЕ поля (для тестов/отладки).
+    """
+    codes = set(expansion_codes or [])
+    include_all = not codes
+
+    world: dict[str, dict[str, Any]] = {}
+    for field in _load_raw():
+        exp = field.get("expansion")
+        if not include_all and exp not in codes:
+            continue
+        for place in field.get("places", []):
+            name = place.get("name")
+            if not name:
+                continue
+            world[name] = {
+                "id": place.get("id", ""),
+                "name": name,
+                "kind": place.get("kind", ""),
+                "type": place.get("type", ""),
+                "decks": list(place.get("decks", [])),
+                "linked_cards": list(place.get("linked_cards", [])),
+                "field": field.get("field", ""),
+                "expansion": exp,
+            }
+    return world
+
+
+def location_type(world: dict[str, dict[str, Any]], location: str) -> str:
+    """Тип локации: 'city' | 'wild' | 'sea' | '' (если неизвестна)."""
+    place = world.get(location)
+    return place.get("type", "") if place else ""
+
+
+def location_decks(world: dict[str, dict[str, Any]], location: str) -> list[str]:
+    """Базовые колоды контактов локации (пусто, если локация неизвестна)."""
+    place = world.get(location)
+    return list(place.get("decks", [])) if place else []

@@ -403,6 +403,138 @@ class TwoSidedTests(EffectsTestBase):
         self.assertTrue(any("bad_op" in e for e in errors))
 
 
+class RollbackTests(EffectsTestBase):
+    """Откат карты: flip_self(apply_back) + check_by_successes(use_ctx_successes)."""
+
+    def _add_monster(self, token_id, location, toughness=5):
+        self.game.state["monsters"].append({
+            "token_id": token_id, "name": "Гуль", "location": location,
+            "toughness": toughness, "current_health": 0,
+            "horror": None, "damage": None, "epic": False, "abilities": [],
+        })
+        self.game.save(update_fields=["state"])
+
+    def test_check_saves_successes_in_ctx(self):
+        # apply_effect копирует ctx, поэтому проверяем через побочный
+        # эффект: следующий check_by_successes(use_ctx_successes) видит
+        # успехи предыдущей проверки.
+        self._add_monster(7, "Аркхэм", toughness=5)
+        eff = {"steps": [
+            {"op": "check", "skill": "Знания"},
+            {"op": "check_by_successes", "skill": "Знания",
+             "use_ctx_successes": True,
+             "branches": [{"min": 1, "steps": [
+                 {"op": "damage_monster", "token_id": 7, "amount": 1}]}]},
+        ]}
+
+        class FixedRng:
+            def randint(self, a, b):
+                return 6
+
+        effects.apply_effect(self.game, eff, {"player_id": 1, "rng": FixedRng()})
+        # Знания=2 → 2 успеха → ветка min=1 → урон 1
+        self.assertEqual(self.game.state["monsters"][0]["current_health"], 1)
+
+    def test_check_by_successes_uses_ctx(self):
+        # ctx["successes"]=3 → ветка min=3 (damage_monster)
+        self._add_monster(7, "Аркхэм", toughness=5)
+        eff = {"steps": [{"op": "check_by_successes", "skill": "Знания",
+                          "use_ctx_successes": True,
+                          "branches": [
+                              {"min": 0, "max": 1, "steps": [
+                                  {"op": "lose", "target": "self", "sanity": 2}]},
+                              {"min": 3, "steps": [
+                                  {"op": "damage_monster", "token_id": 7, "amount": 1}]},
+                          ]}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1, "successes": 3})
+        self.assertEqual(self.game.state["monsters"][0]["current_health"], 1)
+        self.assertEqual(self.inv(1)["sanity"], 3)  # ветка 0-1 не сработала
+
+    def test_flip_self_apply_back_runs_back_side(self):
+        # Карта: лицо — flip_self(apply_back), оборот — gain clues
+        from apps.game.models import Card
+        card = Card.objects.create(
+            external_id=999100, name="Тест-откат", card_type="Заклинание",
+            effect={
+                "front": {"trigger": "on_play", "steps": [
+                    {"op": "flip_self", "apply_back": True}]},
+                "back": {"trigger": "on_play", "steps": [
+                    {"op": "gain", "target": "self", "clues": 1}]},
+            },
+        )
+        self.inv(1)["inventory"]["spells"].append(
+            {"card_id": card.id, "name": card.name, "side": 0})
+        effects.apply_effect(
+            self.game, card.effect,
+            {"player_id": 1, "source_card_id": card.id}, side=0)
+        # Оборот применён (clues +1) и карта перевёрнута
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+        self.assertEqual(self.inv(1)["inventory"]["spells"][0]["side"], 1)
+
+    def test_flip_self_without_apply_back_does_not_run_back(self):
+        from apps.game.models import Card
+        card = Card.objects.create(
+            external_id=999101, name="Тест-без-отката", card_type="Заклинание",
+            effect={
+                "front": {"trigger": "on_play", "steps": [{"op": "flip_self"}]},
+                "back": {"trigger": "on_play", "steps": [
+                    {"op": "gain", "target": "self", "clues": 1}]},
+            },
+        )
+        self.inv(1)["inventory"]["spells"].append(
+            {"card_id": card.id, "name": card.name, "side": 0})
+        effects.apply_effect(
+            self.game, card.effect,
+            {"player_id": 1, "source_card_id": card.id}, side=0)
+        # Оборот НЕ применён, но карта перевёрнута
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 2)
+        self.assertEqual(self.inv(1)["inventory"]["spells"][0]["side"], 1)
+
+    def test_dessication_full_rollback(self):
+        # Полный сценарий «Иссушения»: лицо бьёт монстра на 2, оборот по
+        # успехам лица (3+) — ещё 1 урон. Успехи фиксируем через ctx.
+        from apps.game.models import Card
+        card = Card.objects.create(
+            external_id=999102, name="Иссушение-тест", card_type="Заклинание",
+            effect={
+                "front": {"trigger": "on_play", "steps": [
+                    {"op": "check", "skill": "Знания",
+                     "then": [{"op": "damage_monster",
+                               "token_id": "$ctx.monster_token_id", "amount": 2}]},
+                    {"op": "flip_self", "apply_back": True}]},
+                "back": {"trigger": "on_play", "steps": [
+                    {"op": "check_by_successes", "skill": "Знания",
+                     "use_ctx_successes": True,
+                     "branches": [
+                         {"min": 0, "max": 1, "steps": [
+                             {"op": "lose", "target": "self", "sanity": 2}]},
+                         {"min": 2, "max": 2, "steps": []},
+                         {"min": 3, "steps": [
+                             {"op": "damage_monster",
+                              "token_id": "$ctx.monster_token_id", "amount": 1}]},
+                     ]},
+                    {"op": "flip_self"}]},
+            },
+        )
+        self.inv(1)["inventory"]["spells"].append(
+            {"card_id": card.id, "name": card.name, "side": 0})
+        self.inv(1)["skills"]["Знания"] = 3  # 3 кубика → 3 успеха (ветка 3+)
+        self._add_monster(7, "Аркхэм", toughness=10)
+
+        class FixedRng:
+            def randint(self, a, b):
+                return 6  # все успехи
+
+        effects.apply_effect(
+            self.game, card.effect,
+            {"player_id": 1, "source_card_id": card.id,
+             "monster_token_id": 7, "rng": FixedRng()}, side=0)
+        # Лицо: 2 урона; оборот (3+ успехов): ещё 1 урон → итого 3
+        self.assertEqual(self.game.state["monsters"][0]["current_health"], 3)
+        # Карта вернулась на лицо (оборот перевернул обратно)
+        self.assertEqual(self.inv(1)["inventory"]["spells"][0]["side"], 0)
+
+
 class AdminFormTests(EffectsTestBase):
     """Валидация разметки эффекта в админке (CardAdminForm)."""
 
@@ -469,3 +601,114 @@ class ExportEffectsTests(EffectsTestBase):
             self.assertTrue(path.exists())
             data = json.loads(path.read_text(encoding="utf-8"))
             self.assertIn("999002", data)
+
+
+class FixedDieRng:
+    """rng, всегда выдающий заданное значение кубика (для roll_die)."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def randint(self, a, b):
+        return self.value
+
+
+class RollDieTests(EffectsTestBase):
+    """op=roll_die — простой бросок кубика (не проверка навыка)."""
+
+    def test_roll_die_high_branch(self):
+        eff = {"steps": [{"op": "roll_die", "branches": [
+            {"min": 4, "max": 6, "steps": [
+                {"op": "gain", "target": "self", "clues": 1}]},
+            {"min": 1, "max": 3, "steps": []},
+        ]}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1, "rng": FixedDieRng(5)})
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+
+    def test_roll_die_low_branch(self):
+        eff = {"steps": [{"op": "roll_die", "branches": [
+            {"min": 4, "max": 6, "steps": [
+                {"op": "gain", "target": "self", "clues": 1}]},
+            {"min": 1, "max": 3, "steps": [
+                {"op": "lose", "target": "self", "sanity": 1}]},
+        ]}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1, "rng": FixedDieRng(2)})
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 2)
+        self.assertEqual(self.inv(1)["sanity"], 2)
+
+    def test_roll_die_no_branches_logs(self):
+        eff = {"steps": [{"op": "roll_die"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1, "rng": FixedDieRng(6)})
+        self.assertEqual(res["log"][0]["die"], 6)
+
+
+class NewConditionTests(EffectsTestBase):
+    """Новые условия: skill_at_least, no_condition, location_has_*, doom, round."""
+
+    def _if(self, condition, then_steps):
+        return {"steps": [{"op": "if", "condition": condition, "then": then_steps}]}
+
+    def test_skill_at_least(self):
+        eff = self._if({"type": "skill_at_least", "skill": "Общение", "amount": 3},
+                       [{"op": "gain", "target": "self", "clues": 1}])
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+
+    def test_skill_at_least_false(self):
+        eff = self._if({"type": "skill_at_least", "skill": "Общение", "amount": 5},
+                       [{"op": "gain", "target": "self", "clues": 1}])
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 2)
+
+    def test_no_condition(self):
+        eff = self._if({"type": "no_condition", "name": "Благословение"},
+                       [{"op": "gain_condition", "target": "self", "name": "Благословение"}])
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertIn("Благословение", self.inv(1)["inventory"]["conditions"])
+
+    def test_location_has_clue(self):
+        self.game.state["clues_on_board"] = [{"location": "Аркхэм"}]
+        self.game.save(update_fields=["state"])
+        eff = self._if({"type": "location_has_clue"},
+                       [{"op": "gain", "target": "self", "clues": 1}])
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+
+    def test_location_has_gate(self):
+        self.game.state["gates"] = [{"location": "Аркхэм"}]
+        self.game.save(update_fields=["state"])
+        eff = self._if({"type": "location_has_gate"},
+                       [{"op": "gain", "target": "self", "clues": 1}])
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+
+    def test_monsters_in_location(self):
+        self.game.state["monsters"] = [{"token_id": 1, "location": "Аркхэм"}]
+        self.game.save(update_fields=["state"])
+        eff = self._if({"type": "monsters_in_location"},
+                       [{"op": "gain", "target": "self", "clues": 1}])
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+
+    def test_doom_at_most(self):
+        eff = self._if({"type": "doom_at_most", "amount": 15},
+                       [{"op": "gain", "target": "self", "clues": 1}])
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+
+    def test_round_at_least(self):
+        self.game.current_round = 3
+        eff = self._if({"type": "round_at_least", "amount": 2},
+                       [{"op": "gain", "target": "self", "clues": 1}])
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+
+
+class GrantActionTests(EffectsTestBase):
+    """op=grant_action — заглушка (Этап 3), не падает и помечает deferred."""
+
+    def test_grant_action_deferred(self):
+        eff = {"steps": [{"op": "grant_action", "target": "other", "modifier": 1}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertTrue(res["applied"])
+        self.assertTrue(res["log"][0]["deferred"])

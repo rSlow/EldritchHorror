@@ -394,6 +394,17 @@ class TransferLeadIn(Schema):
     to_player_id: int
 
 
+class ReactionIn(Schema):
+    reaction_id: str
+    apply: bool = True
+
+
+class EncounterIn(Schema):
+    kind: str
+    zone: str | None = None
+    choice: dict[str, Any] = {}
+
+
 class GameStateOut(Schema):
     state: dict[str, Any]
     turn: dict[str, Any]
@@ -445,12 +456,52 @@ def fight(request, code: str, payload: FightIn):
     return result
 
 
+@router.post("/games/{code}/reaction", response={200: dict, 400: ErrorOut})
+def resolve_reaction(request, code: str, payload: ReactionIn):
+    """Разрешить ожидающую реакцию (применить/отказаться)."""
+    game = _get_game(code)
+    try:
+        result = services.resolve_reaction(
+            request.user, game, payload.reaction_id, payload.apply
+        )
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return result
+
+
 @router.post("/games/{code}/lead", response={200: dict, 400: ErrorOut})
 def transfer_lead(request, code: str, payload: TransferLeadIn):
     """Передать жетон ведущего (в конце фазы Мифа)."""
     game = _get_game(code)
     try:
         result = services.transfer_lead(request.user, game, payload.to_player_id)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return result
+
+
+@router.get("/games/{code}/encounters", response={200: dict, 400: ErrorOut})
+def list_encounters(request, code: str):
+    """Доступные контакты в локации текущего сыщика (фаза контактов)."""
+    from apps.game import encounters
+
+    game = _get_game(code)
+    player = _require_member(game, request.user)
+    return {
+        "available": encounters.available_encounters(game, player.id),
+        "pending_combat": encounters.pending_combat(game, player.id),
+    }
+
+
+@router.post("/games/{code}/encounter", response={200: dict, 400: ErrorOut})
+def resolve_encounter(request, code: str, payload: EncounterIn):
+    """Разыграть контакт (вытянуть карту и применить эффект)."""
+    game = _get_game(code)
+    try:
+        result = services.resolve_encounter(
+            request.user, game, payload.kind,
+            zone=payload.zone, choice=payload.choice,
+        )
     except LobbyError as e:
         raise HttpError(400, str(e))
     return result
