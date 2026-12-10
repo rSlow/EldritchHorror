@@ -275,6 +275,11 @@
 | `damage_monster`  | `token_id?` (или из ctx), `amount`          | Урон монстру (работает и для эпических) |
 | `remove_monster`  | `token_id?`                                 | Убрать монстра эффектом (эпического нельзя) |
 | `spawn_monster`   | `location`, `name?`, `count?`               | Выложить монстра(ов)                |
+| `heal_monster`    | `token_id?`, `amount?`, `full?`             | Восстановить здоровье монстра (снять раны; `full` — полностью) |
+| `move_monster`    | `token_id?`, `to_location`                  | Переместить монстра                 |
+| `nearest_location`| `target_kind`, `from?`, `exclude?`, `store_as?` | Ближайшая локация с объектом (BFS): investigator/monster/clue/gate/expedition; результат в `ctx[store_as]` |
+| `open_gate`       | `location?`, `symbol?`                      | Открыть врата (с монстром)          |
+| `start_combat`    | `token_id?`, `player_id?`                   | Немедленный бой (заглушка, deferred) |
 | `modify_doom`     | `amount`                                    | Сдвинуть безысходность              |
 | `place_clue`      | `location`, `count?`                        | Выложить улику(и) на поле           |
 | `discard_clue`    | `location?`                                 | Сбросить улику с поля               |
@@ -286,7 +291,7 @@
 | `discard_self`    | —                                           | Сбросить карту-источник             |
 | `flip_self`       | `apply_back?`                               | Перевернуть карту (лицо/оборот); `apply_back` — сразу применить оборот (откат) |
 | `prevent_loss`    | `amount`                                    | Защита от потери (реакция): уменьшить остаток потери |
-| `roll_die`        | `branches`                                  | Простой бросок d6 (НЕ проверка): ветвление по результату (`min`/`max`) |
+| `roll_die`        | `branches`                                  | Простой бросок d6 (НЕ проверка): ветвление по результату (`min`/`max`; границы могут быть `"half_investigators"` / `"investigators"`) |
 | `optional`        | `cost?`, `steps`, `prompt?`                 | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional), игрок решает |
 | `grant_action`    | `target`, `modifier?`                       | Передать действие другому сыщику (Этап 3 — заглушка) |
 | `log`             | `message`                                   | Записать в лог применения           |
@@ -303,6 +308,7 @@
 {"type": "clues_at_least", "amount": 2}
 {"type": "skill_at_least", "skill": "Общение", "amount": 3}
 {"type": "in_location", "location": "Аркхэм"}
+{"type": "in_neighbor_location", "location": "Аркхэм"}  // в СОСЕДНЕЙ локации
 {"type": "health_below", "amount": 3}
 {"type": "sanity_below", "amount": 3}
 {"type": "location_has_gate", "location?": "Аркхэм"}   // врата в локации

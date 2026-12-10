@@ -310,6 +310,65 @@ def get_investigator_state(game: Game, player_id: int) -> dict[str, Any] | None:
     return (game.state or {}).get("investigators", {}).get(str(player_id))
 
 
+def investigator_count(game: Game) -> int:
+    """Число сыщиков в партии."""
+    return len((game.state or {}).get("investigators", {}))
+
+
+def half_investigators(game: Game) -> int:
+    """Половина числа сыщиков, округлённая ВВЕРХ.
+
+    На картах это иконка «число сыщиков» (half.svg, alt «числа сыщиков»).
+    «Половина [число сыщиков]» = ceil(сыщиков / 2). Используется в
+    стойкости эпических монстров (½ + N) и в порогах текста карт.
+    """
+    n = investigator_count(game)
+    return (n + 1) // 2
+
+
+def parse_toughness(raw: Any, game: Game) -> int:
+    """Разбирает стойкость монстра из meta.Стойкость.
+
+    Поддерживает:
+        "5"            -> 5
+        "½ + 2"        -> ceil(сыщиков/2) + 2
+        "[число сыщиков] + 2" -> сыщиков + 2
+        "3*"           -> 3 (звёздочка — сноска, игнорируется)
+    Неизвестный формат -> 1 (безопасный минимум).
+    """
+    import re
+
+    if raw is None:
+        return 1
+    text = str(raw).strip()
+    if not text:
+        return 1
+    # Убираем сноски-звёздочки
+    text = text.replace("*", "").strip()
+
+    half = half_investigators(game)
+    count = investigator_count(game)
+
+    # Заменяем спец-обозначения на числа
+    text = text.replace("½", str(half))
+    text = text.replace("[число сыщиков]", str(count))
+    text = text.replace("[half]", str(count))
+
+    # Простое число
+    try:
+        return int(text)
+    except ValueError:
+        pass
+
+    # Выражение вида "N + M" / "N - M"
+    m = re.fullmatch(r"\s*(\d+)\s*([+-])\s*(\d+)\s*", text)
+    if m:
+        a, op, b = int(m.group(1)), m.group(2), int(m.group(3))
+        return a + b if op == "+" else a - b
+
+    return 1
+
+
 def effective_skill(inv_state: dict[str, Any], skill: str) -> int:
     """Итоговое значение навыка с учётом жетонов улучшений/ухудшений."""
     base = int(inv_state.get("skills", {}).get(skill, 0) or 0)

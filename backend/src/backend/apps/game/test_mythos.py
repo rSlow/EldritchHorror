@@ -377,3 +377,117 @@ class ReckoningTests(MythosTestBase):
         res = mythos.resolve_mythos(self.game, rng=random.Random(1))
         self.assertEqual(res["reckoning"]["applied"], [])
         self.assertEqual(res["reckoning"]["errors"], [])
+
+
+class ReckoningMarkupTests(MythosTestBase):
+    """Разметка 8 простых карт с [Расплата] из data/effects/core.json."""
+
+    _rext = 81000
+
+    def _load_effect(self, card_id):
+        import io as _io
+        import json as _json
+        data = _json.load(_io.open("data/effects/core.json", encoding="utf-8"))
+        return data[str(card_id)]
+
+    def make_card(self, name, card_type, effect):
+        type(self)._rext += 1
+        return Card.objects.create(
+            external_id=type(self)._rext, name=name, card_type=card_type,
+            data={"meta": {}}, effect=effect,
+        )
+
+    def _monster(self, card, location="Аркхэм"):
+        self.state()["monsters"] = [{
+            "token_id": 1, "card_id": card.id, "name": card.name,
+            "location": location, "toughness": 5, "current_health": 0,
+            "horror": None, "damage": None, "epic": False, "abilities": [],
+        }]
+
+    def test_3605_dark_young_doom_on_low_roll(self):
+        card = self.make_card("Тёмная молодь", "Монстр", self._load_effect(3605))
+        self._monster(card)
+        self.make_mythos_card("Событие")
+        before = self.state()["doom"]
+        # rng, дающий 1 на кубике
+        rng = random.Random()
+        rng.randint = lambda a, b: 1
+        mythos.resolve_mythos(self.game, rng=rng)
+        self.assertEqual(self.state()["doom"], before + 1)
+
+    def test_3605_dark_young_no_doom_on_high_roll(self):
+        card = self.make_card("Тёмная молодь", "Монстр", self._load_effect(3605))
+        self._monster(card)
+        self.make_mythos_card("Событие")
+        before = self.state()["doom"]
+        rng = random.Random()
+        rng.randint = lambda a, b: 5
+        mythos.resolve_mythos(self.game, rng=rng)
+        self.assertEqual(self.state()["doom"], before)
+
+    def test_3606_deep_one_sanity_loss_in_location(self):
+        card = self.make_card("Глубоководный", "Монстр", self._load_effect(3606))
+        self._monster(card, location="Аркхэм")
+        inv = self.state()["investigators"][str(self.player.id)]
+        inv["location"] = "Аркхэм"
+        self.make_mythos_card("Событие")
+        before = inv["sanity"]
+        mythos.resolve_mythos(self.game, rng=random.Random(1))
+        self.assertEqual(inv["sanity"], before - 1)
+
+    def test_3606_deep_one_no_loss_elsewhere(self):
+        card = self.make_card("Глубоководный", "Монстр", self._load_effect(3606))
+        self._monster(card, location="Аркхэм")
+        inv = self.state()["investigators"][str(self.player.id)]
+        inv["location"] = "Лондон"
+        self.make_mythos_card("Событие")
+        before = inv["sanity"]
+        mythos.resolve_mythos(self.game, rng=random.Random(1))
+        self.assertEqual(inv["sanity"], before)
+
+    def test_3609_gnoph_keh_health_loss(self):
+        card = self.make_card("Гноф-кех", "Монстр", self._load_effect(3609))
+        self._monster(card, location="Аркхэм")
+        inv = self.state()["investigators"][str(self.player.id)]
+        inv["location"] = "Аркхэм"
+        self.make_mythos_card("Событие")
+        before = inv["health"]
+        mythos.resolve_mythos(self.game, rng=random.Random(1))
+        self.assertEqual(inv["health"], before - 1)
+
+    def test_3618_shoggoth_heals(self):
+        card = self.make_card("Шоггот", "Монстр", self._load_effect(3618))
+        self._monster(card)
+        self.state()["monsters"][0]["current_health"] = 3
+        self.make_mythos_card("Событие")
+        mythos.resolve_mythos(self.game, rng=random.Random(1))
+        self.assertEqual(self.state()["monsters"][0]["current_health"], 0)
+
+    def test_3625_witch_penalizes_cursed(self):
+        card = self.make_card("Ведьма", "Монстр", self._load_effect(3625))
+        self._monster(card)
+        inv = self.state()["investigators"][str(self.player.id)]
+        inv["inventory"]["conditions"].append("Проклятие")
+        self.make_mythos_card("Событие")
+        before = inv["health"]
+        mythos.resolve_mythos(self.game, rng=random.Random(1))
+        self.assertEqual(inv["health"], before - 1)
+
+    def test_3625_witch_ignores_uncursed(self):
+        card = self.make_card("Ведьма", "Монстр", self._load_effect(3625))
+        self._monster(card)
+        inv = self.state()["investigators"][str(self.player.id)]
+        self.make_mythos_card("Событие")
+        before = inv["health"]
+        mythos.resolve_mythos(self.game, rng=random.Random(1))
+        self.assertEqual(inv["health"], before)
+
+    def test_3904_zombie_horde_doom(self):
+        card = self.make_card("Орда зомби", "Эпический монстр", self._load_effect(3904))
+        self._monster(card)
+        self.make_mythos_card("Событие")
+        before = self.state()["doom"]
+        rng = random.Random()
+        rng.randint = lambda a, b: 2
+        mythos.resolve_mythos(self.game, rng=rng)
+        self.assertEqual(self.state()["doom"], before + 1)

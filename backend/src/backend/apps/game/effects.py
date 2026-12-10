@@ -61,6 +61,11 @@ OPS = (
     "damage_monsters_in_location",
     "remove_monster",
     "spawn_monster",
+    "heal_monster",
+    "move_monster",
+    "nearest_location",
+    "open_gate",
+    "start_combat",
     "modify_doom",
     "place_clue",
     "discard_clue",
@@ -608,10 +613,8 @@ def _op_spawn_monster(game, step, ctx):
 
     if card is not None:
         meta = (card.data or {}).get("meta", {}) or {}
-        try:
-            card_toughness = int(str(meta.get("Стойкость", "1")).strip() or 1)
-        except (TypeError, ValueError):
-            card_toughness = 1
+        from apps.game.state import parse_toughness
+        card_toughness = parse_toughness(meta.get("Стойкость", "1"), game)
         base_name = card.name
         base_toughness = card_toughness
         base_epic = card.card_type == "Эпический монстр"
@@ -643,6 +646,188 @@ def _op_spawn_monster(game, step, ctx):
     state["monsters"] = monsters
     _save_state(game, state)
     return {"op": "spawn_monster", "location": location, "spawned": spawned}
+
+
+def _op_heal_monster(game, step, ctx):
+    """Восстанавливает здоровье монстра (уменьшает накопленные раны).
+
+    current_health — это НАКОПЛЕННЫЙ урон (раны), а не текущее здоровье.
+    Восстановление уменьшает раны.
+
+    Параметры:
+        token_id?  — монстр (по умолчанию из ctx["monster_token_id"]);
+        amount?    — сколько ран снять;
+        full?      — если true, восстановить полностью (обнулить раны).
+
+    Если задан full=true — amount игнорируется.
+    """
+    token_id = _resolve(step.get("token_id"), ctx)
+    if token_id is None:
+        token_id = ctx.get("monster_token_id")
+    if token_id is None:
+        raise EffectError("Не указан монстр для восстановления")
+    state = _state(game)
+    monsters = list(state.get("monsters", []))
+    target = None
+    for m in monsters:
+        if m.get("token_id") == int(token_id):
+            target = m
+            break
+    if target is None:
+        raise EffectError("Монстр не найден на поле")
+    before = int(target.get("current_health", 0) or 0)
+    if step.get("full"):
+        target["current_health"] = 0
+    else:
+        amount = int(step.get("amount", 0) or 0)
+        target["current_health"] = max(0, before - amount)
+    state["monsters"] = monsters
+    _save_state(game, state)
+    return {"op": "heal_monster", "token_id": int(token_id),
+            "healed": before - int(target.get("current_health", 0) or 0),
+            "current_health": int(target.get("current_health", 0) or 0)}
+
+
+def _op_move_monster(game, step, ctx):
+    """Перемещает монстра в другую локацию.
+
+    Параметры:
+        token_id?     — монстр (по умолчанию из ctx["monster_token_id"]);
+        to_location   — целевая локация (можно "$ctx.x" / "$choice.x").
+    """
+    token_id = _resolve(step.get("token_id"), ctx)
+    if token_id is None:
+        token_id = ctx.get("monster_token_id")
+    if token_id is None:
+        raise EffectError("Не указан монстр для перемещения")
+    to_location = _resolve(step.get("to_location"), ctx)
+    if not to_location:
+        raise EffectError("Не указана целевая локация для монстра")
+    state = _state(game)
+    monsters = list(state.get("monsters", []))
+    target = None
+    for m in monsters:
+        if m.get("token_id") == int(token_id):
+            target = m
+            break
+    if target is None:
+        raise EffectError("Монстр не найден на поле")
+    old = target.get("location", "")
+    target["location"] = to_location
+    state["monsters"] = monsters
+    _save_state(game, state)
+    return {"op": "move_monster", "token_id": int(token_id),
+            "from": old, "to": to_location}
+
+
+def _op_nearest_location(game, step, ctx):
+    """Находит ближайшую локацию с объектом нужного типа (BFS по графу).
+
+    Универсальная операция: ищет ближайшую локацию, где есть объект
+    заданного вида, начиная от `from` (по умолчанию — локация из ctx).
+
+    Параметры:
+        target_kind — что искать: "investigator" | "monster" | "clue"
+                      | "gate" | "expedition";
+        from?       — стартовая локация (по умолчанию ctx["location"]);
+        exclude?    — локация, которую не считать (напр. текущая);
+        store_as?   — ключ ctx, куда положить результат
+                      (по умолчанию "nearest_location").
+
+    Результат кладётся в ctx[store_as] (строка-локация или None).
+    Возвращает {"op": "nearest_location", "location": ..., "found": bool}.
+    """
+    from apps.game import paths
+
+    kind = step.get("target_kind")
+    if kind not in ("investigator", "monster", "clue", "gate", "expedition"):
+        raise EffectError(f"Неизвестный target_kind: {kind}")
+    start = _resolve(step.get("from"), ctx) or ctx.get("location")
+    exclude = _resolve(step.get("exclude"), ctx)
+    store_as = step.get("store_as", "nearest_location")
+
+    state = _state(game)
+
+    def _has_object(loc: str) -> bool:
+        if kind == "investigator":
+            for inv in state.get("investigators", {}).values():
+                if inv.get("location") == loc:
+                    return True
+            return False
+        if kind == "monster":
+            return any(m.get("location") == loc
+                       for m in state.get("monsters", []))
+        if kind == "clue":
+            return any(c.get("location") == loc
+                       for c in state.get("clues_on_board", []))
+        if kind == "gate":
+            return any(g.get("location") == loc
+                       for g in state.get("gates", []))
+        if kind == "expedition":
+            exp = state.get("expedition")
+            return bool(exp) and exp.get("location") == loc
+        return False
+
+    # BFS от стартовой локации
+    found = None
+    if start:
+        visited = {start}
+        queue = [start]
+        while queue:
+            loc = queue.pop(0)
+            if loc != exclude and _has_object(loc):
+                found = loc
+                break
+            for edge in paths.neighbors(loc):
+                nxt = edge["to"]
+                if nxt not in visited:
+                    visited.add(nxt)
+                    queue.append(nxt)
+
+    ctx[store_as] = found
+    return {"op": "nearest_location", "target_kind": kind,
+            "location": found, "found": found is not None}
+
+
+def _op_open_gate(game, step, ctx):
+    """Открывает врата в локации (с монстром, по правилам).
+
+    Параметры:
+        location? — локация (по умолчанию ctx["location"]);
+        symbol?   — знак врат (по умолчанию текущее знамение).
+    """
+    from apps.game import mythos
+
+    location = _resolve(step.get("location"), ctx) or ctx.get("location")
+    if not location:
+        raise EffectError("Не указана локация для врат")
+    res = mythos.open_gate(
+        game, location,
+        symbol=step.get("symbol"),
+        rng=ctx.get("rng"),
+    )
+    return {"op": "open_gate", **res}
+
+
+def _op_start_combat(game, step, ctx):
+    """Начинает боевой контакт сыщика с монстром (немедленно).
+
+    Ставит pending_choice (kind="combat"): игрок должен провести бой.
+    Пока реализовано как отложенная отметка — фактический бой запускает
+    сервис по pending (см. docs/backlog.md, «немедленный бой из эффекта»).
+
+    Параметры:
+        token_id?    — монстр (по умолчанию ctx["monster_token_id"]);
+        player_id?   — сыщик (по умолчанию ctx["player_id"]).
+    """
+    token_id = _resolve(step.get("token_id"), ctx)
+    if token_id is None:
+        token_id = ctx.get("monster_token_id")
+    pid = _resolve(step.get("player_id"), ctx)
+    if pid is None:
+        pid = ctx.get("player_id")
+    return {"op": "start_combat", "token_id": token_id,
+            "player_id": pid, "deferred": True}
 
 
 def _op_modify_doom(game, step, ctx):
@@ -759,7 +944,18 @@ def _op_roll_die(game, step, ctx):
 
     Если branches не заданы — только бросаем и пишем результат в лог.
     Результат также кладётся в ctx["die"] (для вложенных шагов).
+
+    Границы ветки (min/max) могут быть вычисляемыми:
+        "half_investigators" — половина числа сыщиков (ceil),
+                               «половина [число сыщиков]»;
+        "investigators"      — число сыщиков.
+    Пример (Данвичский ужас): результат ≤ половине числа сыщиков.
+        {"op": "roll_die", "branches": [
+            {"min": 1, "max": "half_investigators", "steps": [{"op": "open_gate"}]}
+        ]}
     """
+    from apps.game.state import half_investigators, investigator_count
+
     rng = ctx.get("rng")
     if rng is not None:
         die = int(rng.randint(1, 6))
@@ -768,11 +964,20 @@ def _op_roll_die(game, step, ctx):
         die = random.randint(1, 6)
     ctx["die"] = die
 
+    def _bound(value, default):
+        if value is None:
+            return default
+        if value == "half_investigators":
+            return half_investigators(game)
+        if value == "investigators":
+            return investigator_count(game)
+        return int(value)
+
     chosen_steps: list[dict[str, Any]] = []
     for branch in step.get("branches", []):
-        lo = int(branch.get("min", 1))
-        hi = branch.get("max")
-        if die >= lo and (hi is None or die <= int(hi)):
+        lo = _bound(branch.get("min"), 1)
+        hi = _bound(branch.get("max"), None)
+        if die >= lo and (hi is None or die <= hi):
             chosen_steps = branch.get("steps", [])
             break
     sub_log = apply_steps(game, chosen_steps, ctx)
@@ -863,6 +1068,11 @@ _HANDLERS = {
     "damage_monsters_in_location": _op_damage_monsters_in_location,
     "remove_monster": _op_remove_monster,
     "spawn_monster": _op_spawn_monster,
+    "heal_monster": _op_heal_monster,
+    "move_monster": _op_move_monster,
+    "nearest_location": _op_nearest_location,
+    "open_gate": _op_open_gate,
+    "start_combat": _op_start_combat,
     "modify_doom": _op_modify_doom,
     "place_clue": _op_place_clue,
     "discard_clue": _op_discard_clue,
@@ -912,7 +1122,13 @@ def evaluate_condition(
     if ctype == "clues_at_least":
         return inv["inventory"].get("clues", 0) >= int(condition["amount"])
     if ctype == "in_location":
-        return inv.get("location") == condition["location"]
+        loc = _resolve(condition.get("location"), ctx)
+        return inv.get("location") == loc
+    if ctype == "in_neighbor_location":
+        from apps.game import paths
+        loc = _resolve(condition.get("location"), ctx)
+        here = inv.get("location")
+        return bool(loc) and paths.are_neighbors(here, loc)
     if ctype == "health_below":
         return inv["health"] < int(condition["amount"])
     if ctype == "sanity_below":
@@ -926,15 +1142,15 @@ def evaluate_condition(
         conds = inv["inventory"].get("conditions", [])
         return any(n in conds for n in names)
     if ctype == "location_has_gate":
-        loc = condition.get("location") or inv.get("location")
+        loc = _resolve(condition.get("location"), ctx) or inv.get("location")
         gates = (game.state or {}).get("gates", [])
         return any(g.get("location") == loc for g in gates)
     if ctype == "location_has_clue":
-        loc = condition.get("location") or inv.get("location")
+        loc = _resolve(condition.get("location"), ctx) or inv.get("location")
         clues = (game.state or {}).get("clues_on_board", [])
         return any(c.get("location") == loc for c in clues)
     if ctype == "monsters_in_location":
-        loc = condition.get("location") or inv.get("location")
+        loc = _resolve(condition.get("location"), ctx) or inv.get("location")
         monsters = (game.state or {}).get("monsters", [])
         return any(m.get("location") == loc for m in monsters)
     if ctype == "doom_at_most":

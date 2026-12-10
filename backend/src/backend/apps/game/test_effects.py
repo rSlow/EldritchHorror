@@ -728,3 +728,128 @@ class GrantActionTests(EffectsTestBase):
         res = effects.apply_effect(self.game, eff, {"player_id": 1})
         self.assertTrue(res["applied"])
         self.assertTrue(res["log"][0]["deferred"])
+
+
+class HealMoveMonsterTests(EffectsTestBase):
+    """op=heal_monster / op=move_monster."""
+
+    def _add_monster(self, token_id, location, toughness=5, current_health=0):
+        self.game.state["monsters"].append({
+            "token_id": token_id, "name": "Гуль", "location": location,
+            "toughness": toughness, "current_health": current_health,
+            "horror": None, "damage": None, "epic": False, "abilities": [],
+        })
+        self.game.save(update_fields=["state"])
+
+    def test_heal_monster_amount(self):
+        self._add_monster(7, "Аркхэм", current_health=3)
+        eff = {"steps": [{"op": "heal_monster", "token_id": 7, "amount": 2}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.game.state["monsters"][0]["current_health"], 1)
+
+    def test_heal_monster_full(self):
+        self._add_monster(7, "Аркхэм", current_health=4)
+        eff = {"steps": [{"op": "heal_monster", "token_id": 7, "full": True}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.game.state["monsters"][0]["current_health"], 0)
+
+    def test_heal_monster_from_ctx(self):
+        self._add_monster(7, "Аркхэм", current_health=2)
+        eff = {"steps": [{"op": "heal_monster", "amount": 1}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1, "monster_token_id": 7})
+        self.assertEqual(self.game.state["monsters"][0]["current_health"], 1)
+
+    def test_move_monster(self):
+        self._add_monster(7, "Аркхэм")
+        eff = {"steps": [{"op": "move_monster", "token_id": 7, "to_location": "Лондон"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.game.state["monsters"][0]["location"], "Лондон")
+
+    def test_move_monster_from_ctx(self):
+        self._add_monster(7, "Аркхэм")
+        eff = {"steps": [{"op": "move_monster", "to_location": "Лондон"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1, "monster_token_id": 7})
+        self.assertEqual(self.game.state["monsters"][0]["location"], "Лондон")
+
+
+class NearestLocationTests(EffectsTestBase):
+    """op=nearest_location — BFS по графу путей."""
+
+    def test_nearest_investigator(self):
+        eff = {"steps": [{"op": "nearest_location", "target_kind": "investigator",
+                          "from": "Аркхэм", "exclude": "Аркхэм"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0]["op"], "nearest_location")
+
+    def test_nearest_clue(self):
+        self.game.state["clues_on_board"] = [{"location": "Лондон"}]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "nearest_location", "target_kind": "clue",
+                          "from": "Аркхэм", "store_as": "found"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0]["target_kind"], "clue")
+
+    def test_nearest_unknown_kind_raises(self):
+        eff = {"steps": [{"op": "nearest_location", "target_kind": "bogus"}]}
+        with self.assertRaises(effects.EffectError):
+            effects.apply_effect(self.game, eff, {"player_id": 1})
+
+
+class RollDieBoundTests(EffectsTestBase):
+    """op=roll_die с вычисляемыми границами half_investigators/investigators."""
+
+    def test_roll_die_half_bound(self):
+        eff = {"steps": [{"op": "roll_die", "branches": [
+            {"min": 1, "max": "half_investigators",
+             "steps": [{"op": "gain", "target": "self", "clues": 1}]},
+        ]}]}
+        rng = random.Random()
+        rng.randint = lambda a, b: 1
+        effects.apply_effect(self.game, eff, {"player_id": 1, "rng": rng})
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+
+    def test_roll_die_half_bound_miss(self):
+        eff = {"steps": [{"op": "roll_die", "branches": [
+            {"min": 1, "max": "half_investigators",
+             "steps": [{"op": "gain", "target": "self", "clues": 1}]},
+        ]}]}
+        rng = random.Random()
+        rng.randint = lambda a, b: 2
+        effects.apply_effect(self.game, eff, {"player_id": 1, "rng": rng})
+        self.assertEqual(self.inv(1)["inventory"]["clues"], 2)
+
+
+class ParseToughnessTests(TestCase):
+    """state.parse_toughness / half_investigators."""
+
+    def _game(self, n):
+        host = User.objects.create_user(email=f"t{n}@test.ru", password="x")
+        g = Game.objects.create(code=f"T{n:03d}", host=host, max_players=8)
+        g.state = {"investigators": {str(i): {} for i in range(n)}}
+        return g
+
+    def test_plain_number(self):
+        from apps.game.state import parse_toughness
+        self.assertEqual(parse_toughness("5", self._game(3)), 5)
+
+    def test_half_investigators_plus(self):
+        from apps.game.state import parse_toughness
+        self.assertEqual(parse_toughness("½ + 2", self._game(3)), 4)
+        self.assertEqual(parse_toughness("½ + 2", self._game(4)), 4)
+        self.assertEqual(parse_toughness("½ + 3", self._game(5)), 6)
+
+    def test_investigators_plus(self):
+        from apps.game.state import parse_toughness
+        self.assertEqual(parse_toughness("[число сыщиков] + 2", self._game(3)), 5)
+
+    def test_star_footnote(self):
+        from apps.game.state import parse_toughness
+        self.assertEqual(parse_toughness("3*", self._game(3)), 3)
+
+    def test_half_investigators(self):
+        from apps.game.state import half_investigators
+        self.assertEqual(half_investigators(self._game(1)), 1)
+        self.assertEqual(half_investigators(self._game(2)), 1)
+        self.assertEqual(half_investigators(self._game(3)), 2)
+        self.assertEqual(half_investigators(self._game(4)), 2)
+        self.assertEqual(half_investigators(self._game(5)), 3)

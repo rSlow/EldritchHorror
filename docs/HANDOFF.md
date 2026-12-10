@@ -274,24 +274,64 @@
   `test_actions.LocalMoveTests` (8) + `test_api.LocalMoveApiTests` (2).
   Всего **255 тестов**.
 
+- Готово (сессия «Расплата + [half] + новые операции»):
+  - **`[half]` разгадан**: это иконка `half.svg` с alt «числа сыщиков»,
+    т.е. **число сыщиков** (НЕ половина!). Парсер `parse_cards.py`:
+    `ICON_MAP["half"] = "число сыщиков"`; в данных `[half]` → `[число
+    сыщиков]` (58 вхождений, 20 файлов). Стойкость эпических `½ + N` =
+    `ceil(сыщиков/2) + N`; «половина [число сыщиков]» = `ceil(сыщиков/2)`.
+  - **`state.py`**: `investigator_count(game)`, `half_investigators(game)`
+    (=ceil(n/2)), `parse_toughness(raw, game)` (парсит `"5"`, `"½ + 2"`,
+    `"[число сыщиков] + 2"`, `"3*"`). Подключено в `mythos._make_monster`
+    и `effects._op_spawn_monster` (раньше `int("½ + 2")` падал → toughness=1).
+  - **Новые операции DSL** (`effects.py`): `heal_monster` (amount/full),
+    `move_monster` (token_id/to_location), `nearest_location`
+    (target_kind: investigator/monster/clue/gate/expedition, BFS по
+    `paths`), `open_gate`, `start_combat` (заглушка, deferred).
+  - **`roll_die`**: вычисляемые границы ветки `"half_investigators"` /
+    `"investigators"` (для Данвичского ужаса: ≤ половине числа сыщиков).
+  - **Новое условие** `in_neighbor_location` (сыщик в соседней локации);
+    `in_location`/`location_has_*`/`monsters_in_location` теперь резолвят
+    `$ctx.location`.
+  - **Разметка 8 карт** в `data/effects/core.json` (Расплата): 3605, 3606,
+    3609, 3612, 3618, 3620, 3625, 3904. Всего в core.json **20 карт**.
+  - **Тесты**: +15 в `test_effects.py` (heal/move/nearest/roll_die/parse_
+    toughness), +9 в `test_mythos.py` (`ReckoningMarkupTests`). Всего
+    **292 теста** зелёные.
+  - **Найден баг** (не исправлен полностью, см. backlog): состояния
+    хранятся строкой в продакшне, но dict в тестах → `apply_inventory_
+    trigger` падал на строках. Временный фикс: `if not isinstance(item,
+    dict): continue` в `effect_hooks.apply_inventory_trigger`.
+
 ## Следующий шаг
 
-Фазы контактов и Мифа готовы. Местные пути, реальные монстры и Расплата
-готовы. Далее:
-1. Расширить разметку эффектов (остальные карты core, затем дополнения),
-   в т.ч. карты Мифа (`on_mythos`) и расплату (`on_reckoning` — 17 карт
-   core: 13 монстров + 4 эпических, текст помечен `[Расплата]:`).
-2. [x] Расплата — триггер `on_reckoning` + `apply_reckoning` в фазе Мифа.
-3. Рефакторинг строковых значений → Enum (см. `docs/backlog.md`).
-4. [x] Местные пути — `paths.json` уже содержит рёбра `local`;
-   `do_local_move` + эндпоинт `/local-move` готовы.
+**ГЛАВНОЕ: рефакторинг состояния на pydantic-модели** (см.
+`docs/backlog.md`, раздел «состояние партии → pydantic-модели»).
+Причина — реальный баг с форматом `conditions` (строка vs dict).
+План поэтапный, тесты после каждого шага:
+1. `state_models.py`: `Inventory`, `Item`, `InvestigatorState`, `Monster`,
+   `TurnState`, `GameState` (pydantic 2, `extra="allow"` на переходный
+   период).
+2. Хелперы в `state.py`: `get_inventory/save_inventory/add_condition/
+   remove_condition/has_condition` — единая точка записи состояний.
+3. Заменить все места записи/чтения `conditions` на хелперы
+   (`actions.py` Долг, `effects._op_gain_condition/_op_discard_condition`,
+   условия `has_condition/no_condition/has_any_condition`).
+4. Постепенно перевести `InvestigatorState`/`Monster`/`TurnState`/
+   `GameState`; прогон тестов на каждом шаге.
+5. Миграция старых партий (строки-состояния → `Item`).
+6. Убрать временный `isinstance(item, dict)` фикс.
 
-Отложено (см. `docs/backlog.md`): разделение уникальных активов в
-отдельную колоду (сейчас в общей корзине `assets`, но `card_type`
-различается); рефакторинг `ctx` (dict) → класс
-`EffectContext`; typed views поверх `state`-словарей (Investigator/
-Monster/TurnState) без смены формата хранения. `step`/`effect` и
-`Game.state` остаются dict (JSON в БД). Решили не делать сейчас.
+После рефакторинга — продолжить разметку эффектов:
+- остальные карты core с `[Расплата]` (сложные: 3611 Пёс Тиндалоса,
+  3614 Ми-го, 3617 Змеиный народ, 3622 Зомби, 3626 Ночной призрак,
+  3627 Колдун, 3903 Ктилла, 3905 Данвичский ужас, 3907 Нуг) — требуют
+  `nearest_location` + `move_monster` + `start_combat` (немедленный бой
+  из эффекта — пока заглушка, нужен pending kind=combat);
+- карты Мифа (`on_mythos`), затем дополнения.
+
+Отложено (см. `docs/backlog.md`): `EffectContext` (dataclass), Enum для
+магических строк, уникальные активы отдельной колодой.
 
 ## ВАЖНО (окружение)
 

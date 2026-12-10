@@ -102,6 +102,10 @@ def apply_inventory_trigger(
     inventory = inv.get("inventory", {})
     for bucket in INVENTORY_BUCKETS:
         for item in list(inventory.get(bucket, [])):
+            # Состояния могут храниться строкой (legacy) — пропускаем их,
+            # пока формат не унифицирован (см. docs/backlog.md).
+            if not isinstance(item, dict):
+                continue
             card_id = item.get("card_id")
             if card_id is None:
                 continue

@@ -295,5 +295,197 @@
       "steps": [],
       "trigger": "passive"
     }
+  },
+  "3605": {
+    "front": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "roll_die",
+          "branches": [
+            {
+              "min": 1,
+              "max": 2,
+              "steps": [
+                {
+                  "op": "modify_doom",
+                  "amount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3606": {
+    "front": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "for_each_investigator",
+          "steps": [
+            {
+              "op": "if",
+              "condition": {
+                "type": "in_location",
+                "location": "$ctx.location"
+              },
+              "then": [
+                {
+                  "op": "lose",
+                  "target": "self",
+                  "sanity": 1
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3609": {
+    "front": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "for_each_investigator",
+          "steps": [
+            {
+              "op": "if",
+              "condition": {
+                "type": "in_location",
+                "location": "$ctx.location"
+              },
+              "then": [
+                {
+                  "op": "lose",
+                  "target": "self",
+                  "health": 1
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3612": {
+    "front": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "for_each_investigator",
+          "steps": [
+            {
+              "op": "if",
+              "condition": {
+                "type": "any",
+                "of": [
+                  {
+                    "type": "in_location",
+                    "location": "$ctx.location"
+                  },
+                  {
+                    "type": "in_neighbor_location",
+                    "location": "$ctx.location"
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "lose",
+                  "target": "self",
+                  "health": 1,
+                  "sanity": 1
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3618": {
+    "front": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "heal_monster",
+          "token_id": "$ctx.monster_token_id",
+          "full": true
+        }
+      ]
+    }
+  },
+  "3620": {
+    "front": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "roll_die",
+          "branches": [
+            {
+              "min": 1,
+              "max": 2,
+              "steps": [
+                {
+                  "op": "modify_doom",
+                  "amount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3625": {
+    "front": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "for_each_investigator",
+          "steps": [
+            {
+              "op": "if",
+              "condition": {
+                "type": "has_condition",
+                "name": "Проклятие"
+              },
+              "then": [
+                {
+                  "op": "lose",
+                  "target": "self",
+                  "health": 1
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3904": {
+    "front": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "roll_die",
+          "branches": [
+            {
+              "min": 1,
+              "max": 2,
+              "steps": [
+                {
+                  "op": "modify_doom",
+                  "amount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
   }
 }

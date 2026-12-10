@@ -2,6 +2,61 @@
 
 > Идеи и рефакторинги, которые решили НЕ делать сейчас. Не забыть вернуться.
 
+## Рефакторинг: состояние партии → pydantic-модели (типизация)
+
+**Статус:** В РАБОТЕ (начато в сессии разметки Расплаты). Приоритет высокий.
+
+**Мотивация (реальный баг).** `Game.state` — сырой JSON-dict, и формат
+вложенных объектов задаётся вручную в разных местах. Это уже привело к
+багу: состояния (`inventory["conditions"]`) в одних местах хранятся
+**строкой** (`"Долг"`, `"Проклятие"` — `actions.py`, `_op_gain_condition`),
+а в других — **dict** `{"card_id", "name", "side"}` (тесты
+`test_effect_hooks.py`). Из-за этого `apply_inventory_trigger` падал с
+`AttributeError: 'str' object has no attribute 'get'` на состояниях-строках
+(эффекты состояний — Расплата, on_rest — не работали). Тесты не ловили,
+т.к. сами клали состояния в «правильном» dict-формате, а продакшн — в
+строковом. Временный фикс: `if not isinstance(item, dict): continue` в
+`effect_hooks.apply_inventory_trigger`.
+
+**Решение.** Перевести состояние на **pydantic-модели** (pydantic 2.14
+уже есть через django-ninja). Хранение остаётся JSON в БД, но доступ —
+через модели: `Model.model_validate(dict)` → работа → `model_dump()`.
+
+Модели (новый файл `state_models.py`):
+- `Inventory` — `assets/spells/artifacts/conditions: list[Item]`,
+  `tickets: list[str]`, `clues/focus/resources: int`;
+- `Item` — `card_id: int | None`, `name: str`, `side: int = 0`
+  (единый формат для активов/заклинаний/артефактов/СОСТОЯНИЙ);
+- `InvestigatorState` — `health/max_health/sanity/max_sanity`,
+  `skills: dict[Skill, int]`, `skill_modifiers`, `inventory: Inventory`,
+  `location`, `defeated`, `delayed`, флаги `local_actions_used` и т.п.;
+- `Monster` — `token_id`, `card_id`, `name`, `location`, `toughness`,
+  `current_health`, `horror`, `damage`, `epic`, `abilities`;
+- `TurnState` — `phase`, `active_player_id`, `actions_done`, `passed`;
+- `GameState` — корневая модель (investigators, monsters, gates, clues,
+  doom, world, колоды, turn, ...).
+
+**План (поэтапно, с зелёными тестами на каждом шаге):**
+1. `state_models.py` с моделями + `model_config = ConfigDict(extra="allow")`
+   (чтобы не терять неизвестные поля при миграции).
+2. Хелперы в `state.py`: `get_inventory(inv) -> Inventory`,
+   `save_inventory(inv, Inventory)`, `add_condition/remove_condition/
+   has_condition` — единая точка записи состояний (dict-формат).
+3. Заменить все места записи/чтения `conditions` на хелперы
+   (`actions.py` Долг, `effects._op_gain_condition/_op_discard_condition`,
+   условия `has_condition/no_condition/has_any_condition`).
+4. Постепенно перевести `InvestigatorState`, `Monster`, `TurnState`,
+   `GameState`; на каждом шаге — прогон тестов.
+5. Миграция старых партий: строки-состояния → `Item` (при загрузке
+   `model_validate` с валидатором, принимающим и строку, и dict).
+6. Убрать временный `isinstance(item, dict)` фикс.
+
+**Плюсы:** статическая проверка типов, единый формат, ловля таких багов
+на входе, автодополнение, безопасная сериализация.
+
+**Риски:** объёмный рефакторинг; делать поэтапно, тесты после каждого
+шага; `extra="allow"` на переходный период.
+
 ## Рефакторинг: контекст эффектов `ctx` → класс `EffectContext`
 
 **Статус:** отложено (обсуждено, решили не делать в текущей итерации).

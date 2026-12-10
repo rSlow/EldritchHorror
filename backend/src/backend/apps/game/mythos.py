@@ -259,10 +259,8 @@ def _make_monster(
             "abilities": [],
         }
     meta = (card.data or {}).get("meta", {}) or {}
-    try:
-        toughness = int(str(meta.get("Стойкость", "1")).strip() or 1)
-    except (TypeError, ValueError):
-        toughness = 1
+    from apps.game.state import parse_toughness
+    toughness = parse_toughness(meta.get("Стойкость", "1"), game)
     return {
         "token_id": token_id,
         "card_id": card.id,
