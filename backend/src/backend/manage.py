@@ -6,6 +6,12 @@ import sys
 
 def main():
     """Run administrative tasks."""
+    # Для команды `test` используем тестовые настройки (быстрый хешер
+    # паролей и т.п.) — прогон ускоряется в разы. Можно переопределить
+    # явно через DJANGO_SETTINGS_MODULE.
+    if len(sys.argv) > 1 and sys.argv[1] == "test":
+        os.environ.setdefault(
+            "DJANGO_SETTINGS_MODULE", "config.settings.test")
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
     try:
         from django.core.management import execute_from_command_line
