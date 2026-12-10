@@ -358,6 +358,20 @@ class ReckoningTests(MythosTestBase):
         mythos.resolve_mythos(self.game, rng=random.Random(1))
         self.assertEqual(inv["health"], before - 1)
 
+    def test_asset_reckoning_applies(self):
+        # Расплата на активе в инвентаре (не только состояния)
+        effect = {"trigger": "on_reckoning", "steps": [
+            {"op": "gain", "target": "self", "clues": 1}]}
+        asset = self.make_card("Зачарованный билет", "Актив", effect)
+        inv = self.state()["investigators"][str(self.player.id)]
+        inv["inventory"]["assets"].append({"card_id": asset.id, "side": 0})
+        self.make_mythos_card("Событие")
+        before = inv["inventory"]["clues"]
+        res = mythos.resolve_mythos(self.game, rng=random.Random(1))
+        self.assertEqual(inv["inventory"]["clues"], before + 1)
+        self.assertTrue(any(a["source"] == "inventory"
+                            for a in res["reckoning"]["applied"]))
+
     def test_no_reckoning_when_no_sources(self):
         self.make_mythos_card("Событие")
         res = mythos.resolve_mythos(self.game, rng=random.Random(1))

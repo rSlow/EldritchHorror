@@ -132,7 +132,9 @@ def apply_reckoning(
     """Расплата: применяет эффекты on_reckoning всех источников на поле.
 
     По правилам в фазе Мифа (шаг «Расплата») срабатывает всё с красным
-    значком: монстры на поле, Древний, слухи/процессы, состояния сыщиков.
+    значком: монстры на поле, Древний, слухи/процессы, а также карты в
+    инвентаре сыщиков (активы, уникальные активы, заклинания — включая
+    ауры, артефакты, состояния).
     Для каждого источника берётся его карта (Card.effect) и применяется
     сторона с trigger="on_reckoning".
 
@@ -178,13 +180,14 @@ def apply_reckoning(
         for entry in list(state.get(key, [])):
             _run(entry.get("card_id"), source=source, ctx={"rng": rng})
 
-    # 4) Состояния сыщиков (on_reckoning в инвентаре)
+    # 4) Инвентарь сыщиков: активы, уникальные активы, заклинания
+    #    (чары/ритуалы/ауры), артефакты, состояния — всё с on_reckoning
     for pid in list(state.get("investigators", {}).keys()):
         res = apply_inventory_trigger(
             game, int(pid), "on_reckoning", ctx={"rng": rng},
         )
         for cid in res["applied"]:
-            applied.append({"source": "condition", "card_id": cid,
+            applied.append({"source": "inventory", "card_id": cid,
                             "player_id": int(pid)})
         log.extend(res["log"])
         errors.extend(res["errors"])
