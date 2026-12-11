@@ -6,6 +6,7 @@ from django.test import TestCase
 
 from apps.game import actions, combat, effect_hooks
 from apps.game.models import Card, Game
+from apps.game.test_helpers import make_condition_cards, condition_deck
 from apps.users.models import User
 
 
@@ -22,6 +23,10 @@ class HookTestBase(TestCase):
                      "actions_done": [], "passed": []},
         }
         self.game.save(update_fields=["state"])
+        # Карты состояний + колода (состояния — это карты с card_id)
+        self.cond_cards = make_condition_cards()
+        self.game.state["condition_deck"] = condition_deck(self.cond_cards)
+        self.game.save(update_fields=["state"])
 
     def _inv(self, location):
         return {
@@ -30,8 +35,8 @@ class HookTestBase(TestCase):
             "skills": {"Знания": 2, "Общение": 3, "Внимание": 2, "Сила": 2, "Воля": 2},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
             "inventory": {"assets": [], "spells": [], "artifacts": [],
-                          "conditions": [], "tickets": [], "clues": 2,
-                          "focus": 0, "resources": 0},
+                          "conditions": [], "tickets": [], "clues": [{"location": ""}]*2,
+                          "focus": []},
             "defeated": False, "delayed": False, "local_actions_used": [],
         }
 
@@ -58,7 +63,7 @@ class ApplyCardEffectTests(HookTestBase):
         res = effect_hooks.apply_card_effect(
             self.game, card, player_id=1, trigger="on_acquire")
         self.assertTrue(res["applied"])
-        self.assertEqual(self.inv()["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 3)
 
     def test_trigger_mismatch_skips(self):
         card = self._card(9002, {"trigger": "on_play", "steps": [
@@ -66,7 +71,7 @@ class ApplyCardEffectTests(HookTestBase):
         res = effect_hooks.apply_card_effect(
             self.game, card, player_id=1, trigger="on_acquire")
         self.assertFalse(res["applied"])
-        self.assertEqual(self.inv()["inventory"]["clues"], 2)
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 2)
 
     def test_empty_effect_skips(self):
         card = self._card(9003, {})
@@ -90,7 +95,7 @@ class InventoryTriggerTests(HookTestBase):
             {"card_id": card.id, "name": card.name, "side": 0})
         res = effect_hooks.apply_inventory_trigger(self.game, 1, "on_rest")
         self.assertEqual(res["applied"], [card.id])
-        self.assertEqual(self.inv()["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 3)
 
     def test_trigger_not_matching_skipped(self):
         card = self._card(9011, {"trigger": "on_combat", "steps": [
@@ -99,7 +104,7 @@ class InventoryTriggerTests(HookTestBase):
             {"card_id": card.id, "name": card.name, "side": 0})
         res = effect_hooks.apply_inventory_trigger(self.game, 1, "on_rest")
         self.assertEqual(res["applied"], [])
-        self.assertEqual(self.inv()["inventory"]["clues"], 2)
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 2)
 
     def test_back_side_trigger(self):
         # Двусторонняя карта: на обороте триггер on_rest
@@ -112,7 +117,7 @@ class InventoryTriggerTests(HookTestBase):
             {"card_id": card.id, "name": card.name, "side": 1})
         res = effect_hooks.apply_inventory_trigger(self.game, 1, "on_rest")
         self.assertEqual(res["applied"], [card.id])
-        self.assertEqual(self.inv()["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 3)
 
 
 class RestActionEffectTests(HookTestBase):
@@ -123,7 +128,7 @@ class RestActionEffectTests(HookTestBase):
             {"card_id": card.id, "name": card.name, "side": 0})
         res = actions.do_rest(self.game, 1)
         self.assertIn("effects", res)
-        self.assertEqual(self.inv()["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 3)
         # Базовое восстановление тоже сработало
         self.assertEqual(self.inv()["health"], 4)
 
@@ -148,7 +153,7 @@ class AcquireActionEffectTests(HookTestBase):
             {"op": "gain", "target": "self", "clues": 1}]}, cost=1)
         actions.do_acquire(self.game, 1, buy_card_ids=[card.id], rng=self.FixedRng())
         self.assertEqual(len(self.inv()["inventory"]["assets"]), 1)
-        self.assertEqual(self.inv()["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 3)
 
 
 class CombatEffectTests(HookTestBase):
@@ -232,7 +237,7 @@ class SpecialPlayTests(HookTestBase):
         self.inv()["inventory"]["spells"].append(
             {"card_id": card.id, "name": card.name, "side": 1})
         actions.do_special(self.game, 1, card_id=card.id)
-        self.assertEqual(self.inv()["inventory"]["clues"], 7)
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 7)
 
     def test_special_discard_self_removes_card(self):
         card = self._card(9053, {"trigger": "on_play", "steps": [

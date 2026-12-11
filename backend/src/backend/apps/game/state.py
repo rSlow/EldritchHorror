@@ -200,6 +200,78 @@ def build_monster_deck(
     return {"cards": ids, "index": 0}
 
 
+def build_condition_deck(
+    game: Game,
+    *,
+    rng: random.Random | None = None,
+) -> dict[str, Any]:
+    """Собирает и перемешивает колоду состояний для партии.
+
+    Состояния (Долг, Благословение, Проклятие и т.п.) — карты типа
+    «Состояние». Когда игра предписывает «возьмите состояние», карта
+    тянется из этой колоды (случайная из оставшихся), а не создаётся
+    «из воздуха». Фильтр по включённым дополнениям.
+
+    Возвращает {"cards": [id, ...], "index": 0}.
+    """
+    rng = rng or random.Random()
+    expansion_codes = set(game.expansions.values_list("code", flat=True))
+
+    qs = Card.objects.filter(card_type="Состояние")
+    if expansion_codes:
+        qs = qs.filter(expansion__code__in=expansion_codes)
+    ids = list(qs.values_list("id", flat=True))
+    rng.shuffle(ids)
+    return {"cards": ids, "index": 0}
+
+
+def draw_condition(
+    game: Game,
+    *,
+    code: str | None = None,
+    rng: random.Random | None = None,
+) -> Card | None:
+    """Тянет карту состояния из колоды (state["condition_deck"]).
+
+    code — код типа состояния (meta.code: "debt", "blessing", "curse", …).
+    Если задан — ищем в колоде карту с этим кодом (например, любой «Долг»);
+    если не задан — берём верхнюю (случайную) карту.
+    При исчерпании колода перетасовывается. Возвращает Card или None.
+    """
+    rng = rng or random.Random()
+    state = dict(game.state or {})
+    deck = dict(state.get("condition_deck") or {})
+    cards = list(deck.get("cards", []))
+    if not cards:
+        return None
+
+    if code is not None:
+        # Ищем карту с нужным кодом типа среди оставшихся
+        candidates = [
+            c.id for c in Card.objects.filter(id__in=cards)
+            if (c.data or {}).get("meta", {}).get("code") == code
+        ]
+        if not candidates:
+            return None
+        card_id = rng.choice(candidates)
+        cards.remove(card_id)
+        deck["cards"] = cards
+        state["condition_deck"] = deck
+        game.state = state
+        return Card.objects.filter(id=card_id).first()
+
+    index = int(deck.get("index", 0) or 0)
+    if index >= len(cards):
+        rng.shuffle(cards)
+        index = 0
+    card_id = cards[index]
+    deck["cards"] = cards
+    deck["index"] = index + 1
+    state["condition_deck"] = deck
+    game.state = state
+    return Card.objects.filter(id=card_id).first()
+
+
 def init_investigator_state(player: Player) -> dict[str, Any]:
     """Создаёт начальное состояние сыщика из листа сыщика.
 
@@ -289,6 +361,9 @@ def build_initial_state(
     # Колода обычных монстров (перемешана один раз)
     monster_deck = build_monster_deck(game, rng=rng)
 
+    # Колода состояний (перемешана один раз)
+    condition_deck = build_condition_deck(game, rng=rng)
+
     return {
         "mythos_deck": mythos_deck,
         "mythos_index": 0,
@@ -302,12 +377,45 @@ def build_initial_state(
         "world": world,
         "encounter_decks": encounter_decks,
         "monster_deck": monster_deck,
+        "condition_deck": condition_deck,
     }
 
 
 def get_investigator_state(game: Game, player_id: int) -> dict[str, Any] | None:
     """Возвращает состояние сыщика по player_id из Game.state."""
     return (game.state or {}).get("investigators", {}).get(str(player_id))
+
+
+# ---------------------------------------------------------------------------
+# Типизированный доступ к состоянию (pydantic-модели)
+# ---------------------------------------------------------------------------
+#
+# Game.state хранится как JSON (dict), но в коде работаем через модели:
+# get_investigator() -> InvestigatorState, save_investigator(модель).
+# model_dump() вызывается только на границе (сохранение в Game.state).
+# Это устраняет разнобой форматов (состояния строкой vs dict) — см.
+# docs/backlog.md.
+
+
+def get_investigator(game: Game, player_id: int) -> "InvestigatorState | None":
+    """Состояние сыщика как модель InvestigatorState (или None)."""
+    from apps.game.state_models import InvestigatorState
+
+    raw = (game.state or {}).get("investigators", {}).get(str(player_id))
+    if raw is None:
+        return None
+    return InvestigatorState.model_validate(raw)
+
+
+def save_investigator(
+    game: Game, player_id: int, inv: "InvestigatorState"
+) -> None:
+    """Сохраняет модель InvestigatorState обратно в Game.state."""
+    state = dict(game.state or {})
+    investigators = dict(state.get("investigators", {}))
+    investigators[str(player_id)] = inv.model_dump()
+    state["investigators"] = investigators
+    game.state = state
 
 
 def investigator_count(game: Game) -> int:
@@ -369,8 +477,15 @@ def parse_toughness(raw: Any, game: Game) -> int:
     return 1
 
 
-def effective_skill(inv_state: dict[str, Any], skill: str) -> int:
-    """Итоговое значение навыка с учётом жетонов улучшений/ухудшений."""
-    base = int(inv_state.get("skills", {}).get(skill, 0) or 0)
-    mod = int(inv_state.get("skill_modifiers", {}).get(skill, 0) or 0)
+def effective_skill(inv_state: Any, skill: str) -> int:
+    """Итоговое значение навыка с учётом жетонов улучшений/ухудшений.
+
+    Принимает и модель InvestigatorState, и сырой dict (переходный период).
+    """
+    if hasattr(inv_state, "skills"):
+        base = int(inv_state.skills.get(skill, 0) or 0)
+        mod = int(inv_state.skill_modifiers.get(skill, 0) or 0)
+    else:
+        base = int(inv_state.get("skills", {}).get(skill, 0) or 0)
+        mod = int(inv_state.get("skill_modifiers", {}).get(skill, 0) or 0)
     return base + mod

@@ -29,7 +29,7 @@ from typing import Any
 
 from apps.game import combat, effect_hooks
 from apps.game.models import Card, Game
-from apps.game.state import EncounterDeck, get_investigator_state
+from apps.game.state import EncounterDeck
 
 
 class EncounterError(Exception):
@@ -45,15 +45,17 @@ def _state(game: Game) -> dict[str, Any]:
     return dict(game.state or {})
 
 
-def _inv(game: Game, player_id: int) -> dict[str, Any]:
-    inv = get_investigator_state(game, player_id)
+def _inv(game: Game, player_id: int):
+    from apps.game.state import get_investigator
+
+    inv = get_investigator(game, player_id)
     if inv is None:
         raise EncounterError("Сыщик не найден в партии")
     return inv
 
 
 def _location(game: Game, player_id: int) -> str:
-    return _inv(game, player_id).get("location", "")
+    return _inv(game, player_id).location
 
 
 def _world(game: Game) -> dict[str, dict[str, Any]]:

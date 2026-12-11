@@ -1,0 +1,338 @@
+"""Pydantic-модели состояния партии (типизация Game.state).
+
+Хранение остаётся JSON в БД (`Game.state`), но доступ — через модели:
+`Model.model_validate(dict)` → работа → `model_dump()`.
+
+Зачем: `Game.state` — сырой JSON-dict, формат вложенных объектов задаётся
+вручную в разных местах. Это уже привело к багу: состояния
+(`inventory["conditions"]`) в одних местах хранились СТРОКОЙ (`"Долг"`),
+в других — dict `{"card_id", "name", "side"}`. Модели дают единый формат
+и ловят такие расхождения на входе.
+
+`extra="allow"` на переходный период: неизвестные поля не теряются при
+`model_validate` → `model_dump`.
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# Навыки (совпадает с state.SKILL_NAMES)
+SKILL_NAMES = ("Знания", "Общение", "Внимание", "Сила", "Воля")
+
+
+class ConditionCode(str, Enum):
+    """Код типа состояния (meta.code в данных карт).
+
+    Названия состояний дублируются между дополнениями («Долг» есть в
+    core/mom/soc/…), поэтому для поиска в колоде используем стабильный
+    код. Значение (value) — строка, совпадает с meta.code карты.
+    """
+
+    AMNESIA = "amnesia"
+    CON_MAN = "con_man"
+    RUTHLESSNESS = "ruthlessness"
+    BLESSING = "blessing"
+    COMBAT_PROWESS = "combat_prowess"
+    VISIONS = "visions"
+    INTERNAL_INJURY = "internal_injury"
+    ENDURANCE = "endurance"
+    HALLUCINATIONS = "hallucinations"
+    HARMONY = "harmony"
+    HUNGER = "hunger"
+    PACT = "pact"
+    DEBT = "debt"
+    LIVING_LINK = "living_link"
+    HARDINESS = "hardiness"
+    IMPRISONMENT = "imprisonment"
+    LOST_IN_TIME = "lost_in_time"
+    INFECTION = "infection"
+    ELOQUENT = "eloquent"
+    QUICK_LEARNER = "quick_learner"
+    MEDITATION = "meditation"
+    OBSESSION_UTP = "obsession_utp"
+    ELUSIVENESS = "elusiveness"
+    PROMISE_OF_POWER = "promise_of_power"
+    POSSESSION = "possession"
+    EXPERIENCE = "experience"
+    VALOR = "valor"
+    POISONING = "poisoning"
+    DESPAIR = "despair"
+    PARANOIA = "paranoia"
+    HYPOTHERMIA = "hypothermia"
+    CORRUPTION = "corruption"
+    ABDUCTION = "abduction"
+    RIGHTEOUSNESS = "righteousness"
+    HUNTED = "hunted"
+    DILIGENCE = "diligence"
+    CURSE = "curse"
+    INSIGHT = "insight"
+    WANTED = "wanted"
+    FEAR = "fear"
+    STUBBORNNESS = "stubbornness"
+    HEAD_INJURY = "head_injury"
+    LEG_INJURY = "leg_injury"
+    BACK_INJURY = "back_injury"
+    DARK_PACT = "dark_pact"
+    FUNDING = "funding"
+    ILLNESS = "illness"
+    COMPOSURE = "composure"
+    BRAVERY = "bravery"
+
+
+class CardItem(BaseModel):
+    """Предмет инвентаря, представленный КАРТОЙ.
+
+    Актив, заклинание, артефакт, состояние — всё это карты, у них всегда
+    есть `card_id`. `side` — активная сторона (0 лицо, 1 оборот).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    card_id: int
+    name: str = ""
+    side: int = 0
+
+    @field_validator("card_id", mode="before")
+    @classmethod
+    def _coerce_card_id(cls, v: Any) -> Any:
+        if v is None or v == "":
+            raise ValueError("У карты-предмета обязателен card_id")
+        return int(v)
+
+    @field_validator("side", mode="before")
+    @classmethod
+    def _coerce_side(cls, v: Any) -> int:
+        if v is None or v == "":
+            return 0
+        return int(v)
+
+
+class TokenItem(BaseModel):
+    """Базовый жетон инвентаря (НЕ карта — нет card_id).
+
+    Общие поля для всех жетонов. Конкретные виды — наследники:
+    `TicketItem` (билет), `ClueItem` (улика), `FocusItem` (собранность).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+
+class TicketItem(TokenItem):
+    """Билет: жетон транспорта. `transport` — "train" | "ship"."""
+
+    transport: Literal["train", "ship"]
+
+
+class ClueItem(TokenItem):
+    """Улика: жетон с номером/названием локации, куда она выкладывается."""
+
+    location: str
+
+
+class FocusItem(TokenItem):
+    """Собранность: жетон без дополнительных свойств."""
+
+
+class Inventory(BaseModel):
+    """Инвентарь сыщика: корзины карт + жетоны.
+
+    Ресурсы (деньги) здесь НЕ хранятся: они получаются при приобретении
+    активов и сразу тратятся на покупку (временная валюта в рамках
+    действия).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    assets: list[CardItem] = Field(default_factory=list)
+    spells: list[CardItem] = Field(default_factory=list)
+    artifacts: list[CardItem] = Field(default_factory=list)
+    conditions: list[CardItem] = Field(default_factory=list)
+    tickets: list[TicketItem] = Field(default_factory=list)
+    clues: list[ClueItem] = Field(default_factory=list)
+    focus: list[FocusItem] = Field(default_factory=list)
+
+    @field_validator("clues", mode="before")
+    @classmethod
+    def _coerce_clues(cls, v: Any) -> Any:
+        """Legacy: улики хранились счётчиком (int) → список ClueItem.
+
+        Номер локации у старых улик неизвестен — ставим пустую строку.
+        """
+        if isinstance(v, int):
+            return [{"location": ""} for _ in range(max(0, v))]
+        return v
+
+    @field_validator("focus", mode="before")
+    @classmethod
+    def _coerce_focus(cls, v: Any) -> Any:
+        """Legacy: собранность хранилась счётчиком (int) → список FocusItem."""
+        if isinstance(v, int):
+            return [{} for _ in range(max(0, v))]
+        return v
+
+    @field_validator("tickets", mode="before")
+    @classmethod
+    def _coerce_tickets(cls, v: Any) -> Any:
+        """Legacy: билеты хранились списком строк ("train"/"ship")."""
+        if isinstance(v, list):
+            return [
+                {"transport": x} if isinstance(x, str) else x
+                for x in v
+            ]
+        return v
+
+    @field_validator("assets", "spells", "artifacts", "conditions", mode="before")
+    @classmethod
+    def _coerce_card_items(cls, v: Any) -> Any:
+        """Приводит элементы корзины карт к формату CardItem.
+
+        Поддерживает legacy-формат, где состояние хранилось СТРОКОЙ
+        (`"Долг"`, `"Проклятие"`): строка → {"name": строка}. Но у карты
+        обязателен card_id, поэтому строку без card_id отбрасываем
+        (такие данные некорректны — состояние всегда карта).
+        """
+        if v is None:
+            return []
+        result = []
+        for item in v:
+            if isinstance(item, str):
+                # Legacy-строка без card_id — некорректна, пропускаем
+                continue
+            result.append(item)
+        return result
+
+
+    # --- Работа с состояниями (единый формат CardItem) ---
+
+    def has_condition(self, name: str) -> bool:
+        """Есть ли состояние с данным именем."""
+        return any(c.name == name for c in self.conditions)
+
+    def add_condition(
+        self, name: str, *, card_id: int, side: int = 0
+    ) -> CardItem:
+        """Добавляет состояние (карту). Возвращает добавленный элемент."""
+        item = CardItem(card_id=card_id, name=name, side=side)
+        self.conditions.append(item)
+        return item
+
+    def remove_condition(self, name: str) -> bool:
+        """Удаляет первое состояние с данным именем. True — если удалено."""
+        for i, c in enumerate(self.conditions):
+            if c.name == name:
+                self.conditions.pop(i)
+                return True
+        return False
+
+    def condition_names(self) -> list[str]:
+        """Имена всех состояний (для условий/проверок)."""
+        return [c.name for c in self.conditions]
+
+    # --- Работа с жетонами ---
+
+    def clue_count(self) -> int:
+        return len(self.clues)
+
+    def focus_count(self) -> int:
+        return len(self.focus)
+
+    def ticket_transports(self) -> list[str]:
+        """Типы транспорта имеющихся билетов ("train"/"ship")."""
+        return [t.transport for t in self.tickets]
+
+    def add_clues(self, count: int, *, location: str = "") -> None:
+        """Добавляет улики (жетоны)."""
+        for _ in range(max(0, count)):
+            self.clues.append(ClueItem(location=location))
+
+    def spend_clues(self, count: int) -> None:
+        """Убирает улики (жетоны). Ошибка, если не хватает."""
+        if len(self.clues) < count:
+            raise ValueError("Недостаточно улик")
+        del self.clues[:count]
+
+    def add_focus(self, count: int) -> None:
+        """Добавляет жетоны собранности."""
+        for _ in range(max(0, count)):
+            self.focus.append(FocusItem())
+
+    def spend_focus(self, count: int) -> None:
+        """Убирает жетоны собранности. Ошибка, если не хватает."""
+        if len(self.focus) < count:
+            raise ValueError("Недостаточно собранности")
+        del self.focus[:count]
+
+
+class InvestigatorState(BaseModel):
+    """Состояние сыщика в партии."""
+
+    model_config = ConfigDict(extra="allow")
+
+    card_id: int | None = None
+    name: str = ""
+    location: str = ""
+    health: int = 0
+    max_health: int = 0
+    sanity: int = 0
+    max_sanity: int = 0
+    skills: dict[str, int] = Field(default_factory=dict)
+    skill_modifiers: dict[str, int] = Field(default_factory=dict)
+    inventory: Inventory = Field(default_factory=Inventory)
+    defeated: bool = False
+    delayed: bool = False
+    local_actions_used: list[str] = Field(default_factory=list)
+    local_paths_used: bool = False
+
+
+class Monster(BaseModel):
+    """Монстр на поле.
+
+    `current_health` — НАКОПЛЕННЫЙ урон (раны), а не текущее здоровье.
+    `horror`/`damage` — объекты `{skill, modifier, amount}` или None.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    token_id: int
+    card_id: int | None = None
+    name: str = ""
+    location: str = ""
+    toughness: int = 1
+    current_health: int = 0
+    horror: dict[str, Any] | None = None
+    damage: dict[str, Any] | None = None
+    epic: bool = False
+    abilities: list[Any] = Field(default_factory=list)
+
+
+class TurnState(BaseModel):
+    """Прогресс фаз/ходов (Game.state["turn"])."""
+
+    model_config = ConfigDict(extra="allow")
+
+    phase: str = ""
+    active_player_id: int | None = None
+    actions_done: list[str] = Field(default_factory=list)
+    passed: list[int] = Field(default_factory=list)
+
+
+class GameState(BaseModel):
+    """Корневая модель состояния партии.
+
+    Покрывает основные поля; `extra="allow"` сохраняет остальные
+    (колоды, world, pending_choice и т.п.) без потери.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    investigators: dict[str, InvestigatorState] = Field(default_factory=dict)
+    monsters: list[Monster] = Field(default_factory=list)
+    gates: list[dict[str, Any]] = Field(default_factory=list)
+    clues_on_board: list[dict[str, Any]] = Field(default_factory=list)
+    rumors: list[dict[str, Any]] = Field(default_factory=list)
+    doom: int = 0
+    turn: TurnState | None = None

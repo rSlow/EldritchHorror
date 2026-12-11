@@ -55,6 +55,13 @@ backend/data/cards/
 }
 ```
 
+**Состояния (`conditions.json`).** У карт типа «Состояние» в `meta`
+есть поле `code` — стабильный код типа (`debt`, `blessing`, `curse`,
+`dark_pact`, …). Названия состояний дублируются между дополнениями
+(«Долг» есть в core/mom/soc/…), поэтому движок ищет карту в колоде
+состояний по `code`, а не по `name`. Полный список кодов — enum
+`ConditionCode` в `apps/game/state_models.py`.
+
 ## Модели
 
 ### Expansion

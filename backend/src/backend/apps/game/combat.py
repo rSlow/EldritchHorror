@@ -33,7 +33,8 @@ from typing import Any
 
 from apps.game.dice import roll_check
 from apps.game.models import Game
-from apps.game.state import effective_skill, get_investigator_state
+from apps.game.state import effective_skill
+from apps.game.state_models import InvestigatorState, Monster
 
 
 class CombatError(Exception):
@@ -45,44 +46,43 @@ class CombatError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _inv(game: Game, player_id: int) -> dict[str, Any]:
-    inv = get_investigator_state(game, player_id)
+def _inv(game: Game, player_id: int) -> InvestigatorState:
+    from apps.game.state import get_investigator
+
+    inv = get_investigator(game, player_id)
     if inv is None:
         raise CombatError("Сыщик не найден в партии")
-    if inv.get("defeated"):
+    if inv.defeated:
         raise CombatError("Сыщик выбыл из игры")
     return inv
 
 
-def _save_inv(game: Game, player_id: int, inv: dict[str, Any]) -> None:
+def _save_inv(game: Game, player_id: int, inv: InvestigatorState) -> None:
+    from apps.game.state import save_investigator
+
+    save_investigator(game, player_id, inv)
+
+def _monsters(game: Game) -> list[Monster]:
+    return [Monster.model_validate(m) for m in (game.state or {}).get("monsters", [])]
+
+
+def _save_monsters(game: Game, monsters: list[Monster]) -> None:
     state = dict(game.state or {})
-    investigators = dict(state.get("investigators", {}))
-    investigators[str(player_id)] = inv
-    state["investigators"] = investigators
+    state["monsters"] = [m.model_dump() for m in monsters]
     game.state = state
 
 
-def _monsters(game: Game) -> list[dict[str, Any]]:
-    return list((game.state or {}).get("monsters", []))
-
-
-def _save_monsters(game: Game, monsters: list[dict[str, Any]]) -> None:
-    state = dict(game.state or {})
-    state["monsters"] = monsters
-    game.state = state
-
-
-def monsters_in_location(game: Game, location: str) -> list[dict[str, Any]]:
+def monsters_in_location(game: Game, location: str) -> list[Monster]:
     """Монстры в локации в порядке боя: сначала обычные, затем эпические."""
-    here = [m for m in _monsters(game) if m.get("location") == location]
-    normal = [m for m in here if not m.get("epic")]
-    epic = [m for m in here if m.get("epic")]
+    here = [m for m in _monsters(game) if m.location == location]
+    normal = [m for m in here if not m.epic]
+    epic = [m for m in here if m.epic]
     return normal + epic
 
 
-def _find_monster(game: Game, token_id: int) -> dict[str, Any]:
+def _find_monster(game: Game, token_id: int) -> Monster:
     for m in _monsters(game):
-        if m.get("token_id") == token_id:
+        if m.token_id == token_id:
             return m
     raise CombatError("Монстр не найден")
 
@@ -147,12 +147,12 @@ def fight_monster(
     inv = _inv(game, player_id)
     monster = _find_monster(game, token_id)
 
-    if monster.get("location") != inv.get("location"):
+    if monster.location != inv.location:
         raise CombatError("Монстр не в вашей локации")
 
     result: dict[str, Any] = {
         "token_id": token_id,
-        "monster": monster.get("name"),
+        "monster": monster.name,
         "horror": None,
         "damage": None,
         "monster_defeated": False,
@@ -165,19 +165,21 @@ def fight_monster(
 
     combat_effects = effect_hooks.apply_inventory_trigger(
         game, player_id, "on_combat",
-        ctx={"monster_token_id": token_id, "location": inv.get("location", "")},
+        ctx={"monster_token_id": token_id, "location": inv.location},
     )
     if combat_effects["applied"] or combat_effects["errors"]:
         result["effects"] = combat_effects
-    # Эффект мог победить монстра или выбить сыщика — перечитываем состояние.
+    # Эффект мог победить монстра, нанести ему урон или выбить сыщика —
+    # перечитываем состояние (модель monster — копия, а не ссылка).
     inv = _inv(game, player_id)
-    if not any(m.get("token_id") == token_id for m in _monsters(game)):
+    if not any(m.token_id == token_id for m in _monsters(game)):
         result["monster_defeated"] = True
         _save_inv(game, player_id, inv)
         return result
+    monster = _find_monster(game, token_id)
 
     # 1. Проверка ужаса
-    horror = monster.get("horror")
+    horror = monster.horror
     if horror:
         check = roll_check(
             effective_skill(inv, horror["skill"]),
@@ -203,15 +205,15 @@ def fight_monster(
                 _save_inv(game, player_id, inv)
                 result["pending_reaction"] = pending
                 return result
-            inv["sanity"] = max(0, inv["sanity"] - loss)
-        if inv["sanity"] <= 0:
-            inv["defeated"] = True
+            inv.sanity = max(0, inv.sanity - loss)
+        if inv.sanity <= 0:
+            inv.defeated = True
             result["investigator_defeated"] = True
             _save_inv(game, player_id, inv)
             return result
 
     # 2. Проверка ущерба
-    damage = monster.get("damage")
+    damage = monster.damage
     if damage:
         check = roll_check(
             effective_skill(inv, damage["skill"]),
@@ -230,7 +232,7 @@ def fight_monster(
             # Реакция «защитить от потери здоровья»? Тогда пауза.
             # Раны монстру уже начислены (успехи), но потерю здоровья
             # применяем после ответа игрока.
-            monster["current_health"] = int(monster.get("current_health", 0) or 0) + check.successes
+            monster.current_health = int(monster.current_health) + check.successes
             pending = _maybe_pause_for_reaction(
                 game, player_id, "health_lost", loss,
                 monster_token_id=token_id,
@@ -242,17 +244,17 @@ def fight_monster(
                 _save_inv(game, player_id, inv)
                 result["pending_reaction"] = pending
                 return result
-            inv["health"] = max(0, inv["health"] - loss)
+            inv.health = max(0, inv.health - loss)
         else:
             # Каждый успех — рана монстру
-            monster["current_health"] = int(monster.get("current_health", 0) or 0) + check.successes
+            monster.current_health = int(monster.current_health) + check.successes
 
-        if inv["health"] <= 0:
-            inv["defeated"] = True
+        if inv.health <= 0:
+            inv.defeated = True
             result["investigator_defeated"] = True
 
     # 3. Победа над монстром
-    if int(monster.get("current_health", 0) or 0) >= int(monster.get("toughness", 0) or 0):
+    if int(monster.current_health) >= int(monster.toughness):
         result["monster_defeated"] = True
         _remove_monster(game, token_id)
     else:
@@ -302,31 +304,31 @@ def resume_after_reaction(
 
     if stage == "horror":
         if remaining_loss:
-            inv["sanity"] = max(0, inv["sanity"] - remaining_loss)
+            inv.sanity = max(0, inv.sanity - remaining_loss)
         result["sanity_lost"] = remaining_loss
-        if inv["sanity"] <= 0:
-            inv["defeated"] = True
+        if inv.sanity <= 0:
+            inv.defeated = True
             result["investigator_defeated"] = True
             _save_inv(game, player_id, inv)
             return result
         # После ужаса — проверка ущерба (если у монстра есть damage)
         monster = _find_monster(game, token_id)
-        damage = monster.get("damage")
+        damage = monster.damage
         if damage:
             # Продолжаем с проверки ущерба (без повторного ужаса)
             return _continue_damage_phase(game, player_id, inv, monster, result)
 
     elif stage == "damage":
         if remaining_loss:
-            inv["health"] = max(0, inv["health"] - remaining_loss)
+            inv.health = max(0, inv.health - remaining_loss)
         result["health_lost"] = remaining_loss
-        if inv["health"] <= 0:
-            inv["defeated"] = True
+        if inv.health <= 0:
+            inv.defeated = True
             result["investigator_defeated"] = True
 
     # Победа над монстром
     monster = _find_monster(game, token_id)
-    if int(monster.get("current_health", 0) or 0) >= int(monster.get("toughness", 0) or 0):
+    if int(monster.current_health) >= int(monster.toughness):
         result["monster_defeated"] = True
         _remove_monster(game, token_id)
     else:
@@ -339,22 +341,22 @@ def resume_after_reaction(
 def _continue_damage_phase(
     game: Game,
     player_id: int,
-    inv: dict[str, Any],
-    monster: dict[str, Any],
+    inv: InvestigatorState,
+    monster: Monster,
     result: dict[str, Any],
 ) -> dict[str, Any]:
     """Проверка ущерба после реакции на ужас (без повторного ужаса)."""
     from apps.game.dice import roll_check
     from apps.game.state import effective_skill
 
-    damage = monster.get("damage")
+    damage = monster.damage
     check = roll_check(
         effective_skill(inv, damage["skill"]),
         modifier=int(damage.get("modifier", 0) or 0),
         skill=damage["skill"],
     )
     loss = check.shortfall(int(damage.get("amount", 0) or 0))
-    monster["current_health"] = int(monster.get("current_health", 0) or 0) + check.successes
+    monster.current_health = int(monster.current_health) + check.successes
     result["damage"] = {
         "skill": damage["skill"],
         "successes": check.successes,
@@ -362,14 +364,14 @@ def _continue_damage_phase(
         "wounds_dealt": check.successes,
     }
     if loss:
-        inv["health"] = max(0, inv["health"] - loss)
-    if inv["health"] <= 0:
-        inv["defeated"] = True
+        inv.health = max(0, inv.health - loss)
+    if inv.health <= 0:
+        inv.defeated = True
         result["investigator_defeated"] = True
 
-    if int(monster.get("current_health", 0) or 0) >= int(monster.get("toughness", 0) or 0):
+    if int(monster.current_health) >= int(monster.toughness):
         result["monster_defeated"] = True
-        _remove_monster(game, monster["token_id"])
+        _remove_monster(game, monster.token_id)
     else:
         _update_monster(game, monster)
 
@@ -377,17 +379,17 @@ def _continue_damage_phase(
     return result
 
 
-def _update_monster(game: Game, monster: dict[str, Any]) -> None:
+def _update_monster(game: Game, monster: Monster) -> None:
     monsters = _monsters(game)
     for i, m in enumerate(monsters):
-        if m.get("token_id") == monster.get("token_id"):
+        if m.token_id == monster.token_id:
             monsters[i] = monster
             break
     _save_monsters(game, monsters)
 
 
 def _remove_monster(game: Game, token_id: int) -> None:
-    monsters = [m for m in _monsters(game) if m.get("token_id") != token_id]
+    monsters = [m for m in _monsters(game) if m.token_id != token_id]
     _save_monsters(game, monsters)
 
 
@@ -403,7 +405,7 @@ def remove_monster_by_effect(game: Game, token_id: int) -> dict[str, Any]:
     (уменьшение здоровья) — отдельная механика, работает и для эпических.
     """
     monster = _find_monster(game, token_id)
-    if monster.get("epic"):
+    if monster.epic:
         raise CombatError("Эпического монстра нельзя убрать эффектом (только уроном)")
     _remove_monster(game, token_id)
     return {"token_id": token_id, "removed": True}
@@ -414,8 +416,8 @@ def damage_monster(game: Game, token_id: int, amount: int) -> dict[str, Any]:
     if amount <= 0:
         raise CombatError("Урон должен быть положительным")
     monster = _find_monster(game, token_id)
-    monster["current_health"] = int(monster.get("current_health", 0) or 0) + amount
-    defeated = monster["current_health"] >= int(monster.get("toughness", 0) or 0)
+    monster.current_health = int(monster.current_health) + amount
+    defeated = monster.current_health >= int(monster.toughness)
     if defeated:
         _remove_monster(game, token_id)
     else:

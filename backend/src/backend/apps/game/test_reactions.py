@@ -6,6 +6,7 @@ from django.test import TestCase
 
 from apps.game import combat, reactions
 from apps.game.models import Card, Game
+from apps.game.test_helpers import make_condition_cards, condition_deck
 from apps.users.models import User
 
 
@@ -22,6 +23,10 @@ class ReactionTestBase(TestCase):
                      "actions_done": [], "passed": []},
         }
         self.game.save(update_fields=["state"])
+        # Карты состояний + колода (состояния — это карты с card_id)
+        self.cond_cards = make_condition_cards()
+        self.game.state["condition_deck"] = condition_deck(self.cond_cards)
+        self.game.save(update_fields=["state"])
 
     def _inv(self, location):
         return {
@@ -30,8 +35,8 @@ class ReactionTestBase(TestCase):
             "skills": {"Знания": 2, "Общение": 3, "Внимание": 2, "Сила": 2, "Воля": 2},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
             "inventory": {"assets": [], "spells": [], "artifacts": [],
-                          "conditions": [], "tickets": [], "clues": 2,
-                          "focus": 0, "resources": 0},
+                          "conditions": [], "tickets": [], "clues": [{"location": ""}]*2,
+                          "focus": []},
             "defeated": False, "delayed": False, "local_actions_used": [],
         }
 
@@ -271,7 +276,7 @@ class EffectLossReactionTests(ReactionTestBase):
             {"op": "gain", "target": "self", "clues": 1},
         ])
         self.assertEqual(self.inv()["sanity"], 3)          # отложено
-        self.assertEqual(self.inv()["inventory"]["clues"], 3)  # 2 + 1
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 3)  # 2 + 1
 
     def test_resolve_and_resume_applies_remaining(self):
         from apps.game import reactions
@@ -320,7 +325,7 @@ class OptionalChoiceTests(ReactionTestBase):
         res = reactions.resolve(self.game, 1, pending["id"], apply=True)
         self.assertTrue(res["applied"])
         self.assertTrue(res["paid"])
-        self.assertEqual(self.inv()["inventory"]["clues"], 1)  # 2 - 1
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 1)  # 2 - 1
         self.assertEqual(self.inv()["sanity"], 4)              # 3 + 1
         self.assertIsNone(reactions.get_pending(self.game))
 
@@ -332,7 +337,7 @@ class OptionalChoiceTests(ReactionTestBase):
         pending = reactions.get_pending(self.game)
         res = reactions.resolve(self.game, 1, pending["id"], apply=False)
         self.assertFalse(res["applied"])
-        self.assertEqual(self.inv()["inventory"]["clues"], 2)  # не списано
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 2)  # не списано
         self.assertEqual(self.inv()["sanity"], 3)              # не применено
 
     def test_optional_insufficient_cost_skipped(self):
@@ -348,11 +353,11 @@ class OptionalChoiceTests(ReactionTestBase):
         # «Можете взять состояние …» — без цены
         self._run_optional({
             "op": "optional",
-            "steps": [{"op": "gain_condition", "target": "self", "name": "Тёмная сделка"}],
+            "steps": [{"op": "gain_condition", "target": "self", "code": "dark_pact"}],
         })
         pending = reactions.get_pending(self.game)
         reactions.resolve(self.game, 1, pending["id"], apply=True)
-        self.assertIn("Тёмная сделка", self.inv()["inventory"]["conditions"])
+        self.assertIn("Тёмная сделка", [c["name"] for c in self.inv()["inventory"]["conditions"]])
 
     def test_optional_only_owner_can_resolve(self):
         self._run_optional({

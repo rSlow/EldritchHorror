@@ -24,7 +24,8 @@ from typing import Any
 from apps.game import combat
 from apps.game.dice import roll_check
 from apps.game.models import Card, Game
-from apps.game.state import effective_skill, get_investigator_state
+from apps.game.state import effective_skill
+from apps.game.state_models import InvestigatorState
 
 # Известные триггеры
 TRIGGERS = (
@@ -97,19 +98,21 @@ def _save_state(game: Game, state: dict[str, Any]) -> None:
     game.state = state
 
 
-def _inv(game: Game, player_id: int) -> dict[str, Any]:
-    inv = get_investigator_state(game, player_id)
+def _inv(game: Game, player_id: int) -> InvestigatorState:
+    """Состояние сыщика как модель InvestigatorState."""
+    from apps.game.state import get_investigator
+
+    inv = get_investigator(game, player_id)
     if inv is None:
         raise EffectError("Сыщик не найден в партии")
     return inv
 
 
-def _save_inv(game: Game, player_id: int, inv: dict[str, Any]) -> None:
-    state = _state(game)
-    investigators = dict(state.get("investigators", {}))
-    investigators[str(player_id)] = inv
-    state["investigators"] = investigators
-    _save_state(game, state)
+def _save_inv(game: Game, player_id: int, inv: InvestigatorState) -> None:
+    """Сохраняет модель InvestigatorState в Game.state."""
+    from apps.game.state import save_investigator
+
+    save_investigator(game, player_id, inv)
 
 
 def _clamp(value: int, low: int, high: int) -> int:
@@ -134,10 +137,14 @@ def success_threshold(inv: dict[str, Any]) -> int:
     «Проклятие» → 6 (успех только на 6). Если есть оба (не должно
     случаться из-за взаимной замены) — берём худший (6).
     """
-    conditions = inv.get("inventory", {}).get("conditions", [])
-    if CONDITION_CURSED in conditions:
+    if hasattr(inv, "inventory"):
+        names = inv.inventory.condition_names()
+    else:
+        raw = inv.get("inventory", {}).get("conditions", [])
+        names = [c.get("name") if isinstance(c, dict) else c for c in raw]
+    if CONDITION_CURSED in names:
         return 6
-    if CONDITION_BLESSED in conditions:
+    if CONDITION_BLESSED in names:
         return 4
     return 5
 
@@ -279,17 +286,17 @@ def _apply_step(
 def _op_restore(game, step, ctx):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    before_h, before_s = inv["health"], inv["sanity"]
+    before_h, before_s = inv.health, inv.sanity
     if "health" in step:
-        inv["health"] = _clamp(inv["health"] + int(step["health"]), 0, inv["max_health"])
+        inv.health = _clamp(inv.health + int(step["health"]), 0, inv.max_health)
     if "sanity" in step:
-        inv["sanity"] = _clamp(inv["sanity"] + int(step["sanity"]), 0, inv["max_sanity"])
+        inv.sanity = _clamp(inv.sanity + int(step["sanity"]), 0, inv.max_sanity)
     _save_inv(game, pid, inv)
     return {
         "op": "restore",
         "player_id": pid,
-        "health": inv["health"] - before_h,
-        "sanity": inv["sanity"] - before_s,
+        "health": inv.health - before_h,
+        "sanity": inv.sanity - before_s,
     }
 
 
@@ -318,23 +325,23 @@ def _op_lose(game, step, ctx):
         if amount > 0 and guard is not None and guard("health_lost", amount, pid):
             deferred.append("health")
         else:
-            inv["health"] = max(0, inv["health"] - amount)
+            inv.health = max(0, inv.health - amount)
     if "sanity" in step:
         amount = int(step["sanity"])
         if amount > 0 and guard is not None and guard("sanity_lost", amount, pid):
             deferred.append("sanity")
         else:
-            inv["sanity"] = max(0, inv["sanity"] - amount)
+            inv.sanity = max(0, inv.sanity - amount)
 
-    defeated = inv["health"] <= 0 or inv["sanity"] <= 0
+    defeated = inv.health <= 0 or inv.sanity <= 0
     if defeated:
-        inv["defeated"] = True
+        inv.defeated = True
     _save_inv(game, pid, inv)
     return {
         "op": "lose",
         "player_id": pid,
-        "health": inv["health"],
-        "sanity": inv["sanity"],
+        "health": inv.health,
+        "sanity": inv.sanity,
         "defeated": defeated,
         "deferred": deferred,
     }
@@ -356,13 +363,15 @@ def _op_prevent_loss(game, step, ctx):
 def _op_gain(game, step, ctx):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    inv_inv = inv["inventory"]
     gained = {}
-    for key in ("clues", "focus", "resources"):
-        if key in step:
-            amount = int(step[key])
-            inv_inv[key] = inv_inv.get(key, 0) + amount
-            gained[key] = amount
+    if "clues" in step:
+        amount = int(step["clues"])
+        inv.inventory.add_clues(amount)
+        gained["clues"] = amount
+    if "focus" in step:
+        amount = int(step["focus"])
+        inv.inventory.add_focus(amount)
+        gained["focus"] = amount
     _save_inv(game, pid, inv)
     return {"op": "gain", "player_id": pid, "gained": gained}
 
@@ -370,15 +379,16 @@ def _op_gain(game, step, ctx):
 def _op_spend(game, step, ctx):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    inv_inv = inv["inventory"]
-    for key in ("clues", "focus", "resources"):
-        if key in step:
-            amount = int(step[key])
-            if inv_inv.get(key, 0) < amount:
-                raise EffectError(f"Недостаточно «{key}» для эффекта")
-    for key in ("clues", "focus", "resources"):
-        if key in step:
-            inv_inv[key] -= int(step[key])
+    if "clues" in step:
+        amount = int(step["clues"])
+        if inv.inventory.clue_count() < amount:
+            raise EffectError("Недостаточно улик для эффекта")
+        inv.inventory.spend_clues(amount)
+    if "focus" in step:
+        amount = int(step["focus"])
+        if inv.inventory.focus_count() < amount:
+            raise EffectError("Недостаточно собранности для эффекта")
+        inv.inventory.spend_focus(amount)
     _save_inv(game, pid, inv)
     return {"op": "spend", "player_id": pid}
 
@@ -388,9 +398,7 @@ def _op_modify_skill(game, step, ctx):
     inv = _inv(game, pid)
     skill = step["skill"]
     amount = int(step["amount"])
-    mods = dict(inv.get("skill_modifiers", {}))
-    mods[skill] = mods.get(skill, 0) + amount
-    inv["skill_modifiers"] = mods
+    inv.skill_modifiers[skill] = inv.skill_modifiers.get(skill, 0) + amount
     _save_inv(game, pid, inv)
     return {"op": "modify_skill", "player_id": pid, "skill": skill, "amount": amount}
 
@@ -398,21 +406,23 @@ def _op_modify_skill(game, step, ctx):
 def _op_gain_item(game, step, ctx):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
+    from apps.game.state_models import CardItem
+
     bucket = _item_bucket(step["item_type"])
-    item = {"card_id": step.get("card_id"), "name": step.get("name", "")}
-    inv["inventory"].setdefault(bucket, []).append(item)
+    item = CardItem(card_id=step["card_id"], name=step.get("name", ""))
+    getattr(inv.inventory, bucket).append(item)
     _save_inv(game, pid, inv)
-    return {"op": "gain_item", "player_id": pid, "item": item}
+    return {"op": "gain_item", "player_id": pid, "item": item.model_dump()}
 
 
 def _op_discard_item(game, step, ctx):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     bucket = _item_bucket(step["item_type"])
-    lst = inv["inventory"].get(bucket, [])
+    lst = getattr(inv.inventory, bucket)
     card_id = step.get("card_id")
     if card_id is not None:
-        found = next((x for x in lst if x.get("card_id") == card_id), None)
+        found = next((x for x in lst if x.card_id == card_id), None)
         if found:
             lst.remove(found)
     elif lst:
@@ -436,16 +446,25 @@ def _item_bucket(item_type: str) -> str:
 def _op_gain_condition(game, step, ctx):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    name = step["name"]
-    conds = inv["inventory"].setdefault("conditions", [])
+    code = step.get("code")
+    card_id = step.get("card_id")
+    # Если card_id не задан — тянем карту состояния из колоды по коду.
+    card = None
+    if card_id is None:
+        from apps.game.state import draw_condition
+        card = draw_condition(game, code=code, rng=ctx.get("rng"))
+        if card is not None:
+            card_id = card.id
+    # Имя состояния — из карты (для отображения/проверок), иначе из шага.
+    name = card.name if card is not None else step.get("name", "")
     # Взаимная замена: Благословение и Проклятие гасят друг друга
     opposite = MUTUALLY_EXCLUSIVE.get(name)
     replaced = None
-    if opposite and opposite in conds:
-        conds.remove(opposite)
+    if opposite and inv.inventory.has_condition(opposite):
+        inv.inventory.remove_condition(opposite)
         replaced = opposite
-    if name not in conds:
-        conds.append(name)
+    if not inv.inventory.has_condition(name):
+        inv.inventory.add_condition(name, card_id=card_id)
     _save_inv(game, pid, inv)
     return {"op": "gain_condition", "player_id": pid, "name": name, "replaced": replaced}
 
@@ -454,9 +473,7 @@ def _op_discard_condition(game, step, ctx):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     name = step["name"]
-    conds = inv["inventory"].get("conditions", [])
-    if name in conds:
-        conds.remove(name)
+    inv.inventory.remove_condition(name)
     _save_inv(game, pid, inv)
     return {"op": "discard_condition", "player_id": pid, "name": name}
 
@@ -467,8 +484,8 @@ def _op_move(game, step, ctx):
     to_location = _resolve(step.get("to_location"), ctx)
     if not to_location:
         raise EffectError("Не указана целевая локация для перемещения")
-    old = inv.get("location", "")
-    inv["location"] = to_location
+    old = inv.location
+    inv.location = to_location
     _save_inv(game, pid, inv)
     return {"op": "move", "player_id": pid, "from": old, "to": to_location}
 
@@ -476,7 +493,7 @@ def _op_move(game, step, ctx):
 def _op_delay(game, step, ctx):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    inv["delayed"] = True
+    inv.delayed = True
     _save_inv(game, pid, inv)
     return {"op": "delay", "player_id": pid}
 
@@ -484,7 +501,7 @@ def _op_delay(game, step, ctx):
 def _op_defeat(game, step, ctx):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    inv["defeated"] = True
+    inv.defeated = True
     _save_inv(game, pid, inv)
     return {"op": "defeat", "player_id": pid}
 
@@ -899,13 +916,13 @@ def _op_flip_self(game, step, ctx):
         return {"op": "flip_self", "flipped": False}
     inv = _inv(game, int(pid))
     for bucket in ("assets", "spells", "artifacts", "conditions"):
-        for item in inv["inventory"].get(bucket, []):
-            if item.get("card_id") == card_id:
-                item["side"] = 1 - int(item.get("side", 0))
+        for item in getattr(inv.inventory, bucket):
+            if item.card_id == card_id:
+                item.side = 1 - int(item.side)
                 _save_inv(game, int(pid), inv)
-                result = {"op": "flip_self", "flipped": True, "side": item["side"]}
+                result = {"op": "flip_self", "flipped": True, "side": item.side}
                 if step.get("apply_back"):
-                    result["back_log"] = _apply_back_side(game, card_id, item["side"], ctx)
+                    result["back_log"] = _apply_back_side(game, card_id, item.side, ctx)
                 return result
     return {"op": "flip_self", "flipped": False}
 
@@ -1009,11 +1026,12 @@ def _op_optional(game, step, ctx):
     # Проверка цены: если не хватает — не предлагаем
     cost = step.get("cost") or {}
     if cost:
-        inv_inv = inv.get("inventory", {})
-        for key in ("clues", "focus", "resources"):
-            if key in cost and inv_inv.get(key, 0) < int(cost[key]):
-                return {"op": "optional", "pending": False,
-                        "skipped": f"недостаточно {key}"}
+        if "clues" in cost and inv.inventory.clue_count() < int(cost["clues"]):
+            return {"op": "optional", "pending": False,
+                    "skipped": "недостаточно clues"}
+        if "focus" in cost and inv.inventory.focus_count() < int(cost["focus"]):
+            return {"op": "optional", "pending": False,
+                    "skipped": "недостаточно focus"}
 
     if reactions.get_pending(game) is not None:
         return {"op": "optional", "pending": False,
@@ -1111,46 +1129,46 @@ def evaluate_condition(
     inv = _inv(game, pid)
 
     if ctype == "has_condition":
-        return condition["name"] in inv["inventory"].get("conditions", [])
+        return inv.inventory.has_condition(condition["name"])
     if ctype == "has_item":
         bucket = _item_bucket(condition["item_type"])
         card_id = condition.get("card_id")
-        items = inv["inventory"].get(bucket, [])
+        items = getattr(inv.inventory, bucket)
         if card_id is None:
             return bool(items)
-        return any(x.get("card_id") == card_id for x in items)
+        return any(x.card_id == card_id for x in items)
     if ctype == "clues_at_least":
-        return inv["inventory"].get("clues", 0) >= int(condition["amount"])
+        return inv.inventory.clue_count() >= int(condition["amount"])
     if ctype == "in_location":
         loc = _resolve(condition.get("location"), ctx)
-        return inv.get("location") == loc
+        return inv.location == loc
     if ctype == "in_neighbor_location":
         from apps.game import paths
         loc = _resolve(condition.get("location"), ctx)
-        here = inv.get("location")
+        here = inv.location
         return bool(loc) and paths.are_neighbors(here, loc)
     if ctype == "health_below":
-        return inv["health"] < int(condition["amount"])
+        return inv.health < int(condition["amount"])
     if ctype == "sanity_below":
-        return inv["sanity"] < int(condition["amount"])
+        return inv.sanity < int(condition["amount"])
     if ctype == "skill_at_least":
         return effective_skill(inv, condition["skill"]) >= int(condition["amount"])
     if ctype == "no_condition":
-        return condition["name"] not in inv["inventory"].get("conditions", [])
+        return not inv.inventory.has_condition(condition["name"])
     if ctype == "has_any_condition":
         names = condition.get("names", [])
-        conds = inv["inventory"].get("conditions", [])
+        conds = inv.inventory.condition_names()
         return any(n in conds for n in names)
     if ctype == "location_has_gate":
-        loc = _resolve(condition.get("location"), ctx) or inv.get("location")
+        loc = _resolve(condition.get("location"), ctx) or inv.location
         gates = (game.state or {}).get("gates", [])
         return any(g.get("location") == loc for g in gates)
     if ctype == "location_has_clue":
-        loc = _resolve(condition.get("location"), ctx) or inv.get("location")
+        loc = _resolve(condition.get("location"), ctx) or inv.location
         clues = (game.state or {}).get("clues_on_board", [])
         return any(c.get("location") == loc for c in clues)
     if ctype == "monsters_in_location":
-        loc = _resolve(condition.get("location"), ctx) or inv.get("location")
+        loc = _resolve(condition.get("location"), ctx) or inv.location
         monsters = (game.state or {}).get("monsters", [])
         return any(m.get("location") == loc for m in monsters)
     if ctype == "doom_at_most":

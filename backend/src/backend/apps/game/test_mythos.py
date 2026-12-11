@@ -8,6 +8,7 @@ from django.test import TestCase
 
 from apps.game import mythos
 from apps.game.models import Card, Game, Player
+from apps.game.test_helpers import make_condition_cards, condition_deck
 from apps.users.models import User
 
 
@@ -37,6 +38,10 @@ class MythosTestBase(TestCase):
             },
         }
         self.game.save(update_fields=["state"])
+        # Карты состояний + колода (состояния — это карты с card_id)
+        self.cond_cards = make_condition_cards()
+        self.game.state["condition_deck"] = condition_deck(self.cond_cards)
+        self.game.save(update_fields=["state"])
 
     def _inv(self, location):
         return {
@@ -45,8 +50,8 @@ class MythosTestBase(TestCase):
             "skills": {"Знания": 2, "Общение": 2, "Внимание": 2, "Сила": 3, "Воля": 3},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
             "inventory": {"assets": [], "spells": [], "artifacts": [],
-                          "conditions": [], "tickets": [], "clues": 0,
-                          "focus": 0, "resources": 0},
+                          "conditions": [], "tickets": [], "clues": [],
+                          "focus": []},
             "defeated": False, "delayed": False, "local_actions_used": [],
         }
 
@@ -356,6 +361,7 @@ class ReckoningTests(MythosTestBase):
         self.make_mythos_card("Событие")
         before = inv["health"]
         mythos.resolve_mythos(self.game, rng=random.Random(1))
+        inv = self.state()["investigators"][str(self.player.id)]
         self.assertEqual(inv["health"], before - 1)
 
     def test_asset_reckoning_applies(self):
@@ -366,9 +372,10 @@ class ReckoningTests(MythosTestBase):
         inv = self.state()["investigators"][str(self.player.id)]
         inv["inventory"]["assets"].append({"card_id": asset.id, "side": 0})
         self.make_mythos_card("Событие")
-        before = inv["inventory"]["clues"]
+        before = len(inv["inventory"]["clues"])
         res = mythos.resolve_mythos(self.game, rng=random.Random(1))
-        self.assertEqual(inv["inventory"]["clues"], before + 1)
+        inv = self.state()["investigators"][str(self.player.id)]
+        self.assertEqual(len(inv["inventory"]["clues"]), before + 1)
         self.assertTrue(any(a["source"] == "inventory"
                             for a in res["reckoning"]["applied"]))
 
@@ -433,6 +440,7 @@ class ReckoningMarkupTests(MythosTestBase):
         self.make_mythos_card("Событие")
         before = inv["sanity"]
         mythos.resolve_mythos(self.game, rng=random.Random(1))
+        inv = self.state()["investigators"][str(self.player.id)]
         self.assertEqual(inv["sanity"], before - 1)
 
     def test_3606_deep_one_no_loss_elsewhere(self):
@@ -453,6 +461,7 @@ class ReckoningMarkupTests(MythosTestBase):
         self.make_mythos_card("Событие")
         before = inv["health"]
         mythos.resolve_mythos(self.game, rng=random.Random(1))
+        inv = self.state()["investigators"][str(self.player.id)]
         self.assertEqual(inv["health"], before - 1)
 
     def test_3618_shoggoth_heals(self):
@@ -467,10 +476,11 @@ class ReckoningMarkupTests(MythosTestBase):
         card = self.make_card("Ведьма", "Монстр", self._load_effect(3625))
         self._monster(card)
         inv = self.state()["investigators"][str(self.player.id)]
-        inv["inventory"]["conditions"].append("Проклятие")
+        inv["inventory"]["conditions"].append({"card_id": self.cond_cards["Проклятие"].id, "name": "Проклятие", "side": 0})
         self.make_mythos_card("Событие")
         before = inv["health"]
         mythos.resolve_mythos(self.game, rng=random.Random(1))
+        inv = self.state()["investigators"][str(self.player.id)]
         self.assertEqual(inv["health"], before - 1)
 
     def test_3625_witch_ignores_uncursed(self):

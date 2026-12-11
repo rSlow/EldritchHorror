@@ -25,7 +25,8 @@ from typing import Any
 from apps.game import phases
 from apps.game.dice import roll_check
 from apps.game.models import Card, Game
-from apps.game.state import effective_skill, get_investigator_state
+from apps.game.state import effective_skill
+from apps.game.state_models import InvestigatorState
 
 # Идентификаторы действий (совпадают с тем, что пишется в actions_done)
 ACTION_REST = "rest"
@@ -57,23 +58,23 @@ class ActionError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _inv(game: Game, player_id: int) -> dict[str, Any]:
-    """Состояние сыщика или ошибка, если его нет."""
-    inv = get_investigator_state(game, player_id)
+def _inv(game: Game, player_id: int) -> InvestigatorState:
+    """Состояние сыщика (модель) или ошибка, если его нет."""
+    from apps.game.state import get_investigator
+
+    inv = get_investigator(game, player_id)
     if inv is None:
         raise ActionError("Сыщик не найден в партии")
-    if inv.get("defeated"):
+    if inv.defeated:
         raise ActionError("Сыщик выбыл из игры")
     return inv
 
 
-def _save_inv(game: Game, player_id: int, inv: dict[str, Any]) -> None:
-    """Записывает состояние сыщика обратно в game.state (без сохранения)."""
-    state = dict(game.state or {})
-    investigators = dict(state.get("investigators", {}))
-    investigators[str(player_id)] = inv
-    state["investigators"] = investigators
-    game.state = state
+def _save_inv(game: Game, player_id: int, inv: InvestigatorState) -> None:
+    """Записывает модель состояния сыщика обратно в game.state."""
+    from apps.game.state import save_investigator
+
+    save_investigator(game, player_id, inv)
 
 
 def _clamp(value: int, low: int, high: int) -> int:
@@ -87,14 +88,15 @@ def _effect_discards_self(res: dict[str, Any]) -> bool:
 
 def _remove_from_inventory(game: Game, player_id: int, card_id: int) -> None:
     """Убирает карту из инвентаря сыщика (по card_id) во всех корзинах."""
-    inv = get_investigator_state(game, player_id)
+    from apps.game.state import get_investigator
+
+    inv = get_investigator(game, player_id)
     if inv is None:
         return
-    inventory = inv.get("inventory", {})
     for bucket in ("assets", "spells", "artifacts", "conditions"):
-        lst = inventory.get(bucket, [])
+        lst = getattr(inv.inventory, bucket)
         for i, item in enumerate(lst):
-            if isinstance(item, dict) and item.get("card_id") == card_id:
+            if item.card_id == card_id:
                 lst.pop(i)
                 break
     _save_inv(game, player_id, inv)
@@ -124,20 +126,19 @@ def do_rest(
     result: dict[str, Any] = {"action": ACTION_REST}
 
     # Восстановление: +1 здоровье и +1 рассудок, не выше максимума
-    before_h, before_s = inv["health"], inv["sanity"]
-    inv["health"] = _clamp(inv["health"] + 1, 0, inv["max_health"])
-    inv["sanity"] = _clamp(inv["sanity"] + 1, 0, inv["max_sanity"])
-    result["health_restored"] = inv["health"] - before_h
-    result["sanity_restored"] = inv["sanity"] - before_s
+    before_h, before_s = inv.health, inv.sanity
+    inv.health = _clamp(inv.health + 1, 0, inv.max_health)
+    inv.sanity = _clamp(inv.sanity + 1, 0, inv.max_sanity)
+    result["health_restored"] = inv.health - before_h
+    result["sanity_restored"] = inv.sanity - before_s
 
     # Вход в Мир грёз
     if enter_dreamlands:
-        inv_inv = inv["inventory"]
         if spend_clue:
-            if inv_inv.get("clues", 0) < 1:
+            if inv.inventory.clue_count() < 1:
                 raise ActionError("Нет улики для входа в Мир грёз")
-            inv_inv["clues"] -= 1
-            inv["location"] = "Зачарованный лес"
+            inv.inventory.spend_clues(1)
+            inv.location = "Зачарованный лес"
             result["dreamlands"] = "clue"
         else:
             check = roll_check(
@@ -151,7 +152,7 @@ def do_rest(
                 "passed": check.passed,
             }
             if check.passed:
-                inv["location"] = "Зачарованный лес"
+                inv.location = "Зачарованный лес"
                 result["dreamlands"] = "check_passed"
             else:
                 result["dreamlands"] = "check_failed"
@@ -163,7 +164,7 @@ def do_rest(
     from apps.game import effect_hooks, reactions
 
     rest_effects = effect_hooks.apply_inventory_trigger(
-        game, player_id, "on_rest", ctx={"location": inv.get("location", "")},
+        game, player_id, "on_rest", ctx={"location": inv.location},
         loss_guard=reactions.make_loss_guard(game),
     )
     if rest_effects["applied"] or rest_effects["errors"]:
@@ -198,7 +199,7 @@ def do_acquire(
     buy_card_ids = buy_card_ids or []
 
     # Проверка: город без монстров
-    location = inv.get("location", "")
+    location = inv.location
     if not _is_city(location):
         raise ActionError("Приобретать активы можно только в городе")
     if _monsters_in_location(game, location):
@@ -211,8 +212,7 @@ def do_acquire(
     # Банковская ссуда: +2 успеха, но состояние «Долг»
     loan_taken = False
     if take_loan:
-        conditions = inv["inventory"].get("conditions", [])
-        if "Долг" in conditions:
+        if inv.inventory.has_condition("Долг"):
             raise ActionError("Уже есть «Долг» — ссуду взять нельзя")
         money += 2
         loan_taken = True
@@ -229,12 +229,18 @@ def do_acquire(
             raise ActionError("Недостаточно средств для покупки")
         spent += price
         purchased.append({"card_id": card.id, "name": card.name, "cost": price})
-        inv["inventory"].setdefault("assets", []).append(
-            {"card_id": card.id, "name": card.name, "side": 0}
+        from apps.game.state_models import CardItem
+        inv.inventory.assets.append(
+            CardItem(card_id=card.id, name=card.name, side=0)
         )
 
     if loan_taken:
-        inv["inventory"].setdefault("conditions", []).append("Долг")
+        # «Долг» — карта состояния; тянем из колоды состояний по коду.
+        from apps.game.state import draw_condition
+        debt = draw_condition(game, code="debt", rng=rng)
+        inv.inventory.add_condition(
+            "Долг", card_id=debt.id if debt else None
+        )
 
     _save_inv(game, player_id, inv)
 
@@ -317,12 +323,14 @@ def do_trade(
     if player_id == to_player_id:
         raise ActionError("Нельзя обмениваться с самим собой")
 
+    from apps.game.state import get_investigator
+
     from_inv = _inv(game, player_id)
-    to_inv = get_investigator_state(game, to_player_id)
+    to_inv = get_investigator(game, to_player_id)
     if to_inv is None:
         raise ActionError("Получатель не найден в партии")
 
-    if from_inv.get("location") != to_inv.get("location"):
+    if from_inv.location != to_inv.location:
         raise ActionError("Обмен возможен только в одной локации")
 
     if not items:
@@ -337,51 +345,53 @@ def do_trade(
 
 
 def _transfer_item(
-    from_inv: dict[str, Any],
-    to_inv: dict[str, Any],
+    from_inv: InvestigatorState,
+    to_inv: InvestigatorState,
     item: dict[str, Any],
     allow_restricted: bool,
 ) -> None:
-    """Переносит один предмет из инвентаря в инвентарь."""
+    """Переносит один предмет из инвентаря в инвентарь (модели)."""
     itype = item.get("type")
     value = item.get("value")
-    src = from_inv["inventory"]
-    dst = to_inv["inventory"]
+    src = from_inv.inventory
+    dst = to_inv.inventory
 
     if itype in ("asset", "spell", "artifact", "condition"):
         bucket = {"asset": "assets", "spell": "spells",
                   "artifact": "artifacts", "condition": "conditions"}[itype]
         if bucket not in TRADEABLE_DEFAULT and not allow_restricted:
             raise ActionError(f"Передача «{itype}» требует особого свойства")
-        lst = src.get(bucket, [])
-        found = next((x for x in lst if x.get("card_id") == value), None)
+        lst = getattr(src, bucket)
+        found = next((x for x in lst if x.card_id == value), None)
         if not found:
             raise ActionError(f"Предмет {value} не найден у сыщика")
         lst.remove(found)
-        dst.setdefault(bucket, []).append(found)
+        getattr(dst, bucket).append(found)
 
     elif itype == "ticket":
         if "tickets" not in TRADEABLE_DEFAULT and not allow_restricted:
             raise ActionError("Передача билетов запрещена")
-        tickets = src.get("tickets", [])
-        if value not in tickets:
+        found = next((t for t in src.tickets if t.transport == value), None)
+        if found is None:
             raise ActionError("Такого билета нет")
-        tickets.remove(value)
-        dst.setdefault("tickets", []).append(value)
+        src.tickets.remove(found)
+        dst.tickets.append(found)
 
     elif itype == "clue":
         amount = int(value or 0)
-        if amount <= 0 or src.get("clues", 0) < amount:
+        if amount <= 0 or src.clue_count() < amount:
             raise ActionError("Недостаточно улик")
-        src["clues"] -= amount
-        dst["clues"] = dst.get("clues", 0) + amount
+        moved = src.clues[:amount]
+        del src.clues[:amount]
+        dst.clues.extend(moved)
 
-    elif itype in ("focus", "resources"):
+    elif itype == "focus":
         amount = int(value or 0)
-        if amount <= 0 or src.get(itype, 0) < amount:
-            raise ActionError(f"Недостаточно «{itype}»")
-        src[itype] -= amount
-        dst[itype] = dst.get(itype, 0) + amount
+        if amount <= 0 or src.focus_count() < amount:
+            raise ActionError("Недостаточно собранности")
+        moved = src.focus[:amount]
+        del src.focus[:amount]
+        dst.focus.extend(moved)
 
     else:
         raise ActionError(f"Неизвестный тип предмета: {itype}")
@@ -421,7 +431,7 @@ def do_travel(
     if not to_location:
         raise ActionError("Не указана целевая локация")
 
-    old = inv.get("location", "")
+    old = inv.location
     if old == to_location:
         raise ActionError("Вы уже в этой локации")
 
@@ -444,10 +454,10 @@ def do_travel(
             raise ActionError(
                 f"Путь типа «{ptype}» нельзя пройти по билету «{ticket}»"
             )
-        tickets = inv["inventory"].get("tickets", [])
-        if ticket not in tickets:
+        found = next((t for t in inv.inventory.tickets if t.transport == ticket), None)
+        if found is None:
             raise ActionError("Нет такого билета")
-        tickets.remove(ticket)
+        inv.inventory.tickets.remove(found)
     else:
         # Без билета — только тропа или местный путь
         if ptype not in (paths.PATH_PATH, paths.PATH_LOCAL):
@@ -455,7 +465,7 @@ def do_travel(
                 "Для этого пути нужен билет (поезд/корабль)"
             )
 
-    inv["location"] = to_location
+    inv.location = to_location
     _save_inv(game, player_id, inv)
     return {
         "action": ACTION_TRAVEL,
@@ -485,12 +495,12 @@ def do_local_move(
     from apps.game import paths
 
     inv = _inv(game, player_id)
-    if inv.get("delayed"):
+    if inv.delayed:
         raise ActionError("Задержанный сыщик не может перемещаться")
     if not to_location:
         raise ActionError("Не указана целевая локация")
 
-    old = inv.get("location", "")
+    old = inv.location
     if old == to_location:
         raise ActionError("Вы уже в этой локации")
 
@@ -504,12 +514,12 @@ def do_local_move(
     if ptype != paths.PATH_LOCAL:
         raise ActionError("Локации не связаны местным путём")
 
-    if inv.get("local_paths_used"):
+    if inv.local_paths_used:
         raise ActionError("Перемещение по местному пути уже использовано "
                           "в этом раунде")
 
-    inv["location"] = to_location
-    inv["local_paths_used"] = True
+    inv.location = to_location
+    inv.local_paths_used = True
     _save_inv(game, player_id, inv)
     return {
         "action": "local_move",
@@ -580,11 +590,11 @@ def do_special(
             "Особое действие этого компонента уже выполнено в этом раунде"
         )
 
-    side = int(item.get("side", 0) or 0)
+    side = int(item.side)
 
     from apps.game import effect_hooks, reactions
 
-    ctx: dict[str, Any] = {"location": inv.get("location", "")}
+    ctx: dict[str, Any] = {"location": inv.location}
     if monster_token_id is not None:
         ctx["monster_token_id"] = monster_token_id
     if choice is not None:
@@ -624,12 +634,11 @@ def do_special(
     }
 
 
-def _find_inventory_item(inv: dict[str, Any], card_id: int) -> dict[str, Any] | None:
-    """Ищет предмет в инвентаре сыщика по card_id (во всех корзинах)."""
-    inventory = inv.get("inventory", {})
+def _find_inventory_item(inv: InvestigatorState, card_id: int):
+    """Ищет предмет (CardItem) в инвентаре сыщика по card_id."""
     for bucket in ("assets", "spells", "artifacts", "conditions"):
-        for item in inventory.get(bucket, []):
-            if isinstance(item, dict) and item.get("card_id") == card_id:
+        for item in getattr(inv.inventory, bucket):
+            if item.card_id == card_id:
                 return item
     return None
 
@@ -657,18 +666,16 @@ def do_local(
     — валидация и отметка использования.
     """
     inv = _inv(game, player_id)
-    current = inv.get("location", "")
+    current = inv.location
     target = location or current
 
     if target != current:
         raise ActionError("Местное действие доступно только в своей локации")
 
-    used = list(inv.get("local_actions_used", []))
-    if target in used:
+    if target in inv.local_actions_used:
         raise ActionError("Местное действие этой локации уже использовано в этом раунде")
 
-    used.append(target)
-    inv["local_actions_used"] = used
+    inv.local_actions_used.append(target)
     _save_inv(game, player_id, inv)
 
     return {

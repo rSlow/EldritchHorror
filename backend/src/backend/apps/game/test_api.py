@@ -43,8 +43,8 @@ class ApiTestBase(TestCase):
             "skills": {"Знания": 2, "Общение": 3, "Внимание": 2, "Сила": 3, "Воля": 3},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
             "inventory": {"assets": [], "spells": [], "artifacts": [],
-                          "conditions": [], "tickets": ["train"], "clues": 2,
-                          "focus": 0, "resources": 0},
+                          "conditions": [], "tickets": [{"transport": "train"}], "clues": [{"location": ""}]*2,
+                          "focus": []},
             "defeated": False, "delayed": False, "local_actions_used": [],
         }
 

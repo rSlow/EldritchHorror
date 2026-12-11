@@ -31,6 +31,7 @@ from typing import Any
 
 from apps.game import effect_hooks
 from apps.game.models import Card, Game
+from apps.game.state_models import Monster
 
 # Знаки (символы) круга знамений. Порядок — по часовой стрелке.
 # Жетон знамений двигается по кругу; у врат тоже есть знак.
@@ -57,6 +58,16 @@ def _state(game: Game) -> dict[str, Any]:
 
 def _save_state(game: Game, state: dict[str, Any]) -> None:
     game.state = state
+
+
+def _load_monsters(state: dict[str, Any]) -> list[Monster]:
+    """Монстры из state как модели."""
+    return [Monster.model_validate(m) for m in state.get("monsters", [])]
+
+
+def _dump_monsters(monsters: list[Monster]) -> list[dict[str, Any]]:
+    """Монстры-модели → список dict для записи в state."""
+    return [m.model_dump() for m in monsters]
 
 
 def _world(game: Game) -> dict[str, dict[str, Any]]:
@@ -158,8 +169,8 @@ def advance_omen(game: Game, steps: int = 1) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _next_token_id(monsters: list[dict[str, Any]]) -> int:
-    return max([m.get("token_id", 0) for m in monsters], default=0) + 1
+def _next_token_id(monsters: list[Monster]) -> int:
+    return max([m.token_id for m in monsters], default=0) + 1
 
 
 def open_gate(
@@ -190,10 +201,10 @@ def open_gate(
     state["gates"] = gates
 
     # С вратами приходит монстр
-    monsters = list(state.get("monsters", []))
+    monsters = _load_monsters(state)
     token_id = _next_token_id(monsters)
     monsters.append(_make_monster(game, token_id, location, rng=rng))
-    state["monsters"] = monsters
+    state["monsters"] = _dump_monsters(monsters)
     _save_state(game, state)
 
     return {
@@ -236,7 +247,7 @@ def _make_monster(
     location: str,
     *,
     rng: random.Random | None = None,
-) -> dict[str, Any]:
+) -> Monster:
     """Создаёт монстра на поле, вытягивая карту из колоды обычных монстров.
 
     Берёт card_id, имя и стойкость (meta.Стойкость) из карты. Проверки
@@ -246,33 +257,17 @@ def _make_monster(
     """
     card = _draw_monster_card(game, rng=rng)
     if card is None:
-        return {
-            "token_id": token_id,
-            "card_id": None,
-            "name": "Монстр",
-            "location": location,
-            "toughness": 1,
-            "current_health": 0,
-            "horror": None,
-            "damage": None,
-            "epic": False,
-            "abilities": [],
-        }
+        return Monster(token_id=token_id, name="Монстр", location=location)
     meta = (card.data or {}).get("meta", {}) or {}
     from apps.game.state import parse_toughness
     toughness = parse_toughness(meta.get("Стойкость", "1"), game)
-    return {
-        "token_id": token_id,
-        "card_id": card.id,
-        "name": card.name,
-        "location": location,
-        "toughness": toughness,
-        "current_health": 0,
-        "horror": None,
-        "damage": None,
-        "epic": False,
-        "abilities": [],
-    }
+    return Monster(
+        token_id=token_id,
+        card_id=card.id,
+        name=card.name,
+        location=location,
+        toughness=toughness,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -289,13 +284,13 @@ def monster_surge(game: Game, *, rng: random.Random | None = None) -> dict[str, 
     symbol = omen_symbol(game)
     gates = [g for g in state.get("gates", []) if g.get("symbol") == symbol]
 
-    monsters = list(state.get("monsters", []))
+    monsters = _load_monsters(state)
     spawned: list[int] = []
     for gate in gates:
         token_id = _next_token_id(monsters)
         monsters.append(_make_monster(game, token_id, gate.get("location", ""), rng=rng))
         spawned.append(token_id)
-    state["monsters"] = monsters
+    state["monsters"] = _dump_monsters(monsters)
     _save_state(game, state)
 
     return {"symbol": symbol, "spawned": spawned}

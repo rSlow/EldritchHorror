@@ -21,7 +21,6 @@ from typing import Any
 
 from apps.game import effects
 from apps.game.models import Card, Game
-from apps.game.state import get_investigator_state
 
 # Инвентарные «корзины», в которых могут лежать карты с эффектами
 INVENTORY_BUCKETS = ("assets", "spells", "artifacts", "conditions")
@@ -91,7 +90,9 @@ def apply_inventory_trigger(
 
     Возвращает {"applied": [card_id, ...], "log": [...], "errors": [...]}.
     """
-    inv = get_investigator_state(game, player_id)
+    from apps.game.state import get_investigator
+
+    inv = get_investigator(game, player_id)
     if inv is None:
         return {"applied": [], "log": [], "errors": []}
 
@@ -99,20 +100,15 @@ def apply_inventory_trigger(
     log: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
 
-    inventory = inv.get("inventory", {})
     for bucket in INVENTORY_BUCKETS:
-        for item in list(inventory.get(bucket, [])):
-            # Состояния могут храниться строкой (legacy) — пропускаем их,
-            # пока формат не унифицирован (см. docs/backlog.md).
-            if not isinstance(item, dict):
-                continue
-            card_id = item.get("card_id")
+        for item in list(getattr(inv.inventory, bucket)):
+            card_id = item.card_id
             if card_id is None:
                 continue
             card = Card.objects.filter(id=card_id).first()
             if not card or not card.effect:
                 continue
-            side = int(item.get("side", 0) or 0)
+            side = int(item.side)
             if _trigger_of(card.effect, side) != trigger:
                 continue
             res = apply_card_effect(

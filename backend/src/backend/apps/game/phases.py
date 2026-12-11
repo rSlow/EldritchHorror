@@ -25,6 +25,7 @@ from __future__ import annotations
 from typing import Any
 
 from apps.game.models import Game, Player
+from apps.game.state_models import TurnState
 
 # Фазы раунда в порядке прохождения
 PHASE_ACTION = "action"
@@ -96,24 +97,19 @@ def _next_unpassed(
 # ---------------------------------------------------------------------------
 
 
-def get_turn_state(game: Game) -> dict[str, Any]:
-    """Возвращает блок state["turn"] (создаёт дефолт, если нет)."""
+def get_turn_state(game: Game) -> TurnState:
+    """Возвращает блок state["turn"] как модель (дефолт, если нет)."""
     state = game.state or {}
-    turn = state.get("turn")
-    if not turn:
-        turn = {
-            "phase": PHASE_ACTION,
-            "active_player_id": None,
-            "actions_done": [],
-            "passed": [],
-        }
-    return turn
+    raw = state.get("turn")
+    if not raw:
+        return TurnState(phase=PHASE_ACTION)
+    return TurnState.model_validate(raw)
 
 
-def _save_turn_state(game: Game, turn: dict[str, Any]) -> None:
+def _save_turn_state(game: Game, turn: TurnState) -> None:
     """Записывает блок turn обратно в game.state (без сохранения в БД)."""
     state = dict(game.state or {})
-    state["turn"] = turn
+    state["turn"] = turn.model_dump()
     game.state = state
 
 
@@ -124,12 +120,7 @@ def init_turn(game: Game) -> dict[str, Any]:
     """
     order = turn_order(game)
     first_id = order[0].id if order else None
-    turn = {
-        "phase": PHASE_ACTION,
-        "active_player_id": first_id,
-        "actions_done": [],
-        "passed": [],
-    }
+    turn = TurnState(phase=PHASE_ACTION, active_player_id=first_id)
     _save_turn_state(game, turn)
     game.current_phase = PHASE_ACTION
     return turn
@@ -152,19 +143,17 @@ def register_action(game: Game, player_id: int, action: str) -> dict[str, Any]:
     advance_turn (после 2 действий или явного «пас»).
     """
     turn = get_turn_state(game)
-    if turn["phase"] != PHASE_ACTION:
+    if turn.phase != PHASE_ACTION:
         raise PhaseError("Сейчас не фаза действий")
-    if turn["active_player_id"] != player_id:
+    if turn.active_player_id != player_id:
         raise PhaseError("Сейчас не ваш ход")
 
-    done = list(turn.get("actions_done", []))
-    if action in done:
+    if action in turn.actions_done:
         raise PhaseError("Это действие уже выполнено в этом раунде")
-    if len(done) >= MAX_ACTIONS_PER_TURN:
+    if len(turn.actions_done) >= MAX_ACTIONS_PER_TURN:
         raise PhaseError("За ход можно выполнить не больше двух действий")
 
-    done.append(action)
-    turn["actions_done"] = done
+    turn.actions_done.append(action)
     _save_turn_state(game, turn)
     return turn
 
@@ -172,7 +161,7 @@ def register_action(game: Game, player_id: int, action: str) -> dict[str, Any]:
 def actions_left(game: Game) -> int:
     """Сколько действий осталось у активного игрока (0..2)."""
     turn = get_turn_state(game)
-    return max(0, MAX_ACTIONS_PER_TURN - len(turn.get("actions_done", [])))
+    return max(0, MAX_ACTIONS_PER_TURN - len(turn.actions_done))
 
 
 # ---------------------------------------------------------------------------
@@ -187,27 +176,25 @@ def advance_turn(game: Game) -> dict[str, Any]:
     Возвращает обновлённый turn.
     """
     turn = get_turn_state(game)
-    active = turn.get("active_player_id")
+    active = turn.active_player_id
     if active is None:
         raise PhaseError("Нет активного игрока")
 
-    passed = list(turn.get("passed", []))
-    if active not in passed:
-        passed.append(active)
-    turn["passed"] = passed
-    turn["actions_done"] = []
+    if active not in turn.passed:
+        turn.passed.append(active)
+    turn.actions_done = []
 
     order = turn_order(game)
     all_ids = [p.id for p in order]
-    remaining = [pid for pid in all_ids if pid not in passed]
+    remaining = [pid for pid in all_ids if pid not in turn.passed]
 
     if not remaining:
         # Все прошли — следующая фаза
         return advance_phase(game)
 
     # Следующий непрошедший по порядку после текущего
-    nxt = _next_unpassed(order, active, passed)
-    turn["active_player_id"] = nxt.id if nxt else remaining[0]
+    nxt = _next_unpassed(order, active, turn.passed)
+    turn.active_player_id = nxt.id if nxt else remaining[0]
     _save_turn_state(game, turn)
     return turn
 
@@ -215,16 +202,16 @@ def advance_turn(game: Game) -> dict[str, Any]:
 def advance_phase(game: Game) -> dict[str, Any]:
     """Переходит к следующей фазе (или к новому раунду после Мифа)."""
     turn = get_turn_state(game)
-    current = turn.get("phase", PHASE_ACTION)
+    current = turn.phase or PHASE_ACTION
     idx = PHASE_ORDER.index(current) if current in PHASE_ORDER else 0
 
     if idx + 1 < len(PHASE_ORDER):
         new_phase = PHASE_ORDER[idx + 1]
-        turn["phase"] = new_phase
-        turn["passed"] = []
-        turn["actions_done"] = []
+        turn.phase = new_phase
+        turn.passed = []
+        turn.actions_done = []
         order = turn_order(game)
-        turn["active_player_id"] = order[0].id if order else None
+        turn.active_player_id = order[0].id if order else None
         _save_turn_state(game, turn)
         game.current_phase = new_phase
         return turn
@@ -260,12 +247,10 @@ def next_round(game: Game) -> dict[str, Any]:
     game.current_round = (game.current_round or 0) + 1
     _reset_round_flags(game)
     order = turn_order(game)
-    turn = {
-        "phase": PHASE_ACTION,
-        "active_player_id": order[0].id if order else None,
-        "actions_done": [],
-        "passed": [],
-    }
+    turn = TurnState(
+        phase=PHASE_ACTION,
+        active_player_id=order[0].id if order else None,
+    )
     _save_turn_state(game, turn)
     game.current_phase = PHASE_ACTION
     return turn

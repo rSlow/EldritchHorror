@@ -50,8 +50,8 @@ class EncounterTestBase(TestCase):
             "skills": {"Знания": 2, "Общение": 2, "Внимание": 2, "Сила": 3, "Воля": 3},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
             "inventory": {"assets": [], "spells": [], "artifacts": [],
-                          "conditions": [], "tickets": [], "clues": 0,
-                          "focus": 0, "resources": 0},
+                          "conditions": [], "tickets": [], "clues": [],
+                          "focus": []},
             "defeated": False, "delayed": False, "local_actions_used": [],
         }
 
@@ -82,7 +82,7 @@ class PendingCombatTests(EncounterTestBase):
         self.add_monster(token_id=1)
         self.add_monster(token_id=2, epic=True)
         order = encounters.pending_combat(self.game, self.player.id)
-        self.assertEqual([m["token_id"] for m in order], [1, 2])
+        self.assertEqual([m.token_id for m in order], [1, 2])
 
     def test_monsters_other_location_ignored(self):
         self.add_monster(token_id=1, location="Лондон")
@@ -374,7 +374,7 @@ class ResolveEncounterTests(EncounterTestBase):
         card = self._make_contact(9001, effect=effect)
         self._set_deck("america", [card.id])
         encounters.resolve_encounter(self.game, self.player.id, "america")
-        self.assertEqual(self.inv()["inventory"]["clues"], 1)
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 1)
 
     def test_ignores_other_trigger(self):
         # Эффект с другим триггером не применяется
@@ -383,7 +383,7 @@ class ResolveEncounterTests(EncounterTestBase):
         card = self._make_contact(9001, effect=effect)
         self._set_deck("america", [card.id])
         encounters.resolve_encounter(self.game, self.player.id, "america")
-        self.assertEqual(self.inv()["inventory"]["clues"], 0)
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 0)
 
     def test_zone_text_selected(self):
         zones = [

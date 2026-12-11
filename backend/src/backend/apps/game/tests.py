@@ -57,8 +57,8 @@ class ActionPhaseTests(PhasesTestBase):
 
     def test_init_turn_sets_lead_active(self):
         turn = phases.get_turn_state(self.game)
-        self.assertEqual(turn["phase"], phases.PHASE_ACTION)
-        self.assertEqual(turn["active_player_id"], self.players[0].id)
+        self.assertEqual(turn.phase, phases.PHASE_ACTION)
+        self.assertEqual(turn.active_player_id, self.players[0].id)
 
     def test_register_two_different_actions(self):
         pid = self.players[0].id
@@ -92,23 +92,23 @@ class AdvanceTests(PhasesTestBase):
     def test_advance_turn_passes_to_next(self):
         phases.advance_turn(self.game)
         turn = phases.get_turn_state(self.game)
-        self.assertEqual(turn["active_player_id"], self.players[1].id)
-        self.assertIn(self.players[0].id, turn["passed"])
+        self.assertEqual(turn.active_player_id, self.players[1].id)
+        self.assertIn(self.players[0].id, turn.passed)
 
     def test_all_passed_moves_to_encounter(self):
         for _ in range(3):
             phases.advance_turn(self.game)
         turn = phases.get_turn_state(self.game)
-        self.assertEqual(turn["phase"], phases.PHASE_ENCOUNTER)
-        self.assertEqual(turn["active_player_id"], self.players[0].id)
-        self.assertEqual(turn["passed"], [])
+        self.assertEqual(turn.phase, phases.PHASE_ENCOUNTER)
+        self.assertEqual(turn.active_player_id, self.players[0].id)
+        self.assertEqual(turn.passed, [])
 
     def test_full_round_returns_to_action(self):
         # 3 хода в действиях + 3 в контактах + 3 в мифе = новый раунд
         for _ in range(9):
             phases.advance_turn(self.game)
         turn = phases.get_turn_state(self.game)
-        self.assertEqual(turn["phase"], phases.PHASE_ACTION)
+        self.assertEqual(turn.phase, phases.PHASE_ACTION)
         self.assertEqual(self.game.current_round, 2)
 
 

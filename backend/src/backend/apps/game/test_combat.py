@@ -36,8 +36,8 @@ class CombatTestBase(TestCase):
             "skills": {"Знания": 2, "Общение": 2, "Внимание": 2, "Сила": 3, "Воля": 3},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
             "inventory": {"assets": [], "spells": [], "artifacts": [],
-                          "conditions": [], "tickets": [], "clues": 0,
-                          "focus": 0, "resources": 0},
+                          "conditions": [], "tickets": [], "clues": [],
+                          "focus": []},
             "defeated": False, "delayed": False, "local_actions_used": [],
         }
 
@@ -62,7 +62,7 @@ class OrderTests(CombatTestBase):
         self.add_monster(token_id=1, epic=True)
         self.add_monster(token_id=2, epic=False)
         order = combat.monsters_in_location(self.game, "Аркхэм")
-        self.assertEqual([m["token_id"] for m in order], [2, 1])
+        self.assertEqual([m.token_id for m in order], [2, 1])
 
     def test_only_location(self):
         self.add_monster(token_id=1, location="Лондон")

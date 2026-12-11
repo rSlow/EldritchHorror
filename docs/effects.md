@@ -252,10 +252,22 @@
 | `modify_skill`    | `target`, `skill`, `amount`, `duration?`    | Изменить навык (жетон/эффект)       |
 | `gain_item`       | `target`, `item_type`, `card_id?`, `name?`  | Получить предмет (актив/заклинание/…) |
 | `discard_item`    | `target`, `item_type`, `card_id?`           | Сбросить предмет                    |
-| `gain_condition`  | `target`, `name`                            | Получить состояние                  |
+| `gain_condition`  | `target`, `code?`                           | Получить состояние (из колоды)      |
 | `discard_condition` | `target`, `name`                          | Сбросить состояние                  |
 | `move`            | `target`, `to_location`                     | Переместить сыщика                  |
 | `delay`           | `target`                                    | Задержать (пропуск хода)            |
+
+**Состояния — это карты.** `gain_condition` тянет карту из колоды
+состояний (`state["condition_deck"]`), а не создаёт «из воздуха»:
+
+- `{"op": "gain_condition", "code": "debt"}` — случайная карта «Долг»
+  (по коду типа `meta.code`; названия дублируются между дополнениями,
+  поэтому ищем по коду);
+- `{"op": "gain_condition"}` (без `code`) — случайное состояние из колоды.
+
+Коды состояний — enum `ConditionCode` (`state_models.py`): `debt`,
+`blessing`, `curse`, `dark_pact`, … Имя карты (`CardItem.name`) берётся
+из вытянутой карты и служит для отображения/проверок (`has_condition`).
 | `defeat`          | `target`                                    | Выбывание (смерть/безумие)          |
 
 ### Проверки и ветвления

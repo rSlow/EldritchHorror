@@ -8,6 +8,7 @@ from django.test import TestCase
 
 from apps.game import effects
 from apps.game.models import Game
+from apps.game.test_helpers import make_condition_cards, condition_deck
 from apps.users.models import User
 
 
@@ -25,6 +26,10 @@ class EffectsTestBase(TestCase):
             "doom": 15,
         }
         self.game.save(update_fields=["state"])
+        # Карты состояний + колода (состояния — это карты с card_id)
+        self.cond_cards = make_condition_cards()
+        self.game.state["condition_deck"] = condition_deck(self.cond_cards)
+        self.game.save(update_fields=["state"])
 
     def _inv(self, location):
         return {
@@ -33,8 +38,8 @@ class EffectsTestBase(TestCase):
             "skills": {"Знания": 2, "Общение": 3, "Внимание": 2, "Сила": 2, "Воля": 2},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
             "inventory": {"assets": [], "spells": [], "artifacts": [],
-                          "conditions": [], "tickets": [], "clues": 2,
-                          "focus": 0, "resources": 0},
+                          "conditions": [], "tickets": [], "clues": [{"location": ""}]*2,
+                          "focus": []},
             "defeated": False, "delayed": False,
         }
 
@@ -67,7 +72,7 @@ class GainSpendTests(EffectsTestBase):
     def test_gain_clues(self):
         eff = {"steps": [{"op": "gain", "target": "self", "clues": 2}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 4)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 4)
 
     def test_spend_insufficient_raises(self):
         eff = {"steps": [{"op": "spend", "target": "self", "clues": 5}]}
@@ -77,7 +82,7 @@ class GainSpendTests(EffectsTestBase):
     def test_spend_ok(self):
         eff = {"steps": [{"op": "spend", "target": "self", "clues": 1}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 1)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 1)
 
 
 class SkillItemTests(EffectsTestBase):
@@ -97,9 +102,9 @@ class SkillItemTests(EffectsTestBase):
         self.assertEqual(len(self.inv(1)["inventory"]["assets"]), 0)
 
     def test_gain_condition(self):
-        eff = {"steps": [{"op": "gain_condition", "target": "self", "name": "Долг"}]}
+        eff = {"steps": [{"op": "gain_condition", "target": "self", "code": "debt"}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertIn("Долг", self.inv(1)["inventory"]["conditions"])
+        self.assertIn("Долг", [c["name"] for c in self.inv(1)["inventory"]["conditions"]])
 
 
 class MoveDelayTests(EffectsTestBase):
@@ -123,7 +128,7 @@ class CheckTests(EffectsTestBase):
         rng = random.Random(1)
         effects.apply_effect(self.game, eff, {"player_id": 1, "rng": rng})
         # Проверяем, что сработала одна из веток (не падает)
-        self.assertIn(self.inv(1)["inventory"]["clues"], (2, 3))
+        self.assertIn(len(self.inv(1)["inventory"]["clues"]), (2, 3))
 
     def test_check_by_successes_branch(self):
         eff = {"steps": [{"op": "check_by_successes", "skill": "Знания",
@@ -134,18 +139,18 @@ class CheckTests(EffectsTestBase):
         rng = random.Random(1)
         effects.apply_effect(self.game, eff, {"player_id": 1, "rng": rng})
         # Одна из веток применилась — состояние изменилось
-        self.assertTrue(self.inv(1)["inventory"]["clues"] != 2 or self.inv(1)["sanity"] != 3)
+        self.assertTrue(len(self.inv(1)["inventory"]["clues"]) != 2 or self.inv(1)["sanity"] != 3)
 
 
 class ConditionTests(EffectsTestBase):
     def test_if_has_condition(self):
-        self.inv(1)["inventory"]["conditions"].append("Благословение")
+        self.inv(1)["inventory"]["conditions"].append({"card_id": self.cond_cards["Благословение"].id, "name": "Благословение", "side": 0})
         eff = {"steps": [{"op": "if",
                           "condition": {"type": "has_condition", "name": "Благословение"},
                           "then": [{"op": "discard_condition", "target": "self", "name": "Благословение"}],
                           "else": [{"op": "lose", "target": "self", "health": 2}]}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertNotIn("Благословение", self.inv(1)["inventory"]["conditions"])
+        self.assertNotIn("Благословение", [c["name"] for c in self.inv(1)["inventory"]["conditions"]])
         self.assertEqual(self.inv(1)["health"], 3)
 
     def test_if_else_lose(self):
@@ -301,33 +306,33 @@ class BlessingCurseTests(EffectsTestBase):
         self.assertEqual(effects.success_threshold(self.inv(1)), 5)
 
     def test_threshold_blessed(self):
-        self.inv(1)["inventory"]["conditions"].append("Благословение")
+        self.inv(1)["inventory"]["conditions"].append({"card_id": self.cond_cards["Благословение"].id, "name": "Благословение", "side": 0})
         self.assertEqual(effects.success_threshold(self.inv(1)), 4)
 
     def test_threshold_cursed(self):
-        self.inv(1)["inventory"]["conditions"].append("Проклятие")
+        self.inv(1)["inventory"]["conditions"].append({"card_id": self.cond_cards["Проклятие"].id, "name": "Проклятие", "side": 0})
         self.assertEqual(effects.success_threshold(self.inv(1)), 6)
 
     def test_gain_blessing_replaces_curse(self):
-        self.inv(1)["inventory"]["conditions"].append("Проклятие")
-        eff = {"steps": [{"op": "gain_condition", "target": "self", "name": "Благословение"}]}
+        self.inv(1)["inventory"]["conditions"].append({"card_id": self.cond_cards["Проклятие"].id, "name": "Проклятие", "side": 0})
+        eff = {"steps": [{"op": "gain_condition", "target": "self", "code": "blessing"}]}
         res = effects.apply_effect(self.game, eff, {"player_id": 1})
         conds = self.inv(1)["inventory"]["conditions"]
-        self.assertIn("Благословение", conds)
-        self.assertNotIn("Проклятие", conds)
+        self.assertIn("Благословение", [c["name"] for c in conds])
+        self.assertNotIn("Проклятие", [c["name"] for c in conds])
         self.assertEqual(res["log"][0]["replaced"], "Проклятие")
 
     def test_gain_curse_replaces_blessing(self):
-        self.inv(1)["inventory"]["conditions"].append("Благословение")
-        eff = {"steps": [{"op": "gain_condition", "target": "self", "name": "Проклятие"}]}
+        self.inv(1)["inventory"]["conditions"].append({"card_id": self.cond_cards["Благословение"].id, "name": "Благословение", "side": 0})
+        eff = {"steps": [{"op": "gain_condition", "target": "self", "code": "curse"}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
         conds = self.inv(1)["inventory"]["conditions"]
-        self.assertIn("Проклятие", conds)
-        self.assertNotIn("Благословение", conds)
+        self.assertIn("Проклятие", [c["name"] for c in conds])
+        self.assertNotIn("Благословение", [c["name"] for c in conds])
 
     def test_check_uses_blessing_threshold(self):
         # С Благословением успех на 4. rng, дающий 4, должен пройти.
-        self.inv(1)["inventory"]["conditions"].append("Благословение")
+        self.inv(1)["inventory"]["conditions"].append({"card_id": self.cond_cards["Благословение"].id, "name": "Благословение", "side": 0})
         self.inv(1)["skills"]["Знания"] = 1  # 1 кубик
         eff = {"steps": [{"op": "check", "skill": "Знания",
                           "then": [{"op": "gain", "target": "self", "clues": 1}],
@@ -338,11 +343,11 @@ class BlessingCurseTests(EffectsTestBase):
                 return 4
         effects.apply_effect(self.game, eff, {"player_id": 1, "rng": FixedRng()})
         # С Благословением 4 = успех → ветка then (clues +1)
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
     def test_check_uses_curse_threshold(self):
         # С Проклятием успех только на 6. rng, дающий 5, должен провалить.
-        self.inv(1)["inventory"]["conditions"].append("Проклятие")
+        self.inv(1)["inventory"]["conditions"].append({"card_id": self.cond_cards["Проклятие"].id, "name": "Проклятие", "side": 0})
         self.inv(1)["skills"]["Знания"] = 1
         eff = {"steps": [{"op": "check", "skill": "Знания",
                           "then": [{"op": "gain", "target": "self", "clues": 1}],
@@ -353,7 +358,7 @@ class BlessingCurseTests(EffectsTestBase):
         effects.apply_effect(self.game, eff, {"player_id": 1, "rng": FixedRng()})
         # С Проклятием 5 = промах → ветка else (sanity -1)
         self.assertEqual(self.inv(1)["sanity"], 2)
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 2)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
 
 
 class TwoSidedTests(EffectsTestBase):
@@ -367,7 +372,7 @@ class TwoSidedTests(EffectsTestBase):
                 {"op": "lose", "target": "self", "sanity": 1}]},
         }
         effects.apply_effect(self.game, eff, {"player_id": 1}, side=0)
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
         self.assertEqual(self.inv(1)["sanity"], 3)
 
     def test_apply_back_side(self):
@@ -378,7 +383,7 @@ class TwoSidedTests(EffectsTestBase):
                 {"op": "lose", "target": "self", "sanity": 1}]},
         }
         effects.apply_effect(self.game, eff, {"player_id": 1}, side=1)
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 2)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
         self.assertEqual(self.inv(1)["sanity"], 2)
 
     def test_flat_effect_only_front(self):
@@ -387,7 +392,7 @@ class TwoSidedTests(EffectsTestBase):
         # side=1 для плоского эффекта — ничего не делает
         res = effects.apply_effect(self.game, eff, {"player_id": 1}, side=1)
         self.assertFalse(res["applied"])
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 2)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
 
     def test_flip_self_toggles_side(self):
         # Кладём заклинание в инвентарь
@@ -484,7 +489,7 @@ class RollbackTests(EffectsTestBase):
             self.game, card.effect,
             {"player_id": 1, "source_card_id": card.id}, side=0)
         # Оборот применён (clues +1) и карта перевёрнута
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
         self.assertEqual(self.inv(1)["inventory"]["spells"][0]["side"], 1)
 
     def test_flip_self_without_apply_back_does_not_run_back(self):
@@ -503,7 +508,7 @@ class RollbackTests(EffectsTestBase):
             self.game, card.effect,
             {"player_id": 1, "source_card_id": card.id}, side=0)
         # Оборот НЕ применён, но карта перевёрнута
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 2)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
         self.assertEqual(self.inv(1)["inventory"]["spells"][0]["side"], 1)
 
     def test_dessication_full_rollback(self):
@@ -639,7 +644,7 @@ class RollDieTests(EffectsTestBase):
             {"min": 1, "max": 3, "steps": []},
         ]}]}
         effects.apply_effect(self.game, eff, {"player_id": 1, "rng": FixedDieRng(5)})
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
     def test_roll_die_low_branch(self):
         eff = {"steps": [{"op": "roll_die", "branches": [
@@ -649,7 +654,7 @@ class RollDieTests(EffectsTestBase):
                 {"op": "lose", "target": "self", "sanity": 1}]},
         ]}]}
         effects.apply_effect(self.game, eff, {"player_id": 1, "rng": FixedDieRng(2)})
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 2)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
         self.assertEqual(self.inv(1)["sanity"], 2)
 
     def test_roll_die_no_branches_logs(self):
@@ -668,19 +673,19 @@ class NewConditionTests(EffectsTestBase):
         eff = self._if({"type": "skill_at_least", "skill": "Общение", "amount": 3},
                        [{"op": "gain", "target": "self", "clues": 1}])
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
     def test_skill_at_least_false(self):
         eff = self._if({"type": "skill_at_least", "skill": "Общение", "amount": 5},
                        [{"op": "gain", "target": "self", "clues": 1}])
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 2)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
 
     def test_no_condition(self):
         eff = self._if({"type": "no_condition", "name": "Благословение"},
-                       [{"op": "gain_condition", "target": "self", "name": "Благословение"}])
+                       [{"op": "gain_condition", "target": "self", "code": "blessing"}])
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertIn("Благословение", self.inv(1)["inventory"]["conditions"])
+        self.assertIn("Благословение", [c["name"] for c in self.inv(1)["inventory"]["conditions"]])
 
     def test_location_has_clue(self):
         self.game.state["clues_on_board"] = [{"location": "Аркхэм"}]
@@ -688,7 +693,7 @@ class NewConditionTests(EffectsTestBase):
         eff = self._if({"type": "location_has_clue"},
                        [{"op": "gain", "target": "self", "clues": 1}])
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
     def test_location_has_gate(self):
         self.game.state["gates"] = [{"location": "Аркхэм"}]
@@ -696,7 +701,7 @@ class NewConditionTests(EffectsTestBase):
         eff = self._if({"type": "location_has_gate"},
                        [{"op": "gain", "target": "self", "clues": 1}])
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
     def test_monsters_in_location(self):
         self.game.state["monsters"] = [{"token_id": 1, "location": "Аркхэм"}]
@@ -704,20 +709,20 @@ class NewConditionTests(EffectsTestBase):
         eff = self._if({"type": "monsters_in_location"},
                        [{"op": "gain", "target": "self", "clues": 1}])
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
     def test_doom_at_most(self):
         eff = self._if({"type": "doom_at_most", "amount": 15},
                        [{"op": "gain", "target": "self", "clues": 1}])
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
     def test_round_at_least(self):
         self.game.current_round = 3
         eff = self._if({"type": "round_at_least", "amount": 2},
                        [{"op": "gain", "target": "self", "clues": 1}])
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
 
 class GrantActionTests(EffectsTestBase):
@@ -806,7 +811,7 @@ class RollDieBoundTests(EffectsTestBase):
         rng = random.Random()
         rng.randint = lambda a, b: 1
         effects.apply_effect(self.game, eff, {"player_id": 1, "rng": rng})
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 3)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
     def test_roll_die_half_bound_miss(self):
         eff = {"steps": [{"op": "roll_die", "branches": [
@@ -816,7 +821,7 @@ class RollDieBoundTests(EffectsTestBase):
         rng = random.Random()
         rng.randint = lambda a, b: 2
         effects.apply_effect(self.game, eff, {"player_id": 1, "rng": rng})
-        self.assertEqual(self.inv(1)["inventory"]["clues"], 2)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
 
 
 class ParseToughnessTests(TestCase):

@@ -4,7 +4,11 @@
 
 ## Рефакторинг: состояние партии → pydantic-модели (типизация)
 
-**Статус:** В РАБОТЕ (начато в сессии разметки Расплаты). Приоритет высокий.
+**Статус:** ВЫПОЛНЕНО (состояние сыщика переведено на pydantic-модели;
+`effects/actions/combat/reactions/effect_hooks/encounters` работают через
+`InvestigatorState`; временный `isinstance(item, dict)` фикс убран).
+Осталось: `Monster`/`TurnState`/`GameState` пока читаются как dict в
+`mythos/phases` (не критично — доступ через модели там, где пишем).
 
 **Мотивация (реальный баг).** `Game.state` — сырой JSON-dict, и формат
 вложенных объектов задаётся вручную в разных местах. Это уже привело к
@@ -22,11 +26,15 @@
 уже есть через django-ninja). Хранение остаётся JSON в БД, но доступ —
 через модели: `Model.model_validate(dict)` → работа → `model_dump()`.
 
-Модели (новый файл `state_models.py`):
-- `Inventory` — `assets/spells/artifacts/conditions: list[Item]`,
-  `tickets: list[str]`, `clues/focus/resources: int`;
-- `Item` — `card_id: int | None`, `name: str`, `side: int = 0`
+Модели (файл `state_models.py`):
+- `Inventory` — `assets/spells/artifacts/conditions: list[CardItem]`,
+  `tickets: list[TicketItem]`, `clues: list[ClueItem]`,
+  `focus: list[FocusItem]` (жетоны — списки, а не счётчики);
+- `CardItem` — `card_id: int` (обязателен), `name: str`, `side: int = 0`
   (единый формат для активов/заклинаний/артефактов/СОСТОЯНИЙ);
+- `ConditionCode` — enum кодов состояний (`debt`, `blessing`, `curse`, …),
+  совпадает с `meta.code` в данных карт; состояния тянутся из колоды
+  `state["condition_deck"]` по коду (`draw_condition`);
 - `InvestigatorState` — `health/max_health/sanity/max_sanity`,
   `skills: dict[Skill, int]`, `skill_modifiers`, `inventory: Inventory`,
   `location`, `defeated`, `delayed`, флаги `local_actions_used` и т.п.;
@@ -47,9 +55,9 @@
    условия `has_condition/no_condition/has_any_condition`).
 4. Постепенно перевести `InvestigatorState`, `Monster`, `TurnState`,
    `GameState`; на каждом шаге — прогон тестов.
-5. Миграция старых партий: строки-состояния → `Item` (при загрузке
-   `model_validate` с валидатором, принимающим и строку, и dict).
-6. Убрать временный `isinstance(item, dict)` фикс.
+5. ~~Миграция старых партий~~ — не нужна: старых партий нет, формат
+   строгий (строки-состояния без `card_id` отбрасываются).
+6. Убрать временный `isinstance(item, dict)` фикс — СДЕЛАНО.
 
 **Плюсы:** статическая проверка типов, единый формат, ловля таких багов
 на входе, автодополнение, безопасная сериализация.

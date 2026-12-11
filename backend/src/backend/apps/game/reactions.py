@@ -47,7 +47,6 @@ from typing import Any
 
 from apps.game import effects
 from apps.game.models import Card, Game
-from apps.game.state import get_investigator_state
 
 # Типы событий
 EVENT_HEALTH_LOST = "health_lost"
@@ -102,20 +101,21 @@ def find_reactions(
     """
     if target_player_id is None:
         target_player_id = player_id
-    inv = get_investigator_state(game, player_id)
+    from apps.game.state import get_investigator
+
+    inv = get_investigator(game, player_id)
     if inv is None:
         return []
     found: list[dict[str, Any]] = []
-    inventory = inv.get("inventory", {})
     for bucket in INVENTORY_BUCKETS:
-        for item in inventory.get(bucket, []):
-            card_id = item.get("card_id")
+        for item in getattr(inv.inventory, bucket):
+            card_id = item.card_id
             if card_id is None:
                 continue
             card = Card.objects.filter(id=card_id).first()
             if not card or not card.effect:
                 continue
-            side = int(item.get("side", 0) or 0)
+            side = int(item.side)
             if _trigger_of(card.effect, side) != "on_event":
                 continue
             if _event_of(card.effect, side) != event:
@@ -322,25 +322,25 @@ def _resolve_optional(
     paid = False
 
     if apply:
+        from apps.game.state import get_investigator, save_investigator
+
         cost = pending.get("cost") or {}
-        inv = get_investigator_state(game, player_id)
+        inv = get_investigator(game, player_id)
         if inv is None:
             raise ReactionError("Сыщик не найден")
-        inv_inv = inv.get("inventory", {})
         # Проверяем и списываем цену
-        for key in ("clues", "focus", "resources"):
-            if key in cost and inv_inv.get(key, 0) < int(cost[key]):
-                raise ReactionError(f"Недостаточно «{key}» для оплаты")
-        for key in ("clues", "focus", "resources"):
-            if key in cost:
-                inv_inv[key] -= int(cost[key])
+        if "clues" in cost:
+            amount = int(cost["clues"])
+            if inv.inventory.clue_count() < amount:
+                raise ReactionError("Недостаточно улик для оплаты")
+            inv.inventory.spend_clues(amount)
+        if "focus" in cost:
+            amount = int(cost["focus"])
+            if inv.inventory.focus_count() < amount:
+                raise ReactionError("Недостаточно собранности для оплаты")
+            inv.inventory.spend_focus(amount)
         paid = bool(cost)
-        # Сохраняем инвентарь
-        state = dict(game.state or {})
-        investigators = dict(state.get("investigators", {}))
-        investigators[str(player_id)] = inv
-        state["investigators"] = investigators
-        game.state = state
+        save_investigator(game, player_id, inv)
 
         ctx: dict[str, Any] = {"player_id": player_id}
         if rng is not None:

@@ -619,7 +619,7 @@ def pass_turn(user, game: Game) -> dict[str, Any]:
     _require_in_progress(game)
     player = _player_of(game, user)
     turn = phases.get_turn_state(game)
-    if turn.get("active_player_id") != player.id:
+    if turn.active_player_id != player.id:
         raise LobbyError("Сейчас не ваш ход")
     try:
         new_turn = phases.advance_turn(game)
@@ -627,8 +627,9 @@ def pass_turn(user, game: Game) -> dict[str, Any]:
         raise LobbyError(str(e))
     game.save(update_fields=["state", "current_phase", "current_round"])
     log(game, f"{user.name}: ход завершён")
-    broadcast_game_update(game, {"action": "turn_passed", "turn": new_turn})
-    return new_turn
+    turn_dict = new_turn.model_dump()
+    broadcast_game_update(game, {"action": "turn_passed", "turn": turn_dict})
+    return turn_dict
 
 
 @transaction.atomic
@@ -669,9 +670,9 @@ def resolve_encounter(
     player = _player_of(game, user)
 
     turn = phases.get_turn_state(game)
-    if turn.get("phase") != phases.PHASE_ENCOUNTER:
+    if turn.phase != phases.PHASE_ENCOUNTER:
         raise LobbyError("Сейчас не фаза контактов")
-    if turn.get("active_player_id") != player.id:
+    if turn.active_player_id != player.id:
         raise LobbyError("Сейчас не ваш ход")
 
     try:
@@ -701,7 +702,7 @@ def resolve_mythos(user, game: Game) -> dict[str, Any]:
     player = _player_of(game, user)
 
     turn = phases.get_turn_state(game)
-    if turn.get("phase") != phases.PHASE_MYTHOS:
+    if turn.phase != phases.PHASE_MYTHOS:
         raise LobbyError("Сейчас не фаза Мифа")
     if game.lead_investigator_id != player.id:
         raise LobbyError("Карту Мифа разыгрывает ведущий")
@@ -824,7 +825,7 @@ def get_game_state(game: Game) -> dict[str, Any]:
 
     return {
         "state": game.state or {},
-        "turn": phases.get_turn_state(game),
+        "turn": phases.get_turn_state(game).model_dump(),
         "current_round": game.current_round,
         "current_phase": game.current_phase,
         "lead_investigator_id": game.lead_investigator_id,

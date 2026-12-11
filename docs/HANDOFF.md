@@ -303,26 +303,65 @@
     trigger` падал на строках. Временный фикс: `if not isinstance(item,
     dict): continue` в `effect_hooks.apply_inventory_trigger`.
 
+## СДЕЛАНО (сессия «рефакторинг на pydantic-модели») — 292 теста OK
+
+**Рефакторинг состояния на pydantic-модели ВЫПОЛНЕН** (см. `docs/backlog.md`).
+
+### Модели — `apps/game/state_models.py`
+- `CardItem` (`card_id: int` ОБЯЗАТЕЛЕН, `name`, `side`), `TicketItem`,
+  `ClueItem`, `FocusItem`.
+- `Inventory`: `assets/spells/artifacts/conditions: list[CardItem]`,
+  `tickets: list[TicketItem]`, `clues: list[ClueItem]`, `focus: list[FocusItem]`
+  (жетоны — СПИСКИ, не счётчики). Методы: `add_clues/spend_clues/add_focus/
+  spend_focus`, `has_condition/add_condition/remove_condition/condition_names`,
+  `clue_count/focus_count/ticket_transports`.
+- `InvestigatorState`, `Monster` (current_health = НАКОПЛЕННЫЙ урон),
+  `TurnState` (**passed: list[int]**, НЕ bool), `GameState` (extra="allow",
+  объявлена, но пока не единая точка).
+- `ConditionCode(str, Enum)` — коды состояний (debt/blessing/curse/dark_pact/…),
+  совпадают с `meta.code` карт. Обратного маппинга НЕТ (разметка по `code`).
+
+### Хелперы — `apps/game/state.py`
+- `get_investigator(game, pid) -> InvestigatorState | None`, `save_investigator`.
+- `draw_condition(game, *, code=None, rng=None)` — тянет карту из
+  `state["condition_deck"]` по `meta.code`; `build_condition_deck`.
+
+### Переведено на модели (dict-доступ к inv/monster/turn убран)
+- `effects.py` (все операции, `success_threshold`, `evaluate_condition` —
+  совместимы с dict и моделью), `actions.py`, `combat.py` (монстры через
+  `Monster`: `_monsters/_save_monsters/_find_monster`), `reactions.py`,
+  `effect_hooks.py`, `encounters.py`, `mythos.py` (монстры через
+  `_load_monsters/_dump_monsters`), `phases.py` (`TurnState`),
+  `services.py` (turn в ответах через `.model_dump()`).
+
+### Состояния — карты из колоды
+- `gain_condition` принимает **`code`** (не `name`):
+  `{"op":"gain_condition","code":"debt"}`; без `code` — любое состояние.
+- `do_acquire` (ссуда) тянет «Долг» из колоды по `code="debt"`.
+- В данные карт добавлен `meta.code` во все **231** карту состояний (49 имён).
+
+### Тесты и доки
+- `test_helpers.py`: `make_condition_cards()` + `condition_deck()`.
+- Фикстуры обновлены (clues/focus — списки, tickets — dict, conditions — CardItem).
+- `docs/effects.md`, `docs/data.md`, `docs/backlog.md` обновлены.
+- **292 теста OK.**
+
+### Грабли (важно!)
+- `Monster`/`InvestigatorState` — КОПИИ при чтении. После изменения через
+  эффект ПЕРЕЧИТЫВАТЬ из state (был баг в `fight_monster`: старый `monster`
+  перезаписывал урон — исправлено перечитыванием после `apply_inventory_trigger`).
+- Тесты, держащие `inv = state["investigators"][...]`, должны перечитывать
+  `inv` после операций с `save_investigator` (заменяет dict).
+
+### Осталось (не критично)
+1. `GameState` объявлена, но не применяется как единая точка чтения/записи.
+2. `mythos.py`: `gates`, `clues_on_board`, `doom` — пока dict (моделей нет).
+3. `phases._reset_round_flags` работает с сырым dict (сброс флагов) — ок.
+4. Линтер (`ruff`) в окружении не установлен; компиляция + ast — OK.
+
 ## Следующий шаг
 
-**ГЛАВНОЕ: рефакторинг состояния на pydantic-модели** (см.
-`docs/backlog.md`, раздел «состояние партии → pydantic-модели»).
-Причина — реальный баг с форматом `conditions` (строка vs dict).
-План поэтапный, тесты после каждого шага:
-1. `state_models.py`: `Inventory`, `Item`, `InvestigatorState`, `Monster`,
-   `TurnState`, `GameState` (pydantic 2, `extra="allow"` на переходный
-   период).
-2. Хелперы в `state.py`: `get_inventory/save_inventory/add_condition/
-   remove_condition/has_condition` — единая точка записи состояний.
-3. Заменить все места записи/чтения `conditions` на хелперы
-   (`actions.py` Долг, `effects._op_gain_condition/_op_discard_condition`,
-   условия `has_condition/no_condition/has_any_condition`).
-4. Постепенно перевести `InvestigatorState`/`Monster`/`TurnState`/
-   `GameState`; прогон тестов на каждом шаге.
-5. Миграция старых партий (строки-состояния → `Item`).
-6. Убрать временный `isinstance(item, dict)` фикс.
-
-После рефакторинга — продолжить разметку эффектов:
+Продолжить разметку эффектов:
 - остальные карты core с `[Расплата]` (сложные: 3611 Пёс Тиндалоса,
   3614 Ми-го, 3617 Змеиный народ, 3622 Зомби, 3626 Ночной призрак,
   3627 Колдун, 3903 Ктилла, 3905 Данвичский ужас, 3907 Нуг) — требуют
