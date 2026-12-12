@@ -24,8 +24,8 @@ from typing import Any
 from apps.game import combat
 from apps.game.dice import roll_check
 from apps.game.models import Card, Game
-from apps.game.state import effective_skill
-from apps.game.state_models import CardItem, ClueOnBoard, InvestigatorState
+from apps.game.state import effective_skill, load_game_state, save_game_state
+from apps.game.state_models import CardItem, ClueOnBoard, GameState, InvestigatorState, Monster
 
 # Известные триггеры
 TRIGGERS = (
@@ -90,12 +90,14 @@ class EffectError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _state(game: Game) -> dict[str, Any]:
-    return dict(game.state or {})
+def _state(game: Game) -> GameState:
+    """Состояние партии как модель GameState (единая точка чтения)."""
+    return load_game_state(game)
 
 
-def _save_state(game: Game, state: dict[str, Any]) -> None:
-    game.state = state
+def _save_state(game: Game, state: GameState) -> None:
+    """Сохраняет GameState обратно в Game.state (единая точка записи)."""
+    save_game_state(game, state)
 
 
 def _inv(game: Game, player_id: int) -> InvestigatorState:
@@ -590,15 +592,12 @@ def _op_damage_monster(game, step, ctx):
 def _op_damage_monsters_in_location(game, step, ctx):
     location = _resolve(step.get("location"), ctx) or ctx.get("location")
     amount = int(step.get("amount", 0) or 0)
-    monsters = list((game.state or {}).get("monsters", []))
-    hit = []
-    for m in monsters:
-        if m.get("location") == location:
-            hit.append(m.get("token_id"))
+    monsters = _state(game).monsters
+    hit = [m.token_id for m in monsters if m.location == location]
     results = []
     for token_id in hit:
         # Монстр мог быть побеждён предыдущим уроном — проверяем наличие
-        if any(x.get("token_id") == token_id for x in (game.state or {}).get("monsters", [])):
+        if any(x.token_id == token_id for x in _state(game).monsters):
             results.append(combat.damage_monster(game, token_id, amount))
     return {"op": "damage_monsters_in_location", "location": location, "results": results}
 
@@ -640,26 +639,26 @@ def _op_spawn_monster(game, step, ctx):
         base_epic = bool(step.get("epic", False))
 
     state = _state(game)
-    monsters = list(state.get("monsters", []))
-    next_id = max([m.get("token_id", 0) for m in monsters], default=0) + 1
+    monsters = list(state.monsters)
+    next_id = max([m.token_id for m in monsters], default=0) + 1
     spawned = []
     for _ in range(count):
-        monster = {
-            "token_id": next_id,
-            "card_id": card.id if card is not None else None,
-            "name": base_name,
-            "location": location,
-            "toughness": base_toughness,
-            "current_health": 0,
-            "horror": step.get("horror"),
-            "damage": step.get("damage"),
-            "epic": base_epic,
-            "abilities": [],
-        }
+        monster = Monster(
+            token_id=next_id,
+            card_id=card.id if card is not None else None,
+            name=base_name,
+            location=location,
+            toughness=base_toughness,
+            current_health=0,
+            horror=step.get("horror"),
+            damage=step.get("damage"),
+            epic=base_epic,
+            abilities=[],
+        )
         monsters.append(monster)
         spawned.append(next_id)
         next_id += 1
-    state["monsters"] = monsters
+    state.monsters = monsters
     _save_state(game, state)
     return {"op": "spawn_monster", "location": location, "spawned": spawned}
 
@@ -683,25 +682,25 @@ def _op_heal_monster(game, step, ctx):
     if token_id is None:
         raise EffectError("Не указан монстр для восстановления")
     state = _state(game)
-    monsters = list(state.get("monsters", []))
+    monsters = list(state.monsters)
     target = None
     for m in monsters:
-        if m.get("token_id") == int(token_id):
+        if m.token_id == int(token_id):
             target = m
             break
     if target is None:
         raise EffectError("Монстр не найден на поле")
-    before = int(target.get("current_health", 0) or 0)
+    before = target.current_health
     if step.get("full"):
-        target["current_health"] = 0
+        target.current_health = 0
     else:
         amount = int(step.get("amount", 0) or 0)
-        target["current_health"] = max(0, before - amount)
-    state["monsters"] = monsters
+        target.current_health = max(0, before - amount)
+    state.monsters = monsters
     _save_state(game, state)
     return {"op": "heal_monster", "token_id": int(token_id),
-            "healed": before - int(target.get("current_health", 0) or 0),
-            "current_health": int(target.get("current_health", 0) or 0)}
+            "healed": before - target.current_health,
+            "current_health": target.current_health}
 
 
 def _op_move_monster(game, step, ctx):
@@ -720,17 +719,17 @@ def _op_move_monster(game, step, ctx):
     if not to_location:
         raise EffectError("Не указана целевая локация для монстра")
     state = _state(game)
-    monsters = list(state.get("monsters", []))
+    monsters = list(state.monsters)
     target = None
     for m in monsters:
-        if m.get("token_id") == int(token_id):
+        if m.token_id == int(token_id):
             target = m
             break
     if target is None:
         raise EffectError("Монстр не найден на поле")
-    old = target.get("location", "")
-    target["location"] = to_location
-    state["monsters"] = monsters
+    old = target.location
+    target.location = to_location
+    state.monsters = monsters
     _save_state(game, state)
     return {"op": "move_monster", "token_id": int(token_id),
             "from": old, "to": to_location}
@@ -766,21 +765,15 @@ def _op_nearest_location(game, step, ctx):
 
     def _has_object(loc: str) -> bool:
         if kind == "investigator":
-            for inv in state.get("investigators", {}).values():
-                if inv.get("location") == loc:
-                    return True
-            return False
+            return any(inv.location == loc for inv in state.investigators.values())
         if kind == "monster":
-            return any(m.get("location") == loc
-                       for m in state.get("monsters", []))
+            return any(m.location == loc for m in state.monsters)
         if kind == "clue":
-            return any(c.get("location") == loc
-                       for c in state.get("clues_on_board", []))
+            return any(c.location == loc for c in state.clues_on_board)
         if kind == "gate":
-            return any(g.get("location") == loc
-                       for g in state.get("gates", []))
+            return any(g.location == loc for g in state.gates)
         if kind == "expedition":
-            exp = state.get("expedition")
+            exp = state.expedition
             return bool(exp) and exp.get("location") == loc
         return False
 
@@ -849,19 +842,19 @@ def _op_start_combat(game, step, ctx):
 def _op_modify_doom(game, step, ctx):
     state = _state(game)
     amount = int(step.get("amount", 0) or 0)
-    state["doom"] = int(state.get("doom", 0) or 0) + amount
+    state.doom = state.doom + amount
     _save_state(game, state)
-    return {"op": "modify_doom", "amount": amount, "doom": state["doom"]}
+    return {"op": "modify_doom", "amount": amount, "doom": state.doom}
 
 
 def _op_place_clue(game, step, ctx):
     location = _resolve(step.get("location"), ctx) or ctx.get("location")
     count = int(step.get("count", 1) or 1)
     state = _state(game)
-    clues = [ClueOnBoard.model_validate(c) for c in state.get("clues_on_board", [])]
+    clues = list(state.clues_on_board)
     for _ in range(count):
         clues.append(ClueOnBoard(location=location))
-    state["clues_on_board"] = [c.model_dump() for c in clues]
+    state.clues_on_board = clues
     _save_state(game, state)
     return {"op": "place_clue", "location": location, "count": count}
 
@@ -869,12 +862,12 @@ def _op_place_clue(game, step, ctx):
 def _op_discard_clue(game, step, ctx):
     location = _resolve(step.get("location"), ctx) or ctx.get("location")
     state = _state(game)
-    clues = [ClueOnBoard.model_validate(c) for c in state.get("clues_on_board", [])]
+    clues = list(state.clues_on_board)
     for i, c in enumerate(clues):
         if c.location == location:
             clues.pop(i)
             break
-    state["clues_on_board"] = [c.model_dump() for c in clues]
+    state.clues_on_board = clues
     _save_state(game, state)
     return {"op": "discard_clue", "location": location}
 
@@ -882,7 +875,7 @@ def _op_discard_clue(game, step, ctx):
 def _op_for_each_investigator(game, step, ctx):
     state = _state(game)
     results = []
-    for pid_str in list(state.get("investigators", {}).keys()):
+    for pid_str in list(state.investigators.keys()):
         sub_ctx = dict(ctx)
         sub_ctx["player_id"] = int(pid_str)
         sub_log = apply_steps(game, step.get("steps", []), sub_ctx)
@@ -1158,18 +1151,15 @@ def evaluate_condition(
         return any(n in conds for n in names)
     if ctype == "location_has_gate":
         loc = _resolve(condition.get("location"), ctx) or inv.location
-        gates = (game.state or {}).get("gates", [])
-        return any(g.get("location") == loc for g in gates)
+        return any(g.location == loc for g in _state(game).gates)
     if ctype == "location_has_clue":
         loc = _resolve(condition.get("location"), ctx) or inv.location
-        clues = (game.state or {}).get("clues_on_board", [])
-        return any(c.get("location") == loc for c in clues)
+        return any(c.location == loc for c in _state(game).clues_on_board)
     if ctype == "monsters_in_location":
         loc = _resolve(condition.get("location"), ctx) or inv.location
-        monsters = (game.state or {}).get("monsters", [])
-        return any(m.get("location") == loc for m in monsters)
+        return any(m.location == loc for m in _state(game).monsters)
     if ctype == "doom_at_most":
-        return int((game.state or {}).get("doom", 0) or 0) <= int(condition["amount"])
+        return _state(game).doom <= int(condition["amount"])
     if ctype == "round_at_least":
         return int(game.current_round or 0) >= int(condition["amount"])
 
