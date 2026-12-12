@@ -47,6 +47,7 @@ from typing import Any
 
 from apps.game import effects
 from apps.game.models import Card, Game
+from apps.game.triggers import EffectTrigger
 
 # Типы событий
 EVENT_HEALTH_LOST = "health_lost"
@@ -116,7 +117,7 @@ def find_reactions(
             if not card or not card.effect:
                 continue
             side = int(item.side)
-            if _trigger_of(card.effect, side) != "on_event":
+            if _trigger_of(card.effect, side) != EffectTrigger.ON_EVENT:
                 continue
             if _event_of(card.effect, side) != event:
                 continue

@@ -31,6 +31,7 @@ from apps.game import combat, effect_hooks
 from apps.game.models import Card, Game
 from apps.game.state import EncounterDeck, load_game_state, save_game_state
 from apps.game.state_models import GameState
+from apps.game.triggers import EffectTrigger
 
 
 class EncounterError(Exception):
@@ -261,7 +262,8 @@ def resolve_encounter(
         "rng": rng,
     }
     res = effect_hooks.apply_card_effect(
-        game, card, player_id=player_id, trigger="on_encounter", side=0, ctx=ctx
+        game, card, player_id=player_id, trigger=EffectTrigger.ON_ENCOUNTER,
+        side=0, ctx=ctx
     )
 
     return {

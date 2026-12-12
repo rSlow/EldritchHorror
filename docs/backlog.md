@@ -137,7 +137,9 @@ class EffectContext:
 
 ## Рефакторинг: строковые «магические» значения → Enum
 
-**Статус:** отложено (записано по ходу работы над `encounters.py`).
+**Статус:** частично ВЫПОЛНЕНО: `EffectTrigger` внедрён (`triggers.py`,
+все вызовы триггеров — через enum); `LocationType`, `Phase`, `Skill` —
+отложено (прямых сравнений `"city"/"wild"/"sea"` в коде почти нет).
 
 **Проблема.** В коде много «магических» строк, которые легко опечатать
 и которые не проверяются статически. Примеры:
@@ -154,7 +156,7 @@ class EffectContext:
 константы на `str, Enum` (или `TextChoices`, где это поле модели):
 - `LocationType(str, Enum)` — city/wild/sea;
 - `CardType` — уже есть в модели, использовать его значения;
-- `EffectTrigger(str, Enum)` — триггеры из `docs/effects.md`;
+- `EffectTrigger(str, Enum)` — триггеры из `docs/effects.md`; ✅ сделано (`triggers.py`);
 - `Phase(str, Enum)` — фазы партии;
 - `Skill(str, Enum)` — навыки.
 

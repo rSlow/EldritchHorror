@@ -26,20 +26,11 @@ from apps.game.dice import roll_check
 from apps.game.models import Card, Game
 from apps.game.state import effective_skill, load_game_state, save_game_state
 from apps.game.state_models import CardItem, ClueOnBoard, GameState, InvestigatorState, Monster
+from apps.game.triggers import EffectTrigger
 
-# Известные триггеры
-TRIGGERS = (
-    "on_acquire",
-    "on_play",
-    "on_rest",
-    "on_check",
-    "on_combat",
-    "on_encounter",
-    "on_mythos",
-    "on_reckoning",
-    "passive",
-    "manual",
-)
+# Известные триггеры (строковые значения — для валидации DSL и совместимости
+# с данными карт; единый источник — enum EffectTrigger, см. triggers.py).
+TRIGGERS = tuple(t.value for t in EffectTrigger)
 
 # Известные операции
 OPS = (

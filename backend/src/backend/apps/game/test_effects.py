@@ -8,6 +8,7 @@ from django.test import TestCase
 
 from apps.game import effects
 from apps.game.models import Game
+from apps.game.triggers import EffectTrigger
 from apps.game.test_helpers import make_condition_cards, condition_deck
 from apps.users.models import User
 
@@ -858,3 +859,32 @@ class ParseToughnessTests(TestCase):
         self.assertEqual(half_investigators(self._game(3)), 2)
         self.assertEqual(half_investigators(self._game(4)), 2)
         self.assertEqual(half_investigators(self._game(5)), 3)
+
+
+class EffectTriggerEnumTests(TestCase):
+    """Единый энум триггеров (triggers.EffectTrigger)."""
+
+    def test_enum_matches_triggers_tuple(self):
+        self.assertEqual(tuple(t.value for t in EffectTrigger), effects.TRIGGERS)
+
+    def test_values_unique_and_comparable_with_str(self):
+        values = [t.value for t in EffectTrigger]
+        self.assertEqual(len(values), len(set(values)))
+        self.assertEqual(EffectTrigger.ON_REST, "on_rest")
+        self.assertIn(EffectTrigger.ON_REST, effects.TRIGGERS)
+
+    def test_enum_trigger_passes_validation(self):
+        eff = {"trigger": EffectTrigger.ON_REST,
+               "steps": [{"op": "restore", "target": "self", "health": 1}]}
+        self.assertEqual(effects.validate_effect(eff), [])
+
+    def test_on_event_is_valid_trigger(self):
+        # on_event описан в docs/effects.md (реакции) — должен проходить валидацию
+        eff = {"trigger": EffectTrigger.ON_EVENT, "event": "health_lost",
+               "steps": [{"op": "prevent_loss", "amount": 1}]}
+        self.assertEqual(effects.validate_effect(eff), [])
+
+    def test_unknown_trigger_still_invalid(self):
+        eff = {"trigger": "on_whatever", "steps": []}
+        errors = effects.validate_effect(eff)
+        self.assertTrue(any("триггер" in e for e in errors))

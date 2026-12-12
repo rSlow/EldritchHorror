@@ -27,6 +27,7 @@ from apps.game.dice import roll_check
 from apps.game.models import Card, Game
 from apps.game.state import effective_skill, load_game_state, save_game_state
 from apps.game.state_models import CardItem, InvestigatorState, Monster
+from apps.game.triggers import EffectTrigger
 
 # Идентификаторы действий (совпадают с тем, что пишется в actions_done)
 ACTION_REST = "rest"
@@ -164,7 +165,7 @@ def do_rest(
     from apps.game import effect_hooks, reactions
 
     rest_effects = effect_hooks.apply_inventory_trigger(
-        game, player_id, "on_rest", ctx={"location": inv.location},
+        game, player_id, EffectTrigger.ON_REST, ctx={"location": inv.location},
         loss_guard=reactions.make_loss_guard(game),
     )
     if rest_effects["applied"] or rest_effects["errors"]:
@@ -256,8 +257,8 @@ def do_acquire(
         if not card:
             continue
         res = effect_hooks.apply_card_effect(
-            game, card, player_id=player_id, trigger="on_acquire", side=0,
-            ctx={"location": location}, loss_guard=loss_guard,
+            game, card, player_id=player_id, trigger=EffectTrigger.ON_ACQUIRE,
+            side=0, ctx={"location": location}, loss_guard=loss_guard,
         )
         if res["applied"] or res["error"]:
             acquire_effects.append({"card_id": card.id, **res})
@@ -606,8 +607,8 @@ def do_special(
     loss_guard = reactions.make_loss_guard(game)
 
     res = effect_hooks.apply_card_effect(
-        game, card, player_id=player_id, trigger="on_play", side=side, ctx=ctx,
-        loss_guard=loss_guard,
+        game, card, player_id=player_id, trigger=EffectTrigger.ON_PLAY,
+        side=side, ctx=ctx, loss_guard=loss_guard,
     )
     if res["error"]:
         raise ActionError(res["error"])

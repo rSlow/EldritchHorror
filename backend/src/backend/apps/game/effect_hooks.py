@@ -21,6 +21,7 @@ from typing import Any
 
 from apps.game import effects
 from apps.game.models import Card, Game
+from apps.game.triggers import EffectTrigger
 
 # Инвентарные «корзины», в которых могут лежать карты с эффектами
 INVENTORY_BUCKETS = ("assets", "spells", "artifacts", "conditions")
@@ -39,7 +40,7 @@ def apply_card_effect(
     card: Card,
     *,
     player_id: int,
-    trigger: str | None = None,
+    trigger: str | EffectTrigger | None = None,
     side: int = 0,
     ctx: dict[str, Any] | None = None,
     loss_guard: Any = None,
@@ -77,7 +78,7 @@ def apply_card_effect(
 def apply_inventory_trigger(
     game: Game,
     player_id: int,
-    trigger: str,
+    trigger: str | EffectTrigger,
     *,
     ctx: dict[str, Any] | None = None,
     loss_guard: Any = None,
@@ -153,7 +154,8 @@ def apply_reckoning(
         if not card or not card.effect:
             return
         res = apply_card_effect(
-            game, card, player_id=0, trigger="on_reckoning", side=0, ctx=ctx,
+            game, card, player_id=0, trigger=EffectTrigger.ON_RECKONING,
+            side=0, ctx=ctx,
         )
         if res["error"]:
             errors.append({"source": source, "card_id": card_id,
@@ -184,7 +186,7 @@ def apply_reckoning(
     #    (чары/ритуалы/ауры), артефакты, состояния — всё с on_reckoning
     for pid in list(state.get("investigators", {}).keys()):
         res = apply_inventory_trigger(
-            game, int(pid), "on_reckoning", ctx={"rng": rng},
+            game, int(pid), EffectTrigger.ON_RECKONING, ctx={"rng": rng},
         )
         for cid in res["applied"]:
             applied.append({"source": "inventory", "card_id": cid,

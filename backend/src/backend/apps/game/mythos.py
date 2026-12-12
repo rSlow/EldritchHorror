@@ -33,6 +33,7 @@ from apps.game import effect_hooks
 from apps.game.models import Card, Game
 from apps.game.state import load_game_state, save_game_state
 from apps.game.state_models import ClueOnBoard, GameState, Gate, Monster
+from apps.game.triggers import EffectTrigger
 
 # Знаки (символы) круга знамений. Порядок — по часовой стрелке.
 # Жетон знамений двигается по кругу; у врат тоже есть знак.
@@ -400,7 +401,7 @@ def resolve_mythos(
     kind = _card_kind(card)
     ctx: dict[str, Any] = {"rng": rng, "mythos_kind": kind}
     res = effect_hooks.apply_card_effect(
-        game, card, player_id=0, trigger="on_mythos", side=0, ctx=ctx
+        game, card, player_id=0, trigger=EffectTrigger.ON_MYTHOS, side=0, ctx=ctx
     )
 
     # Слух/Процесс остаются в игре, Событие — в сброс

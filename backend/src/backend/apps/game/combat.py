@@ -35,6 +35,7 @@ from apps.game.dice import roll_check
 from apps.game.models import Game
 from apps.game.state import effective_skill
 from apps.game.state_models import InvestigatorState, Monster
+from apps.game.triggers import EffectTrigger
 
 
 class CombatError(Exception):
@@ -164,7 +165,7 @@ def fight_monster(
     from apps.game import effect_hooks
 
     combat_effects = effect_hooks.apply_inventory_trigger(
-        game, player_id, "on_combat",
+        game, player_id, EffectTrigger.ON_COMBAT,
         ctx={"monster_token_id": token_id, "location": inv.location},
     )
     if combat_effects["applied"] or combat_effects["errors"]:

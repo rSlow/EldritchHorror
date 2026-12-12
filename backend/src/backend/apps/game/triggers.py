@@ -1,0 +1,33 @@
+"""Триггеры эффектов карт (DSL, см. `docs/effects.md`).
+
+Единый источник истины для строк-триггеров: вместо «магических» литералов
+(`"on_rest"`, `"on_combat"`, …) в коде используется `EffectTrigger`.
+Значения совпадают со строками в данных карт (`Card.effect` — JSON), поэтому
+энум наследуется от `str`: `EffectTrigger.ON_REST == "on_rest"` и его можно
+сравнивать со строками напрямую. Валидация DSL по-прежнему работает со
+строками (`effects.TRIGGERS` выводится из этого энума).
+
+ВАЖНО: `str`-энум можно сравнивать со строками и искать в кортеже/списке,
+но НЕ стоит использовать его как ключ dict вперемешку со строками —
+у членов энума другой hash (`hash(name)`, а не `hash(value)`).
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+
+
+class EffectTrigger(str, Enum):
+    """Известные триггеры DSL-эффектов (значения — как в данных карт)."""
+
+    ON_ACQUIRE = "on_acquire"
+    ON_PLAY = "on_play"
+    ON_REST = "on_rest"
+    ON_CHECK = "on_check"
+    ON_COMBAT = "on_combat"
+    ON_ENCOUNTER = "on_encounter"
+    ON_MYTHOS = "on_mythos"
+    ON_RECKONING = "on_reckoning"
+    ON_EVENT = "on_event"
+    PASSIVE = "passive"
+    MANUAL = "manual"
