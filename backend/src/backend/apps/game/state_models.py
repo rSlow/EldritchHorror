@@ -340,19 +340,59 @@ class TurnState(BaseModel):
     passed: list[int] = Field(default_factory=list)
 
 
-class GameState(BaseModel):
-    """Корневая модель состояния партии.
+class Deck(BaseModel):
+    """Перемешанная колода: список id карт и указатель текущей.
 
-    Покрывает основные поля; `extra="allow"` сохраняет остальные
-    (колоды, world, pending_choice и т.п.) без потери.
+    Используется для monster_deck, condition_deck и каждой колоды
+    контактов (encounter_decks[<code>]). mythos_deck — отдельно (список
+    карт-словарей, см. GameState).
     """
 
     model_config = ConfigDict(extra="allow")
 
+    cards: list[int] = Field(default_factory=list)
+    index: int = 0
+
+
+class GameState(BaseModel):
+    """Корневая модель состояния партии.
+
+    Единая точка чтения/записи Game.state. Покрывает все реально
+    используемые поля; `extra="allow"` сохраняет прочие без потери.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    # Сыщики и поле
     investigators: dict[str, InvestigatorState] = Field(default_factory=dict)
     monsters: list[Monster] = Field(default_factory=list)
     gates: list[Gate] = Field(default_factory=list)
     clues_on_board: list[ClueOnBoard] = Field(default_factory=list)
     rumors: list[dict[str, Any]] = Field(default_factory=list)
+    processes: list[dict[str, Any]] = Field(default_factory=list)
+
+    # Трек безысходности и знак
     doom: int = 0
+    omen: int = 0
+    ancient_awakened: bool = False
+    gates_exhausted: bool = False
+
+    # Ход
     turn: TurnState | None = None
+    special_actions_used: list[str] = Field(default_factory=list)
+
+    # Колоды
+    # mythos_deck — список карт-словарей {"card_id", "name", ...} (не Deck)
+    mythos_deck: list[dict[str, Any]] = Field(default_factory=list)
+    mythos_index: int = 0
+    monster_deck: Deck = Field(default_factory=Deck)
+    condition_deck: Deck = Field(default_factory=Deck)
+    encounter_decks: dict[str, Deck] = Field(default_factory=dict)
+
+    # Мир и экспедиция
+    world: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    expedition: dict[str, Any] | None = None
+
+    # Отложенные выборы/реакции
+    pending_choice: dict[str, Any] | None = None
+    pending_reaction: dict[str, Any] | None = None

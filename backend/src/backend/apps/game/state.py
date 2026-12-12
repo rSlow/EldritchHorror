@@ -68,7 +68,12 @@ from django.db.models import Q
 
 from apps.game import world as world_mod
 from apps.game.models import Card, Game, Player
-from apps.game.state_models import ClueOnBoard, Gate, InvestigatorState
+from apps.game.state_models import (
+    ClueOnBoard,
+    GameState,
+    Gate,
+    InvestigatorState,
+)
 
 # Базовые навыки сыщика (порядок важен для UI)
 SKILL_NAMES = ("Знания", "Общение", "Внимание", "Сила", "Воля")
@@ -442,6 +447,20 @@ def save_clues(game: Game, clues: list["ClueOnBoard"]) -> None:
     state = dict(game.state or {})
     state["clues_on_board"] = [c.model_dump() for c in clues]
     game.state = state
+
+
+def load_game_state(game: Game) -> GameState:
+    """Корневое состояние партии как модель GameState.
+
+    Единая точка чтения: Game.state (JSON dict) -> GameState.
+    Неизвестные поля сохраняются благодаря extra="allow".
+    """
+    return GameState.model_validate(game.state or {})
+
+
+def save_game_state(game: Game, gs: GameState) -> None:
+    """Сохраняет модель GameState обратно в Game.state (единая точка записи)."""
+    game.state = gs.model_dump()
 
 
 def investigator_count(game: Game) -> int:

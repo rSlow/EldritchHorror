@@ -31,7 +31,8 @@ from typing import Any
 
 from apps.game import effect_hooks
 from apps.game.models import Card, Game
-from apps.game.state_models import ClueOnBoard, Gate, Monster
+from apps.game.state import load_game_state, save_game_state
+from apps.game.state_models import ClueOnBoard, GameState, Gate, Monster
 
 # Знаки (символы) круга знамений. Порядок — по часовой стрелке.
 # Жетон знамений двигается по кругу; у врат тоже есть знак.
@@ -52,22 +53,24 @@ class MythosError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _state(game: Game) -> dict[str, Any]:
-    return dict(game.state or {})
+def _state(game: Game) -> GameState:
+    """Состояние партии как модель GameState (единая точка чтения)."""
+    return load_game_state(game)
 
 
-def _save_state(game: Game, state: dict[str, Any]) -> None:
-    game.state = state
+def _save_state(game: Game, state: GameState) -> None:
+    """Сохраняет GameState обратно в Game.state (единая точка записи)."""
+    save_game_state(game, state)
 
 
-def _load_monsters(state: dict[str, Any]) -> list[Monster]:
-    """Монстры из state как модели."""
-    return [Monster.model_validate(m) for m in state.get("monsters", [])]
+def _load_monsters(state: GameState) -> list[Monster]:
+    """Монстры из state (уже модели Monster)."""
+    return list(state.monsters)
 
 
-def _dump_monsters(monsters: list[Monster]) -> list[dict[str, Any]]:
-    """Монстры-модели → список dict для записи в state."""
-    return [m.model_dump() for m in monsters]
+def _dump_monsters(monsters: list[Monster]) -> list[Monster]:
+    """Монстры для записи в state (модели Monster)."""
+    return list(monsters)
 
 
 def _world(game: Game) -> dict[str, dict[str, Any]]:
@@ -100,8 +103,8 @@ def modify_doom(game: Game, amount: int) -> dict[str, Any]:
     Возвращает {"doom": int, "awakened": bool, "delta": int}.
     """
     state = _state(game)
-    current = int(state.get("doom", 0) or 0)
-    awakened = bool(state.get("ancient_awakened", False))
+    current = state.doom
+    awakened = state.ancient_awakened
 
     if amount < 0 and awakened:
         # После пробуждения doom не может снижаться
@@ -111,9 +114,9 @@ def modify_doom(game: Game, amount: int) -> dict[str, Any]:
     if new_doom < 0:
         new_doom = 0
 
-    state["doom"] = new_doom
+    state.doom = new_doom
     if new_doom <= 0 and not awakened:
-        state["ancient_awakened"] = True
+        state.ancient_awakened = True
         awakened = True
     _save_state(game, state)
 
@@ -144,13 +147,13 @@ def advance_omen(game: Game, steps: int = 1) -> dict[str, Any]:
     Возвращает {"omen": int, "symbol": str, "doom": int, "gates": int}.
     """
     state = _state(game)
-    idx = (int(state.get("omen", 0) or 0) + steps) % len(OMEN_SYMBOLS)
-    state["omen"] = idx
+    idx = (state.omen + steps) % len(OMEN_SYMBOLS)
+    state.omen = idx
     _save_state(game, state)
 
     symbol = OMEN_SYMBOLS[idx]
-    matching = [g for g in state.get("gates", []) if g.get("symbol") == symbol]
-    doom_result = {"doom": int(state.get("doom", 0) or 0), "awakened": False}
+    matching = [g for g in state.gates if g.symbol == symbol]
+    doom_result = {"doom": state.doom, "awakened": False}
     if matching:
         doom_result = modify_doom(game, len(matching))
 
@@ -188,28 +191,26 @@ def open_gate(
     Возвращает {"location", "symbol", "monster_token_id", "doom"}.
     """
     state = _state(game)
-    if state.get("gates_exhausted"):
+    if state.gates_exhausted:
         res = modify_doom(game, 1)
         return {"location": location, "symbol": None,
                 "monster_token_id": None, "doom": res["doom"]}
 
     symbol = symbol or omen_symbol(game)
-    gates = [Gate.model_validate(g) for g in state.get("gates", [])]
-    gates.append(Gate(location=location, symbol=symbol))
-    state["gates"] = [g.model_dump() for g in gates]
+    state.gates.append(Gate(location=location, symbol=symbol))
 
     # С вратами приходит монстр
     monsters = _load_monsters(state)
     token_id = _next_token_id(monsters)
     monsters.append(_make_monster(game, token_id, location, rng=rng))
-    state["monsters"] = _dump_monsters(monsters)
+    state.monsters = _dump_monsters(monsters)
     _save_state(game, state)
 
     return {
         "location": location,
         "symbol": symbol,
         "monster_token_id": token_id,
-        "doom": int(state.get("doom", 0) or 0),
+        "doom": state.doom,
     }
 
 
@@ -223,18 +224,17 @@ def _draw_monster_card(
     """
     rng = rng or random.Random()
     state = _state(game)
-    deck = dict(state.get("monster_deck") or {})
-    cards = list(deck.get("cards", []))
-    index = int(deck.get("index", 0) or 0)
+    deck = state.monster_deck
+    cards = list(deck.cards)
+    index = deck.index
     if not cards:
         return None
     if index >= len(cards):
         rng.shuffle(cards)
         index = 0
     card_id = cards[index]
-    deck["cards"] = cards
-    deck["index"] = index + 1
-    state["monster_deck"] = deck
+    deck.cards = cards
+    deck.index = index + 1
     _save_state(game, state)
     return Card.objects.filter(id=card_id).first()
 
@@ -280,11 +280,7 @@ def monster_surge(game: Game, *, rng: random.Random | None = None) -> dict[str, 
     """
     state = _state(game)
     symbol = omen_symbol(game)
-    gates = [
-        Gate.model_validate(g)
-        for g in state.get("gates", [])
-        if g.get("symbol") == symbol
-    ]
+    gates = [g for g in state.gates if g.symbol == symbol]
 
     monsters = _load_monsters(state)
     spawned: list[int] = []
@@ -292,7 +288,7 @@ def monster_surge(game: Game, *, rng: random.Random | None = None) -> dict[str, 
         token_id = _next_token_id(monsters)
         monsters.append(_make_monster(game, token_id, gate.location, rng=rng))
         spawned.append(token_id)
-    state["monsters"] = _dump_monsters(monsters)
+    state.monsters = _dump_monsters(monsters)
     _save_state(game, state)
 
     return {"symbol": symbol, "spawned": spawned}
@@ -312,7 +308,7 @@ def place_clues(
     """
     state = _state(game)
     rng = rng or random.Random()
-    clues = [ClueOnBoard.model_validate(c) for c in state.get("clues_on_board", [])]
+    clues = list(state.clues_on_board)
     occupied = {c.location for c in clues}
     candidates = [loc for loc in _locations(game) if loc not in occupied]
     rng.shuffle(candidates)
@@ -321,7 +317,7 @@ def place_clues(
     for loc in candidates[:count]:
         clues.append(ClueOnBoard(location=loc))
         placed.append(loc)
-    state["clues_on_board"] = [c.model_dump() for c in clues]
+    state.clues_on_board = clues
     _save_state(game, state)
     return {"placed": placed}
 
@@ -339,12 +335,12 @@ def _draw_mythos_card(game: Game) -> dict[str, Any]:
     партия к этому моменту обычно заканчивается).
     """
     state = _state(game)
-    deck = list(state.get("mythos_deck", []))
-    index = int(state.get("mythos_index", 0) or 0)
+    deck = state.mythos_deck
+    index = state.mythos_index
     if index >= len(deck):
         return None
     entry = deck[index]
-    state["mythos_index"] = index + 1
+    state.mythos_index = index + 1
     _save_state(game, state)
     return entry
 
@@ -430,7 +426,7 @@ def _open_random_gate(
     """Открывает врата в случайной локации без врат (если есть куда)."""
     state = _state(game)
     rng = rng or random.Random()
-    occupied = {g.get("location") for g in state.get("gates", [])}
+    occupied = {g.location for g in state.gates}
     candidates = [loc for loc in _locations(game) if loc not in occupied]
     if not candidates:
         return None
@@ -447,13 +443,9 @@ def _register_ongoing(game: Game, card: Card, kind: str) -> None:
     state = _state(game)
     entry = {"card_id": card.id, "name": card.name, "kind": kind}
     if kind == "Процесс — слух":
-        rumors = list(state.get("rumors", []))
-        rumors.append(entry)
-        state["rumors"] = rumors
+        state.rumors.append(entry)
     else:
-        processes = list(state.get("processes", []))
-        processes.append(entry)
-        state["processes"] = processes
+        state.processes.append(entry)
     _save_state(game, state)
 
 
