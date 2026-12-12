@@ -29,7 +29,8 @@ from typing import Any
 
 from apps.game import combat, effect_hooks
 from apps.game.models import Card, Game
-from apps.game.state import EncounterDeck
+from apps.game.state import EncounterDeck, load_game_state, save_game_state
+from apps.game.state_models import GameState
 
 
 class EncounterError(Exception):
@@ -41,8 +42,9 @@ class EncounterError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _state(game: Game) -> dict[str, Any]:
-    return dict(game.state or {})
+def _state(game: Game) -> GameState:
+    """Состояние партии как модель GameState (единая точка чтения)."""
+    return load_game_state(game)
 
 
 def _inv(game: Game, player_id: int):
@@ -59,34 +61,34 @@ def _location(game: Game, player_id: int) -> str:
 
 
 def _world(game: Game) -> dict[str, dict[str, Any]]:
-    return (game.state or {}).get("world", {}) or {}
+    return _state(game).world
 
 
-def _has_gate(state: dict[str, Any], location: str) -> bool:
-    return any(g.get("location") == location for g in state.get("gates", []))
+def _has_gate(state: GameState, location: str) -> bool:
+    return any(g.location == location for g in state.gates)
 
 
-def _has_clue(state: dict[str, Any], location: str) -> bool:
-    return any(c.get("location") == location for c in state.get("clues_on_board", []))
+def _has_clue(state: GameState, location: str) -> bool:
+    return any(c.location == location for c in state.clues_on_board)
 
 
-def _expedition_location(state: dict[str, Any]) -> str:
+def _expedition_location(state: GameState) -> str:
     """Локация жетона текущей экспедиции ('' если экспедиции нет)."""
-    exp = state.get("expedition") or {}
+    exp = state.expedition or {}
     return exp.get("location", "") if isinstance(exp, dict) else ""
 
 
-def _has_ruins(state: dict[str, Any], location: str) -> bool:
+def _has_ruins(state: GameState, location: str) -> bool:
     """Есть ли в локации жетон таинственных руин."""
-    ruins = state.get("ruins") or {}
+    ruins = state.ruins or {}
     if isinstance(ruins, dict):
         return ruins.get("location") == location
     return False
 
 
-def _has_rumor(state: dict[str, Any], location: str) -> bool:
+def _has_rumor(state: GameState, location: str) -> bool:
     """Есть ли в локации активный слух (особый контакт)."""
-    for rumor in state.get("rumors", []) or []:
+    for rumor in state.rumors or []:
         if isinstance(rumor, dict) and rumor.get("location") == location:
             return True
     return False
@@ -197,13 +199,12 @@ def _draw_card(
     index сбрасывается в 0. Меняет state в памяти.
     """
     state = _state(game)
-    decks = dict(state.get("encounter_decks", {}))
-    deck = decks.get(kind)
-    if not deck or not deck.get("cards"):
+    deck = state.encounter_decks.get(kind)
+    if not deck or not deck.cards:
         raise EncounterError(f"Колода контактов «{kind}» пуста или не собрана")
 
-    cards = list(deck["cards"])
-    index = int(deck.get("index", 0) or 0)
+    cards = list(deck.cards)
+    index = deck.index
     if index >= len(cards):
         # Колода исчерпана — перетасовываем (сброс) и начинаем заново
         rng = rng or random.Random()
@@ -211,9 +212,9 @@ def _draw_card(
         index = 0
 
     card_id = cards[index]
-    decks[kind] = {"cards": cards, "index": index + 1}
-    state["encounter_decks"] = decks
-    game.state = state
+    deck.cards = cards
+    deck.index = index + 1
+    save_game_state(game, state)
     return int(card_id)
 
 

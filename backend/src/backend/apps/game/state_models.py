@@ -392,6 +392,7 @@ class GameState(BaseModel):
     # Мир и экспедиция
     world: dict[str, dict[str, Any]] = Field(default_factory=dict)
     expedition: dict[str, Any] | None = None
+    ruins: dict[str, Any] | None = None
 
     # Отложенные выборы/реакции
     pending_choice: dict[str, Any] | None = None
