@@ -346,9 +346,6 @@ def _continue_damage_phase(
     result: dict[str, Any],
 ) -> dict[str, Any]:
     """Проверка ущерба после реакции на ужас (без повторного ужаса)."""
-    from apps.game.dice import roll_check
-    from apps.game.state import effective_skill
-
     damage = monster.damage
     check = roll_check(
         effective_skill(inv, damage["skill"]),

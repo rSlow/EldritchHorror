@@ -26,7 +26,7 @@ from apps.game import phases
 from apps.game.dice import roll_check
 from apps.game.models import Card, Game
 from apps.game.state import effective_skill
-from apps.game.state_models import InvestigatorState
+from apps.game.state_models import CardItem, InvestigatorState
 
 # Идентификаторы действий (совпадают с тем, что пишется в actions_done)
 ACTION_REST = "rest"
@@ -229,7 +229,6 @@ def do_acquire(
             raise ActionError("Недостаточно средств для покупки")
         spent += price
         purchased.append({"card_id": card.id, "name": card.name, "cost": price})
-        from apps.game.state_models import CardItem
         inv.inventory.assets.append(
             CardItem(card_id=card.id, name=card.name, side=0)
         )

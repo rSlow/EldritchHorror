@@ -25,7 +25,7 @@ from apps.game import combat
 from apps.game.dice import roll_check
 from apps.game.models import Card, Game
 from apps.game.state import effective_skill
-from apps.game.state_models import ClueOnBoard, InvestigatorState
+from apps.game.state_models import CardItem, ClueOnBoard, InvestigatorState
 
 # Известные триггеры
 TRIGGERS = (
@@ -406,7 +406,6 @@ def _op_modify_skill(game, step, ctx):
 def _op_gain_item(game, step, ctx):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    from apps.game.state_models import CardItem
 
     bucket = _item_bucket(step["item_type"])
     item = CardItem(card_id=step["card_id"], name=step.get("name", ""))
@@ -935,8 +934,6 @@ def _apply_back_side(
     Берёт Card.effect по card_id, выбирает сторону `side` и применяет её
     шаги в том же контексте (с уже сохранёнными успехами проверки лица).
     """
-    from apps.game.models import Card
-
     card = Card.objects.filter(id=card_id).first()
     if not card or not card.effect:
         return []

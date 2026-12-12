@@ -68,6 +68,7 @@ from django.db.models import Q
 
 from apps.game import world as world_mod
 from apps.game.models import Card, Game, Player
+from apps.game.state_models import ClueOnBoard, Gate, InvestigatorState
 
 # Базовые навыки сыщика (порядок важен для UI)
 SKILL_NAMES = ("Знания", "Общение", "Внимание", "Сила", "Воля")
@@ -399,8 +400,6 @@ def get_investigator_state(game: Game, player_id: int) -> dict[str, Any] | None:
 
 def get_investigator(game: Game, player_id: int) -> "InvestigatorState | None":
     """Состояние сыщика как модель InvestigatorState (или None)."""
-    from apps.game.state_models import InvestigatorState
-
     raw = (game.state or {}).get("investigators", {}).get(str(player_id))
     if raw is None:
         return None
@@ -420,8 +419,6 @@ def save_investigator(
 
 def load_gates(game: Game) -> list["Gate"]:
     """Врата на поле как модели Gate."""
-    from apps.game.state_models import Gate
-
     return [Gate.model_validate(g) for g in (game.state or {}).get("gates", [])]
 
 
@@ -434,8 +431,6 @@ def save_gates(game: Game, gates: list["Gate"]) -> None:
 
 def load_clues(game: Game) -> list["ClueOnBoard"]:
     """Улики на поле как модели ClueOnBoard."""
-    from apps.game.state_models import ClueOnBoard
-
     return [
         ClueOnBoard.model_validate(c)
         for c in (game.state or {}).get("clues_on_board", [])
