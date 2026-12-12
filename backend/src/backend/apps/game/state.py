@@ -418,6 +418,37 @@ def save_investigator(
     game.state = state
 
 
+def load_gates(game: Game) -> list["Gate"]:
+    """Врата на поле как модели Gate."""
+    from apps.game.state_models import Gate
+
+    return [Gate.model_validate(g) for g in (game.state or {}).get("gates", [])]
+
+
+def save_gates(game: Game, gates: list["Gate"]) -> None:
+    """Сохраняет список Gate обратно в Game.state."""
+    state = dict(game.state or {})
+    state["gates"] = [g.model_dump() for g in gates]
+    game.state = state
+
+
+def load_clues(game: Game) -> list["ClueOnBoard"]:
+    """Улики на поле как модели ClueOnBoard."""
+    from apps.game.state_models import ClueOnBoard
+
+    return [
+        ClueOnBoard.model_validate(c)
+        for c in (game.state or {}).get("clues_on_board", [])
+    ]
+
+
+def save_clues(game: Game, clues: list["ClueOnBoard"]) -> None:
+    """Сохраняет список ClueOnBoard обратно в Game.state."""
+    state = dict(game.state or {})
+    state["clues_on_board"] = [c.model_dump() for c in clues]
+    game.state = state
+
+
 def investigator_count(game: Game) -> int:
     """Число сыщиков в партии."""
     return len((game.state or {}).get("investigators", {}))

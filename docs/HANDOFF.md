@@ -355,7 +355,12 @@
 
 ### Осталось (не критично)
 1. `GameState` объявлена, но не применяется как единая точка чтения/записи.
-2. `mythos.py`: `gates`, `clues_on_board`, `doom` — пока dict (моделей нет).
+2. ~~`mythos.py`: `gates`, `clues_on_board`, `doom` — пока dict~~ — СДЕЛАНО:
+   добавлены модели `Gate`, `ClueOnBoard` (state_models.py), хелперы
+   `load_gates/save_gates/load_clues/save_clues` (state.py); `mythos.py`
+   (open_gate, spawn_monsters, place_clues) и `effects.py`
+   (place_clue/discard_clue) переведены на модели. `doom` — остаётся int
+   (это счётчик, модель не нужна).
 3. `phases._reset_round_flags` работает с сырым dict (сброс флагов) — ок.
 4. Линтер (`ruff`) в окружении не установлен; компиляция + ast — OK.
 

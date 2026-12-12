@@ -25,7 +25,7 @@ from apps.game import combat
 from apps.game.dice import roll_check
 from apps.game.models import Card, Game
 from apps.game.state import effective_skill
-from apps.game.state_models import InvestigatorState
+from apps.game.state_models import ClueOnBoard, InvestigatorState
 
 # Известные триггеры
 TRIGGERS = (
@@ -859,10 +859,10 @@ def _op_place_clue(game, step, ctx):
     location = _resolve(step.get("location"), ctx) or ctx.get("location")
     count = int(step.get("count", 1) or 1)
     state = _state(game)
-    clues = list(state.get("clues_on_board", []))
+    clues = [ClueOnBoard.model_validate(c) for c in state.get("clues_on_board", [])]
     for _ in range(count):
-        clues.append({"location": location})
-    state["clues_on_board"] = clues
+        clues.append(ClueOnBoard(location=location))
+    state["clues_on_board"] = [c.model_dump() for c in clues]
     _save_state(game, state)
     return {"op": "place_clue", "location": location, "count": count}
 
@@ -870,12 +870,12 @@ def _op_place_clue(game, step, ctx):
 def _op_discard_clue(game, step, ctx):
     location = _resolve(step.get("location"), ctx) or ctx.get("location")
     state = _state(game)
-    clues = list(state.get("clues_on_board", []))
+    clues = [ClueOnBoard.model_validate(c) for c in state.get("clues_on_board", [])]
     for i, c in enumerate(clues):
-        if c.get("location") == location:
+        if c.location == location:
             clues.pop(i)
             break
-    state["clues_on_board"] = clues
+    state["clues_on_board"] = [c.model_dump() for c in clues]
     _save_state(game, state)
     return {"op": "discard_clue", "location": location}
 

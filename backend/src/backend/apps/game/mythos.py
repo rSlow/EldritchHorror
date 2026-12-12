@@ -31,7 +31,7 @@ from typing import Any
 
 from apps.game import effect_hooks
 from apps.game.models import Card, Game
-from apps.game.state_models import Monster
+from apps.game.state_models import ClueOnBoard, Gate, Monster
 
 # Знаки (символы) круга знамений. Порядок — по часовой стрелке.
 # Жетон знамений двигается по кругу; у врат тоже есть знак.
@@ -149,9 +149,7 @@ def advance_omen(game: Game, steps: int = 1) -> dict[str, Any]:
     _save_state(game, state)
 
     symbol = OMEN_SYMBOLS[idx]
-    matching = [
-        g for g in state.get("gates", []) if g.get("symbol") == symbol
-    ]
+    matching = [g for g in state.get("gates", []) if g.get("symbol") == symbol]
     doom_result = {"doom": int(state.get("doom", 0) or 0), "awakened": False}
     if matching:
         doom_result = modify_doom(game, len(matching))
@@ -196,9 +194,9 @@ def open_gate(
                 "monster_token_id": None, "doom": res["doom"]}
 
     symbol = symbol or omen_symbol(game)
-    gates = list(state.get("gates", []))
-    gates.append({"location": location, "symbol": symbol})
-    state["gates"] = gates
+    gates = [Gate.model_validate(g) for g in state.get("gates", [])]
+    gates.append(Gate(location=location, symbol=symbol))
+    state["gates"] = [g.model_dump() for g in gates]
 
     # С вратами приходит монстр
     monsters = _load_monsters(state)
@@ -282,13 +280,17 @@ def monster_surge(game: Game, *, rng: random.Random | None = None) -> dict[str, 
     """
     state = _state(game)
     symbol = omen_symbol(game)
-    gates = [g for g in state.get("gates", []) if g.get("symbol") == symbol]
+    gates = [
+        Gate.model_validate(g)
+        for g in state.get("gates", [])
+        if g.get("symbol") == symbol
+    ]
 
     monsters = _load_monsters(state)
     spawned: list[int] = []
     for gate in gates:
         token_id = _next_token_id(monsters)
-        monsters.append(_make_monster(game, token_id, gate.get("location", ""), rng=rng))
+        monsters.append(_make_monster(game, token_id, gate.location, rng=rng))
         spawned.append(token_id)
     state["monsters"] = _dump_monsters(monsters)
     _save_state(game, state)
@@ -310,16 +312,16 @@ def place_clues(
     """
     state = _state(game)
     rng = rng or random.Random()
-    clues = list(state.get("clues_on_board", []))
-    occupied = {c.get("location") for c in clues}
+    clues = [ClueOnBoard.model_validate(c) for c in state.get("clues_on_board", [])]
+    occupied = {c.location for c in clues}
     candidates = [loc for loc in _locations(game) if loc not in occupied]
     rng.shuffle(candidates)
 
     placed: list[str] = []
     for loc in candidates[:count]:
-        clues.append({"location": loc})
+        clues.append(ClueOnBoard(location=loc))
         placed.append(loc)
-    state["clues_on_board"] = clues
+    state["clues_on_board"] = [c.model_dump() for c in clues]
     _save_state(game, state)
     return {"placed": placed}
 

@@ -309,6 +309,26 @@ class Monster(BaseModel):
     abilities: list[Any] = Field(default_factory=list)
 
 
+class Gate(BaseModel):
+    """Открытые врата на поле (Game.state["gates"]).
+
+    `symbol` — символ древнего знака (совпадает с omen_symbol).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    location: str
+    symbol: str = ""
+
+
+class ClueOnBoard(BaseModel):
+    """Улика на поле (Game.state["clues_on_board"])."""
+
+    model_config = ConfigDict(extra="allow")
+
+    location: str
+
+
 class TurnState(BaseModel):
     """Прогресс фаз/ходов (Game.state["turn"])."""
 
@@ -331,8 +351,8 @@ class GameState(BaseModel):
 
     investigators: dict[str, InvestigatorState] = Field(default_factory=dict)
     monsters: list[Monster] = Field(default_factory=list)
-    gates: list[dict[str, Any]] = Field(default_factory=list)
-    clues_on_board: list[dict[str, Any]] = Field(default_factory=list)
+    gates: list[Gate] = Field(default_factory=list)
+    clues_on_board: list[ClueOnBoard] = Field(default_factory=list)
     rumors: list[dict[str, Any]] = Field(default_factory=list)
     doom: int = 0
     turn: TurnState | None = None
