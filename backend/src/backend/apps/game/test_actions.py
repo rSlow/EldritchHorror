@@ -86,6 +86,27 @@ class AcquireTests(ActionsTestBase):
         with self.assertRaises(actions.ActionError):
             actions.do_acquire(self.game, self.players[0].id)
 
+    def test_acquire_city_from_world_map(self):
+        """Город берётся из карты мира, а не из зашитого списка названий."""
+        self.game.state["world"] = {
+            "Пномпень": {"id": "phnom-penh", "type": "city"},
+        }
+        self.inv(0)["location"] = "Пномпень"
+        res = actions.do_acquire(
+            self.game, self.players[0].id, rng=random.Random(1)
+        )
+        self.assertEqual(res["action"], actions.ACTION_ACQUIRE)
+
+    def test_acquire_world_type_overrides_fallback_cities(self):
+        """Карта мира важнее запасного списка: «Аркхэм»-глушь — не город."""
+        self.game.state["world"] = {
+            "Аркхэм": {"id": "arkham", "type": "wild"},
+        }
+        with self.assertRaises(actions.ActionError):
+            actions.do_acquire(
+                self.game, self.players[0].id, rng=random.Random(1)
+            )
+
     def test_acquire_with_monsters_blocked(self):
         self.game.state["monsters"] = [{"location": "Аркхэм", "name": "Гуль"}]
         with self.assertRaises(actions.ActionError):

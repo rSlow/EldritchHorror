@@ -201,7 +201,7 @@ def do_acquire(
 
     # Проверка: город без монстров
     location = inv.location
-    if not _is_city(location):
+    if not _is_city(game, location):
         raise ActionError("Приобретать активы можно только в городе")
     if _monsters_in_location(game, location):
         raise ActionError("В городе есть монстры — покупка невозможна")
@@ -277,18 +277,26 @@ def do_acquire(
     }
 
 
-def _is_city(location: str) -> bool:
-    """Грубая проверка «это город?».
+# Запасной список городов: используется, только если локации нет в карте
+# мира (старые партии / упрощённые тесты без state["world"]).
+_KNOWN_CITIES = frozenset({
+    "Аркхэм", "Лондон", "Рим", "Стамбул", "Токио", "Шанхай",
+    "Сидней", "Буэнос-Айрес", "Сан-Франциско", "Каир", "Кейптаун",
+    "Александрия", "Амарна", "Иннсмут",
+})
 
-    Полный список городов появится вместе с картой мира. Пока считаем
-    городом известные названия (базовая игра + крупные).
+
+def _is_city(game: Game, location: str) -> bool:
+    """Проверка «это город?» по карте мира (state["world"]).
+
+    Тип локации берётся из поля `type` карты мира (`world.py`), а не из
+    зашитого списка названий: так работают все города всех дополнений.
+    Если локации в карте мира нет — откатываемся на `_KNOWN_CITIES`.
     """
-    cities = {
-        "Аркхэм", "Лондон", "Рим", "Стамбул", "Токио", "Шанхай",
-        "Сидней", "Буэнос-Айрес", "Сан-Франциско", "Каир", "Кейптаун",
-        "Александрия", "Амарна", "Иннсмут",
-    }
-    return location in cities
+    world = load_game_state(game).world
+    if location in world:
+        return (world[location] or {}).get("type") == "city"
+    return location in _KNOWN_CITIES
 
 
 def _monsters_in_location(game: Game, location: str) -> list[Monster]:
