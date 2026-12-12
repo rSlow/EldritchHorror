@@ -25,8 +25,8 @@ from typing import Any
 from apps.game import phases
 from apps.game.dice import roll_check
 from apps.game.models import Card, Game
-from apps.game.state import effective_skill
-from apps.game.state_models import CardItem, InvestigatorState
+from apps.game.state import effective_skill, load_game_state, save_game_state
+from apps.game.state_models import CardItem, InvestigatorState, Monster
 
 # Идентификаторы действий (совпадают с тем, что пишется в actions_done)
 ACTION_REST = "rest"
@@ -290,9 +290,9 @@ def _is_city(location: str) -> bool:
     return location in cities
 
 
-def _monsters_in_location(game: Game, location: str) -> list[dict[str, Any]]:
-    monsters = (game.state or {}).get("monsters", [])
-    return [m for m in monsters if m.get("location") == location]
+def _monsters_in_location(game: Game, location: str) -> list[Monster]:
+    monsters = load_game_state(game).monsters
+    return [m for m in monsters if m.location == location]
 
 
 # ---------------------------------------------------------------------------
@@ -435,7 +435,7 @@ def do_travel(
         raise ActionError("Вы уже в этой локации")
 
     # Граф путей хранится по id локаций; в state — имена. Переводим.
-    world = (game.state or {}).get("world", {}) or {}
+    world = load_game_state(game).world
     old_id = (world.get(old) or {}).get("id")
     to_id = (world.get(to_location) or {}).get("id")
     if not old_id or not to_id:
@@ -503,7 +503,7 @@ def do_local_move(
     if old == to_location:
         raise ActionError("Вы уже в этой локации")
 
-    world = (game.state or {}).get("world", {}) or {}
+    world = load_game_state(game).world
     old_id = (world.get(old) or {}).get("id")
     to_id = (world.get(to_location) or {}).get("id")
     if not old_id or not to_id:
@@ -582,8 +582,8 @@ def do_special(
     # Ограничение «раз в раунд на компонент» (а не на сыщика): если
     # действие этого компонента уже выполняли в раунде — нельзя, даже
     # другому сыщику после передачи карты.
-    state = dict(game.state or {})
-    used = list(state.get("special_actions_used", []))
+    state = load_game_state(game)
+    used = list(state.special_actions_used)
     if card_id in used:
         raise ActionError(
             "Особое действие этого компонента уже выполнено в этом раунде"
@@ -617,12 +617,12 @@ def do_special(
         _remove_from_inventory(game, player_id, card_id)
 
     # Отмечаем компонент как использованный в этом раунде
-    state = dict(game.state or {})
-    used = list(state.get("special_actions_used", []))
+    state = load_game_state(game)
+    used = list(state.special_actions_used)
     if card_id not in used:
         used.append(card_id)
-    state["special_actions_used"] = used
-    game.state = state
+    state.special_actions_used = used
+    save_game_state(game, state)
 
     return {
         "action": ACTION_SPECIAL,

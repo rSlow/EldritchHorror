@@ -297,7 +297,7 @@ class Monster(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    token_id: int
+    token_id: int = 0
     card_id: int | None = None
     name: str = ""
     location: str = ""
@@ -379,7 +379,7 @@ class GameState(BaseModel):
 
     # Ход
     turn: TurnState | None = None
-    special_actions_used: list[str] = Field(default_factory=list)
+    special_actions_used: list[int] = Field(default_factory=list)
 
     # Колоды
     # mythos_deck — список карт-словарей {"card_id", "name", ...} (не Deck)
