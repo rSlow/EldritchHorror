@@ -112,45 +112,45 @@ class AvailableEncounterTests(EncounterTestBase):
         self.assertEqual(self.kinds(), [])
 
     def test_gate_adds_otherworld(self):
-        self.game.state["gates"].append({"location": "arkham"})
+        self.game.state["gates"].append({"location_id": "arkham"})
         self.game.save(update_fields=["state"])
         self.assertIn("otherworld", self.kinds())
 
     def test_clue_adds_search(self):
-        self.game.state["clues_on_board"].append({"location": "arkham"})
+        self.game.state["clues_on_board"].append({"location_id": "arkham"})
         self.game.save(update_fields=["state"])
         self.assertIn("search", self.kinds())
 
     def test_expedition_adds_expedition(self):
         # В Аркхэме expedition уже базовая; проверим на глуши без неё
         self.set_location("space-4")
-        self.game.state["expedition"] = {"location": "space-4"}
+        self.game.state["expedition"] = {"location_id": "space-4"}
         self.game.save(update_fields=["state"])
         self.assertIn("expedition", self.kinds())
 
     def test_expedition_other_location_not_added(self):
         self.set_location("space-4")
-        self.game.state["expedition"] = {"location": "amazon"}
+        self.game.state["expedition"] = {"location_id": "amazon"}
         self.game.save(update_fields=["state"])
         self.assertNotIn("expedition", self.kinds())
 
     def test_ruins_adds_ruins(self):
-        self.game.state["ruins"] = {"location": "arkham"}
+        self.game.state["ruins"] = {"location_id": "arkham"}
         self.game.save(update_fields=["state"])
         self.assertIn("ruins", self.kinds())
 
     def test_rumor_adds_special(self):
-        self.game.state["rumors"] = [{"card_id": 1, "location": "arkham"}]
+        self.game.state["rumors"] = [{"card_id": 1, "location_id": "arkham"}]
         self.game.save(update_fields=["state"])
         self.assertIn("special", self.kinds())
 
     def test_multiple_sources_all_listed(self):
         # Город + врата + улика + экспедиция + руины + слух
-        self.game.state["gates"].append({"location": "arkham"})
-        self.game.state["clues_on_board"].append({"location": "arkham"})
-        self.game.state["expedition"] = {"location": "arkham"}
-        self.game.state["ruins"] = {"location": "arkham"}
-        self.game.state["rumors"] = [{"card_id": 1, "location": "arkham"}]
+        self.game.state["gates"].append({"location_id": "arkham"})
+        self.game.state["clues_on_board"].append({"location_id": "arkham"})
+        self.game.state["expedition"] = {"location_id": "arkham"}
+        self.game.state["ruins"] = {"location_id": "arkham"}
+        self.game.state["rumors"] = [{"card_id": 1, "location_id": "arkham"}]
         self.game.save(update_fields=["state"])
         kinds = self.kinds()
         for expected in ("america", "expedition", "otherworld", "search",
@@ -159,7 +159,7 @@ class AvailableEncounterTests(EncounterTestBase):
 
     def test_no_duplicates(self):
         # expedition и как базовая, и как жетон — не дублируется
-        self.game.state["expedition"] = {"location": "arkham"}
+        self.game.state["expedition"] = {"location_id": "arkham"}
         self.game.save(update_fields=["state"])
         kinds = self.kinds()
         self.assertEqual(kinds.count("expedition"), 1)
@@ -177,7 +177,7 @@ class AvailableEncounterTests(EncounterTestBase):
         )
 
     def test_source_labels(self):
-        self.game.state["gates"].append({"location": "arkham"})
+        self.game.state["gates"].append({"location_id": "arkham"})
         self.game.save(update_fields=["state"])
         by_kind = {e["kind"]: e for e in encounters.available_encounters(
             self.game, self.player.id)}

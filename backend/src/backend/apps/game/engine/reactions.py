@@ -12,10 +12,9 @@ state["pending_choice"] описание и ждёт ответа игрока �
 запросом. Это не блокирует процесс (всё синхронно), но требует, чтобы
 бой умел «приостановиться» и «продолжиться» после ответа.
 
-Структура — модель `state_models.PendingChoice` (пишется в оба ключа:
-state["pending_choice"] и state["pending_reaction"] — обратная
-совместимость; читается через `get_pending`, который валидирует dict
-в модель):
+Структура — модель `state_models.PendingChoice` (пишется в
+state["pending_choice"]; читается через `get_pending`, который валидирует
+dict в модель):
     PendingChoice(id, kind="reaction", player_id, card_id, side, event,
                   amount, target_player_id, monster_token_id, resume)
 Для kind="optional" — steps/cost/prompt; поле resume — данные
@@ -256,27 +255,20 @@ def build_optional_pending(
 
 
 def _store_pending(game: Game, pending: PendingChoice) -> None:
-    """Сохраняет PendingChoice в Game.state (оба ключа — совместимость).
-
-    В state пишется JSON-dict (`model_dump`), а не объект модели:
-    Game.state сериализуется в БД. Старый ключ pending_reaction —
-    зеркало нового pending_choice.
-    """
+    """Сохраняет PendingChoice в Game.state (JSON-dict, не модель)."""
     state = dict(game.state or {})
-    dumped = pending.model_dump()
-    state["pending_choice"] = dumped
-    state["pending_reaction"] = dumped
+    state["pending_choice"] = pending.model_dump()
     game.state = state
 
 
 def get_pending(game: Game) -> PendingChoice | None:
     """Текущий ожидающий выбор как модель (reaction/optional/grant).
 
-    Читает state["pending_choice"] (или старый pending_reaction) и
-    валидирует dict в PendingChoice. None — ожидания нет.
+    Читает state["pending_choice"] и валидирует dict в PendingChoice.
+    None — ожидания нет.
     """
     state = game.state or {}
-    raw = state.get("pending_choice") or state.get("pending_reaction")
+    raw = state.get("pending_choice")
     if not raw:
         return None
     return PendingChoice.model_validate(raw)
@@ -285,7 +277,6 @@ def get_pending(game: Game) -> PendingChoice | None:
 def clear_pending(game: Game) -> None:
     state = dict(game.state or {})
     state.pop("pending_choice", None)
-    state.pop("pending_reaction", None)
     game.state = state
 
 
@@ -445,7 +436,7 @@ def make_loss_guard(
     Возвращает колбэк guard(event, amount, target_player_id) -> bool.
     Колбэк ищет реакции на событие у ВСЕХ сыщиков (реакция может быть у
     другого игрока), применимые к цели target_player_id. Если реакция
-    найдена — ставит pending_reaction (владелец карты отвечает, цель —
+    найдена — ставит pending_choice (владелец карты отвечает, цель —
     target_player_id) и возвращает True («потеря отложена»). Иначе False.
 
     Цель передаётся динамически (из _op_lose), т.к. один эффект может

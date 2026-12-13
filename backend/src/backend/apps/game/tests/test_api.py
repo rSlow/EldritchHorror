@@ -43,7 +43,7 @@ class ApiTestBase(TestCase):
             "skills": {"Знания": 2, "Общение": 3, "Внимание": 2, "Сила": 3, "Воля": 3},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
             "inventory": {"assets": [], "spells": [], "artifacts": [],
-                          "conditions": [], "tickets": [{"transport": "train"}], "clues": [{"location": ""}]*2,
+                          "conditions": [], "tickets": [{"transport": "train"}], "clues": [{"location_id": ""}]*2,
                           "focus": []},
             "defeated": False, "delayed": False, "local_actions_used": [],
         }
@@ -132,7 +132,7 @@ class LocalMoveApiTests(ApiTestBase):
 class CombatApiTests(ApiTestBase):
     def test_combat(self):
         self.game.state["monsters"] = [{
-            "token_id": 1, "name": "Гуль", "location": "arkham",
+            "token_id": 1, "name": "Гуль", "location_id": "arkham",
             "toughness": 1, "current_health": 0,
             "horror": None, "damage": {"skill": "Сила", "modifier": 0, "amount": 1},
             "epic": False, "abilities": [],

@@ -8,7 +8,7 @@
     {
         "token_id": 7,
         "name": "Глубоководный",
-        "location": "Иннсмут",
+        "location_id": "innsmouth",
         "toughness": 2,          # стойкость
         "current_health": 0,     # накопленные раны
         "horror": {"skill": "Воля", "modifier": 0, "amount": 2} | None,
@@ -30,8 +30,6 @@
 from __future__ import annotations
 
 from typing import Any
-
-from pydantic import ValidationError
 
 from apps.game.engine.dice import roll_check
 from apps.game.models import Game
@@ -280,7 +278,7 @@ def resume_after_reaction(
     player_id: int,
     *,
     remaining_loss: int,
-    resume: CombatResume | dict[str, Any] | None = None,
+    resume: CombatResume,
 ) -> CombatResumeResult:
     """Продолжает бой после ответа на реакцию.
 
@@ -288,23 +286,8 @@ def resume_after_reaction(
     проверяет выбывание сыщика и победу над монстром. Вызывается из
     сервиса после reactions.resolve.
 
-    `resume` — данные продолжения (stage/token_id/loss). Если не переданы,
-    берутся из pending_reaction (для обратной совместимости).
+    `resume` — данные продолжения (stage/token_id/loss) моделью.
     """
-    if resume is None:
-        from apps.game.engine import reactions
-
-        pending = reactions.get_pending(game)
-        if not pending:
-            raise CombatError("Нет ожидающей реакции")
-        resume = pending.resume
-    if isinstance(resume, dict):
-        try:
-            resume = CombatResume.model_validate(resume)
-        except ValidationError as exc:
-            raise CombatError(
-                "Некорректные данные продолжения боя"
-            ) from exc
     if not isinstance(resume, CombatResume):
         raise CombatError("Некорректные данные продолжения боя")
     stage = resume.stage

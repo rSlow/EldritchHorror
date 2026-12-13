@@ -39,7 +39,7 @@ class CollectionKeyTests(TestCase):
     def test_investigator_keys_coerced_to_int(self):
         """JSON-ключи "7" валидируются в int 7 (внешняя идентичность)."""
         gs = GameState.model_validate(
-            {"investigators": {"7": {"location": "arkham"}}}
+            {"investigators": {"7": {"location_id": "arkham"}}}
         )
         self.assertEqual(list(gs.investigators), [7])
         self.assertIn(7, gs.investigators)
@@ -58,7 +58,7 @@ class CollectionKeyTests(TestCase):
     def test_save_game_state_writes_json_keys(self):
         """save_game_state пишет JSON (ключи-строки), но модель — типизирована."""
         gs = GameState()
-        gs.investigators[1] = InvestigatorState(location="arkham")
+        gs.investigators[1] = InvestigatorState(location_id="arkham")
         gs.encounter_decks[EncounterDeck.AMERICA] = Deck(cards=[5], index=0)
         save_game_state(self.game, gs)
         self.assertEqual(list(self.game.state["investigators"]), ["1"])
@@ -80,10 +80,10 @@ class CollectionKeyTests(TestCase):
         state = GameState.model_validate({
             "world": {"arkham": {"id": "arkham", "type": "city",
                                  "decks": ["america"]}},
-            "expedition": {"location": "rome"},
-            "ruins": {"location": "himalayas"},
+            "expedition": {"location_id": "rome"},
+            "ruins": {"location_id": "himalayas"},
             "rumors": [{"card_id": 5, "name": "Слух",
-                        "location": "london"}],
+                        "location_id": "london"}],
             "mythos_deck": [{"card_id": 7, "name": "Миф",
                              "stage": "stage_1"}],
         })
@@ -94,29 +94,6 @@ class CollectionKeyTests(TestCase):
         self.assertEqual(state.rumors[0].card_id, 5)
         self.assertEqual(state.mythos_deck[0].stage, "stage_1")
 
-    def test_legacy_location_names_converted_to_ids(self):
-        """Старые состояния с именами локаций нормализуются в id."""
-        state = GameState.model_validate({
-            "world": {
-                "Аркхэм": {"id": "arkham", "name": "Аркхэм",
-                           "type": "city"},
-            },
-            "investigators": {"1": {"location": "Аркхэм"}},
-            "monsters": [{"token_id": 1, "location": "Аркхэм"}],
-            "gates": [{"location": "Аркхэм"}],
-            "clues_on_board": [{"location": "Аркхэм"}],
-            "expedition": {"location": "Аркхэм"},
-            "ruins": {"location": "Аркхэм"},
-            "rumors": [{"card_id": 1, "location": "Архэм"}],
-        })
-        self.assertEqual(list(state.world), ["arkham"])
-        self.assertEqual(state.investigators[1].location_id, "arkham")
-        self.assertEqual(state.monsters[0].location_id, "arkham")
-        self.assertEqual(state.gates[0].location_id, "arkham")
-        self.assertEqual(state.clues_on_board[0].location_id, "arkham")
-        self.assertEqual(state.expedition.location_id, "arkham")
-        self.assertEqual(state.ruins.location_id, "arkham")
-
     def test_location_helpers(self):
         """resolve_location_id принимает имя/id; location_name — id → имя."""
         world = {"arkham": WorldLocation(id="arkham", name="Аркхэм")}
@@ -124,11 +101,6 @@ class CollectionKeyTests(TestCase):
         self.assertEqual(resolve_location_id(world, "arkham"), "arkham")
         self.assertEqual(location_name(world, "arkham"), "Аркхэм")
         self.assertEqual(location_name(world, "unknown"), "unknown")
-
-    def test_legacy_location_key_accepted_on_read(self):
-        """Старый ключ `location` читается (алиас), но поле — location_id."""
-        inv = InvestigatorState.model_validate({"location": "arkham"})
-        self.assertEqual(inv.location_id, "arkham")
 
     def test_choice_accepts_arbitrary_keys(self):
         """`Choice` — модель с extra-полями (ключи задаёт разметка карты)."""
@@ -138,7 +110,7 @@ class CollectionKeyTests(TestCase):
 
     def test_save_writes_location_id_key(self):
         """save_investigator пишет JSON-ключ `location_id`, не `location`."""
-        self.game.state = {"investigators": {"1": {"location": "arkham"}}}
+        self.game.state = {"investigators": {"1": {"location_id": "arkham"}}}
         save_investigator(self.game, 1, InvestigatorState(location_id="london"))
         raw = self.game.state["investigators"]["1"]
         self.assertEqual(raw["location_id"], "london")

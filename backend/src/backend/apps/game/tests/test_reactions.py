@@ -42,7 +42,7 @@ class ReactionTestBase(TestCase):
             "skills": {"Знания": 2, "Общение": 3, "Внимание": 2, "Сила": 2, "Воля": 2},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
             "inventory": {"assets": [], "spells": [], "artifacts": [],
-                          "conditions": [], "tickets": [], "clues": [{"location": ""}]*2,
+                          "conditions": [], "tickets": [], "clues": [{"location_id": ""}]*2,
                           "focus": []},
             "defeated": False, "delayed": False, "local_actions_used": [],
         }
@@ -395,7 +395,7 @@ class OptionalChoiceTests(ReactionTestBase):
 
 
 class PendingChoiceModelTests(ReactionTestBase):
-    """pending_choice/pending_reaction — модель PendingChoice, не dict."""
+    """pending_choice — модель PendingChoice, не dict."""
 
     def test_store_and_read_as_model(self):
         """build_optional_pending пишет dict в оба ключа, get_pending — модель."""
@@ -410,7 +410,6 @@ class PendingChoiceModelTests(ReactionTestBase):
         stored = self.game.state["pending_choice"]
         self.assertIsInstance(stored, dict)  # в state — JSON, не модель
         self.assertEqual(stored["kind"], "optional")
-        self.assertEqual(stored, self.game.state["pending_reaction"])
 
         loaded = reactions.get_pending(self.game)
         self.assertIsInstance(loaded, PendingChoice)
@@ -420,22 +419,6 @@ class PendingChoiceModelTests(ReactionTestBase):
         self.assertEqual(loaded.steps, [{"op": "gain", "target": "self",
                                          "clues": 1}])
         self.assertEqual(loaded.prompt, "Взять улику?")
-
-    def test_read_legacy_pending_reaction_key(self):
-        """Старое состояние только с pending_reaction (dict) читается моделью."""
-        self.game.state.pop("pending_choice", None)
-        self.game.state["pending_reaction"] = {
-            "id": "abc", "player_id": 1, "card_id": 604, "side": 0,
-            "event": "health_lost", "amount": 2, "target_player_id": 1,
-            "monster_token_id": 7,
-            "resume": {"kind": "combat", "stage": "horror",
-                       "token_id": 7, "loss": 2},
-        }
-        pending = reactions.get_pending(self.game)
-        self.assertIsInstance(pending, PendingChoice)
-        self.assertEqual(pending.id, "abc")
-        self.assertEqual(pending.event, "health_lost")
-        self.assertEqual(pending.resume.stage, "horror")
 
     def test_reaction_option_model(self):
         """find_reactions возвращает ReactionOption (не dict)."""

@@ -235,11 +235,11 @@ dict и копирует модель (изоляция мутаций, как �
 **Итог.** В state везде `location_id` (стабильный id): поля
 `InvestigatorState`/`Monster`/`Gate`/`ClueOnBoard`/`ClueItem`/
 `Expedition`/`Ruins`/`OngoingCard`. `GameState.world` — индекс по id
-(`WorldLocation.name` для UI), legacy-состояния с именами нормализуются
-валидатором. Хелперы `resolve_location_id`/`location_name` (`state.py`)
-— перевод имя↔id на границе (API/разметка/логи). JSON-ключ в state —
-`location_id`; старый `location` принимается на чтение
-(`validation_alias`). `actions`/`encounters`/`effects`/`mythos`/`combat`
+(`WorldLocation.name` для UI). Хелперы `resolve_location_id`/
+`location_name` (`state.py`) — перевод имя↔id на границе
+(API/разметка/логи). JSON-ключ в state — только `location_id`:
+легаси-ключ `location`, алиасы и нормализация имён удалены (старых
+партий нет). `actions`/`encounters`/`effects`/`mythos`/`combat`
 — на id; разметка эффектов может использовать имена (резолвятся).
 
 **Проблема.** В `state` локации хранятся по ИМЕНИ (`"Аркхэм"`), а граф

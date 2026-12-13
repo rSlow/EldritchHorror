@@ -58,7 +58,7 @@ def build_world(
 ) -> dict[str, WorldLocation]:
     """Собирает карту мира для набора дополнений.
 
-    Возвращает map: имя локации → `WorldLocation`. Включаются только
+    Возвращает map: id локации → `WorldLocation`. Включаются только
     поля, чьё дополнение входит в expansion_codes. Если expansion_codes
     пуст/None — включаются ВСЕ поля (для тестов/отладки).
     """

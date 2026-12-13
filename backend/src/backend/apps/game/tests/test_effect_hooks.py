@@ -21,6 +21,9 @@ class HookTestBase(TestCase):
             "doom": 15,
             "turn": {"phase": "action", "active_player_id": 1,
                      "actions_done": [], "passed": []},
+            "world": {
+                "arkham": {"id": "arkham", "type": "city"},
+            },
         }
         self.game.save(update_fields=["state"])
         # Карты состояний + колода (состояния — это карты с card_id)
@@ -35,7 +38,7 @@ class HookTestBase(TestCase):
             "skills": {"Знания": 2, "Общение": 3, "Внимание": 2, "Сила": 2, "Воля": 2},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
             "inventory": {"assets": [], "spells": [], "artifacts": [],
-                          "conditions": [], "tickets": [], "clues": [{"location": ""}]*2,
+                          "conditions": [], "tickets": [], "clues": [{"location_id": ""}]*2,
                           "focus": []},
             "defeated": False, "delayed": False, "local_actions_used": [],
         }

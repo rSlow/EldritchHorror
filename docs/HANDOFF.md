@@ -242,7 +242,8 @@
   (`skill_at_least`, `no_condition`, `has_any_condition`,
   `location_has_gate/clue`, `monsters_in_location`, `doom_at_most`,
   `round_at_least`). `pending_reaction` обобщён до `pending_choice`
-  (kind: reaction/optional/grant), обратная совместимость сохранена.
+  (kind: reaction/optional/grant); старый ключ-зеркало `pending_reaction`
+  удалён — state пишет только `pending_choice`.
 - Готово (фаза контактов, Шаг 1): `world.py` (карта мира из
   `data/world.json`, фильтр по дополнениям); `state.EncounterDeck(str,Enum)`,
   `build_encounter_decks` (перемешанные колоды, поисковые/особые — по
@@ -338,17 +339,15 @@
   атрибуты (+проверки типов). Всего **338 тестов**.
 
 - Готово (location_id): локации в state — стабильные id; JSON-ключ —
-  `location_id` (старый `location` принимается только на чтение через
-  `validation_alias` — совместимость legacy-состояний).
-  `GameState.world` — индекс по id (`WorldLocation.name` для UI/логов);
-  legacy-состояния с именами нормализуются валидатором `GameState` по
-  карте мира. `resolve_location_id`/`location_name` (`state.py`) —
+  только `location_id` (легаси-ключ `location` и нормализация имён
+  УДАЛЕНЫ — старых партий нет). `GameState.world` — индекс по id
+  (`WorldLocation.name` для UI/логов). `resolve_location_id`/`location_name` (`state.py`) —
   имя↔id на границе; `actions` (travel/local_move/acquire/rest/
   dreamlands/do_local), `encounters`, `effects` (все location-параметры
   шагов/условий), `mythos`, `combat` — на id. Разметка эффектов может
   использовать имена — они резолвятся при применении; `$ctx.location`
-  уже id. Тесты переведены на id. `test_state_models` (+2: legacy-
-  нормализация и хелперы). Всего **336 тестов**.
+  уже id. Тесты переведены на id (legacy-тесты удалены). Всего
+  **336 тестов**.
 
 - Готово (GameState-сущности): `world` → `dict[str, WorldLocation]`,
   `expedition` → `Expedition`, `ruins` → `Ruins`, `rumors`/`processes`
@@ -413,8 +412,8 @@
 
 - Готово (EffectContext): «плавающий» `ctx` (`dict[str, Any]`) заменён
   pydantic-моделью `effects.EffectContext` (поля player_id/…/loss_guard,
-  `extra="allow"` для `store_as`); `from_any()` принимает dict (обратная
-  совместимость) и копирует модель. Движок и все обработчики — через
+  `extra="allow"` для `store_as`); `from_any()` принимает dict как
+  удобный конструктор для тестов/сервисов и копирует модель. Движок и все обработчики — через
   атрибуты; `$ctx.x` резолвится `getattr`. Вызывающий код
   (`effect_hooks`/`actions`/`combat`/`reactions`/`encounters`/`mythos`)
   собирает модель; `effect_hooks.apply_reckoning` заодно переведён на
@@ -423,10 +422,10 @@
 - Готово (город по карте мира): `actions.do_acquire` больше не полагается
   на зашитый список названий — тип локации берётся из `state["world"]`
   (`type == "city"`), поэтому покупка работает во всех городах всех
-  дополнений. Запасной `_KNOWN_CITIES` — только если локации нет в карте
-  мира (старые партии/упрощённые тесты). `test_actions.AcquireTests` (+2:
-  город из `world` не из списка; `wild` в `world` важнее запасного
-  списка). Всего **299 тестов**.
+  дополнений. Запасной список `_KNOWN_CITIES` УДАЛЁН: если локации нет в
+  карте мира — это не город (данные некорректны). `test_actions`
+  (`AcquireTests` +2: город из `world`; `wild` в `world`). Всего
+  **299 тестов** (на тот момент).
 
 ## СДЕЛАНО (сессия «рефакторинг на pydantic-модели») — 292 теста OK
 

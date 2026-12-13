@@ -33,6 +33,11 @@ class ActionsTestBase(TestCase):
                 str(self.players[1].id): self._inv("arkham"),
             },
             "monsters": [],
+            "world": {
+                "arkham": {"id": "arkham", "type": "city"},
+                "london": {"id": "london", "type": "city"},
+                "amazon": {"id": "amazon", "type": "wild"},
+            },
         }
         self.game.save(update_fields=["state"])
         # Карты состояний + колода (состояния — это карты с card_id)
@@ -48,7 +53,7 @@ class ActionsTestBase(TestCase):
             "skills": {"Знания": 2, "Общение": 3, "Внимание": 2, "Сила": 2, "Воля": 2},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
             "inventory": {"assets": [], "spells": [], "artifacts": [],
-                          "conditions": [], "tickets": [{"transport": "train"}], "clues": [{"location": ""}]*2,
+                          "conditions": [], "tickets": [{"transport": "train"}], "clues": [{"location_id": ""}]*2,
                           "focus": []},
             "defeated": False, "delayed": False,
         }
@@ -109,7 +114,7 @@ class AcquireTests(ActionsTestBase):
             )
 
     def test_acquire_with_monsters_blocked(self):
-        self.game.state["monsters"] = [{"location": "arkham", "name": "Гуль"}]
+        self.game.state["monsters"] = [{"location_id": "arkham", "name": "Гуль"}]
         with self.assertRaises(actions.ActionError):
             actions.do_acquire(self.game, self.players[0].id)
 

@@ -193,7 +193,7 @@ class ClueTests(MythosTestBase):
         self.assertEqual(len(self.state()["clues_on_board"]), 2)
 
     def test_place_clues_avoids_occupied(self):
-        self.state()["clues_on_board"].append({"location": "arkham"})
+        self.state()["clues_on_board"].append({"location_id": "arkham"})
         self.game.save(update_fields=["state"])
         res = mythos.place_clues(self.game, 10, rng=random.Random(1))
         self.assertNotIn("arkham", res.placed)
@@ -335,7 +335,7 @@ class ReckoningTests(MythosTestBase):
         card = self.make_card("Глубоководный", "Монстр", effect)
         self.state()["monsters"] = [{
             "token_id": 1, "card_id": card.id, "name": "Глубоководный",
-            "location": "arkham", "toughness": 2, "current_health": 0,
+            "location_id": "arkham", "toughness": 2, "current_health": 0,
             "horror": None, "damage": None, "epic": False, "abilities": [],
         }]
         self.make_mythos_card("Событие")

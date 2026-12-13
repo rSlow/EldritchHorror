@@ -534,21 +534,6 @@ def do_acquire(
     )
 
 
-# Запасной список городов: используется, только если локации нет в карте
-# мира (старые партии / упрощённые тесты без state["world"]).
-_KNOWN_CITIES = frozenset({
-    "Аркхэм", "Лондон", "Рим", "Стамбул", "Токио", "Шанхай",
-    "Сидней", "Буэнос-Айрес", "Сан-Франциско", "Каир", "Кейптаун",
-    "Александрия", "Амарна", "Иннсмут",
-})
-# Те же города, но по стабильным id (state хранит id).
-_KNOWN_CITY_IDS = frozenset({
-    "arkham", "london", "rome", "istanbul", "tokyo", "shanghai",
-    "sydney", "buenos-aires", "san-francisco", "cairo", "cape-town",
-    "alexandria", "amarna", "innsmouth",
-})
-
-
 def _location_id(
     world: dict[str, WorldLocation], name: str
 ) -> str | None:
@@ -559,16 +544,13 @@ def _location_id(
 
 
 def _is_city(game: Game, location: str) -> bool:
-    """Проверка «это город?» по карте мира.
+    """Проверка «это город?» по карте мира (поле `type`).
 
-    Тип локации берётся из поля `type` карты мира (`world.py`), а не из
-    зашитого списка названий: так работают все города всех дополнений.
-    Если локации в карте мира нет — откатываемся на `_KNOWN_CITIES`.
+    Локации нет в карте мира — это не город (данные партии некорректны).
     """
     world = load_game_state(game).world
-    if location in world:
-        return world[location].type == "city"
-    return location in _KNOWN_CITIES or location in _KNOWN_CITY_IDS
+    place = world.get(location)
+    return place is not None and place.type == "city"
 
 
 def _monsters_in_location(game: Game, location: str) -> list[Monster]:

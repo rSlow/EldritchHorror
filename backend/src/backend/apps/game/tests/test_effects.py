@@ -39,7 +39,7 @@ class EffectsTestBase(TestCase):
             "skills": {"Знания": 2, "Общение": 3, "Внимание": 2, "Сила": 2, "Воля": 2},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
             "inventory": {"assets": [], "spells": [], "artifacts": [],
-                          "conditions": [], "tickets": [], "clues": [{"location": ""}]*2,
+                          "conditions": [], "tickets": [], "clues": [{"location_id": ""}]*2,
                           "focus": []},
             "defeated": False, "delayed": False,
         }
@@ -264,7 +264,7 @@ class ResolveTests(EffectsTestBase):
 
     def test_resolve_ctx_monster(self):
         self.game.state["monsters"].append({
-            "token_id": 7, "name": "Гуль", "location": "arkham",
+            "token_id": 7, "name": "Гуль", "location_id": "arkham",
             "toughness": 5, "current_health": 0, "horror": None,
             "damage": None, "epic": False, "abilities": [],
         })
@@ -695,7 +695,7 @@ class NewConditionTests(EffectsTestBase):
         self.assertIn("Благословение", [c["name"] for c in self.inv(1)["inventory"]["conditions"]])
 
     def test_location_has_clue(self):
-        self.game.state["clues_on_board"] = [{"location": "arkham"}]
+        self.game.state["clues_on_board"] = [{"location_id": "arkham"}]
         self.game.save(update_fields=["state"])
         eff = self._if({"type": "location_has_clue"},
                        [{"op": "gain", "target": "self", "clues": 1}])
@@ -703,7 +703,7 @@ class NewConditionTests(EffectsTestBase):
         self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
     def test_location_has_gate(self):
-        self.game.state["gates"] = [{"location": "arkham"}]
+        self.game.state["gates"] = [{"location_id": "arkham"}]
         self.game.save(update_fields=["state"])
         eff = self._if({"type": "location_has_gate"},
                        [{"op": "gain", "target": "self", "clues": 1}])
@@ -711,7 +711,7 @@ class NewConditionTests(EffectsTestBase):
         self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
     def test_monsters_in_location(self):
-        self.game.state["monsters"] = [{"token_id": 1, "location": "arkham"}]
+        self.game.state["monsters"] = [{"token_id": 1, "location_id": "arkham"}]
         self.game.save(update_fields=["state"])
         eff = self._if({"type": "monsters_in_location"},
                        [{"op": "gain", "target": "self", "clues": 1}])
@@ -794,7 +794,7 @@ class NearestLocationTests(EffectsTestBase):
         self.assertEqual(res["log"][0]["op"], "nearest_location")
 
     def test_nearest_clue(self):
-        self.game.state["clues_on_board"] = [{"location": "london"}]
+        self.game.state["clues_on_board"] = [{"location_id": "london"}]
         self.game.save(update_fields=["state"])
         eff = {"steps": [{"op": "nearest_location", "target_kind": "clue",
                           "from": "arkham", "store_as": "found"}]}

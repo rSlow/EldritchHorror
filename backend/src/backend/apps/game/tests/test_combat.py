@@ -44,9 +44,9 @@ class CombatTestBase(TestCase):
     def inv(self, idx):
         return self.game.state["investigators"][str(self.players[idx].id)]
 
-    def add_monster(self, **kw):
+    def add_monster(self, location="arkham", **kw):
         m = {
-            "token_id": 1, "name": "Гуль", "location": "arkham",
+            "token_id": 1, "name": "Гуль", "location_id": location,
             "toughness": 2, "current_health": 0,
             "horror": {"skill": "Воля", "modifier": 0, "amount": 1},
             "damage": {"skill": "Сила", "modifier": 0, "amount": 1},
