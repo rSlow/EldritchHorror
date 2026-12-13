@@ -176,7 +176,7 @@ def apply_reckoning(
         _run(m.card_id, source="monster", ctx=effects.EffectContext(
             rng=rng,
             monster_token_id=m.token_id,
-            location=m.location,
+            location=m.location_id,
         ))
 
     # 2) Древний

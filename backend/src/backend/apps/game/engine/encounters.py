@@ -59,7 +59,7 @@ def _inv(game: Game, player_id: int):
 
 
 def _location(game: Game, player_id: int) -> str:
-    return _inv(game, player_id).location
+    return _inv(game, player_id).location_id
 
 
 def _world(game: Game) -> dict[str, WorldLocation]:
@@ -67,28 +67,28 @@ def _world(game: Game) -> dict[str, WorldLocation]:
 
 
 def _has_gate(state: GameState, location: str) -> bool:
-    return any(g.location == location for g in state.gates)
+    return any(g.location_id == location for g in state.gates)
 
 
 def _has_clue(state: GameState, location: str) -> bool:
-    return any(c.location == location for c in state.clues_on_board)
+    return any(c.location_id == location for c in state.clues_on_board)
 
 
 def _expedition_location(state: GameState) -> str:
     """Локация жетона текущей экспедиции ('' если экспедиции нет)."""
     exp = state.expedition
-    return exp.location if exp is not None else ""
+    return exp.location_id if exp is not None else ""
 
 
 def _has_ruins(state: GameState, location: str) -> bool:
     """Есть ли в локации жетон таинственных руин."""
     ruins = state.ruins
-    return ruins is not None and ruins.location == location
+    return ruins is not None and ruins.location_id == location
 
 
 def _has_rumor(state: GameState, location: str) -> bool:
     """Есть ли в локации активный слух (особый контакт)."""
-    return any(rumor.location == location for rumor in state.rumors)
+    return any(rumor.location_id == location for rumor in state.rumors)
 
 
 # ---------------------------------------------------------------------------

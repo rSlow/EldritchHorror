@@ -27,19 +27,19 @@ class EncounterTestBase(TestCase):
             game=self.game, user=self.host, seat_order=0
         )
         self.game.state = {
-            "investigators": {str(self.player.id): self._inv("Аркхэм")},
+            "investigators": {str(self.player.id): self._inv("arkham")},
             "monsters": [],
             "gates": [],
             "clues_on_board": [],
             "rumors": [],
             "expedition": {},
             "world": {
-                "Аркхэм": {"type": "city", "decks": ["america", "expedition"]},
-                "Лондон": {"type": "city", "decks": ["europe", "expedition"]},
-                "Клетка 2": {"type": "sea", "decks": ["general"]},
-                "Клетка 4": {"type": "wild", "decks": ["general"]},
-                "Амазония": {"type": "wild", "decks": ["expedition"]},
-                "Плато Ленг": {"type": "", "decks": ["mountains", "antarctica"]},
+                "arkham": {"type": "city", "decks": ["america", "expedition"]},
+                "london": {"type": "city", "decks": ["europe", "expedition"]},
+                "space-2": {"type": "sea", "decks": ["general"]},
+                "space-4": {"type": "wild", "decks": ["general"]},
+                "amazon": {"type": "wild", "decks": ["expedition"]},
+                "plateau-of-leng": {"type": "", "decks": ["mountains", "antarctica"]},
             },
         }
         self.game.save(update_fields=["state"])
@@ -63,7 +63,7 @@ class EncounterTestBase(TestCase):
         self.inv()["location"] = location
         self.game.save(update_fields=["state"])
 
-    def add_monster(self, token_id=1, location="Аркхэм", epic=False):
+    def add_monster(self, token_id=1, location="arkham", epic=False):
         self.game.state["monsters"].append({
             "token_id": token_id, "name": "Гуль", "location": location,
             "toughness": 2, "current_health": 0,
@@ -86,7 +86,7 @@ class PendingCombatTests(EncounterTestBase):
         self.assertEqual([m.token_id for m in order], [1, 2])
 
     def test_monsters_other_location_ignored(self):
-        self.add_monster(token_id=1, location="Лондон")
+        self.add_monster(token_id=1, location="london")
         self.assertEqual(encounters.pending_combat(self.game, self.player.id), [])
 
 
@@ -96,15 +96,15 @@ class AvailableEncounterTests(EncounterTestBase):
         self.assertEqual(self.kinds(), ["america", "expedition"])
 
     def test_sea_uses_general(self):
-        self.set_location("Клетка 2")
+        self.set_location("space-2")
         self.assertEqual(self.kinds(), ["general"])
 
     def test_wild_uses_general(self):
-        self.set_location("Клетка 4")
+        self.set_location("space-4")
         self.assertEqual(self.kinds(), ["general"])
 
     def test_antarctica_decks(self):
-        self.set_location("Плато Ленг")
+        self.set_location("plateau-of-leng")
         self.assertEqual(self.kinds(), ["mountains", "antarctica"])
 
     def test_monsters_block_noncombat(self):
@@ -112,45 +112,45 @@ class AvailableEncounterTests(EncounterTestBase):
         self.assertEqual(self.kinds(), [])
 
     def test_gate_adds_otherworld(self):
-        self.game.state["gates"].append({"location": "Аркхэм"})
+        self.game.state["gates"].append({"location": "arkham"})
         self.game.save(update_fields=["state"])
         self.assertIn("otherworld", self.kinds())
 
     def test_clue_adds_search(self):
-        self.game.state["clues_on_board"].append({"location": "Аркхэм"})
+        self.game.state["clues_on_board"].append({"location": "arkham"})
         self.game.save(update_fields=["state"])
         self.assertIn("search", self.kinds())
 
     def test_expedition_adds_expedition(self):
         # В Аркхэме expedition уже базовая; проверим на глуши без неё
-        self.set_location("Клетка 4")
-        self.game.state["expedition"] = {"location": "Клетка 4"}
+        self.set_location("space-4")
+        self.game.state["expedition"] = {"location": "space-4"}
         self.game.save(update_fields=["state"])
         self.assertIn("expedition", self.kinds())
 
     def test_expedition_other_location_not_added(self):
-        self.set_location("Клетка 4")
-        self.game.state["expedition"] = {"location": "Амазония"}
+        self.set_location("space-4")
+        self.game.state["expedition"] = {"location": "amazon"}
         self.game.save(update_fields=["state"])
         self.assertNotIn("expedition", self.kinds())
 
     def test_ruins_adds_ruins(self):
-        self.game.state["ruins"] = {"location": "Аркхэм"}
+        self.game.state["ruins"] = {"location": "arkham"}
         self.game.save(update_fields=["state"])
         self.assertIn("ruins", self.kinds())
 
     def test_rumor_adds_special(self):
-        self.game.state["rumors"] = [{"card_id": 1, "location": "Аркхэм"}]
+        self.game.state["rumors"] = [{"card_id": 1, "location": "arkham"}]
         self.game.save(update_fields=["state"])
         self.assertIn("special", self.kinds())
 
     def test_multiple_sources_all_listed(self):
         # Город + врата + улика + экспедиция + руины + слух
-        self.game.state["gates"].append({"location": "Аркхэм"})
-        self.game.state["clues_on_board"].append({"location": "Аркхэм"})
-        self.game.state["expedition"] = {"location": "Аркхэм"}
-        self.game.state["ruins"] = {"location": "Аркхэм"}
-        self.game.state["rumors"] = [{"card_id": 1, "location": "Аркхэм"}]
+        self.game.state["gates"].append({"location": "arkham"})
+        self.game.state["clues_on_board"].append({"location": "arkham"})
+        self.game.state["expedition"] = {"location": "arkham"}
+        self.game.state["ruins"] = {"location": "arkham"}
+        self.game.state["rumors"] = [{"card_id": 1, "location": "arkham"}]
         self.game.save(update_fields=["state"])
         kinds = self.kinds()
         for expected in ("america", "expedition", "otherworld", "search",
@@ -159,7 +159,7 @@ class AvailableEncounterTests(EncounterTestBase):
 
     def test_no_duplicates(self):
         # expedition и как базовая, и как жетон — не дублируется
-        self.game.state["expedition"] = {"location": "Аркхэм"}
+        self.game.state["expedition"] = {"location": "arkham"}
         self.game.save(update_fields=["state"])
         kinds = self.kinds()
         self.assertEqual(kinds.count("expedition"), 1)
@@ -177,7 +177,7 @@ class AvailableEncounterTests(EncounterTestBase):
         )
 
     def test_source_labels(self):
-        self.game.state["gates"].append({"location": "Аркхэм"})
+        self.game.state["gates"].append({"location": "arkham"})
         self.game.save(update_fields=["state"])
         by_kind = {e["kind"]: e for e in encounters.available_encounters(
             self.game, self.player.id)}
@@ -298,21 +298,21 @@ class BuildInitialStateTests(TestCase):
     def test_state_has_world_and_decks(self):
         state = build_initial_state(self.game, [], rng=random.Random(1))
         # Базовая игра: основное поле содержит Аркхэм
-        self.assertIn("Аркхэм", state.world)
-        self.assertEqual(state.world["Аркхэм"].type, "city")
+        self.assertIn("arkham", state.world)
+        self.assertEqual(state.world["arkham"].type, "city")
         self.assertIsInstance(state.encounter_decks, dict)
 
     def test_world_excludes_disabled_expansions(self):
         state = build_initial_state(self.game, [], rng=random.Random(1))
         # Египет (utp) не включён — его локаций нет
-        self.assertNotIn("Александрия", state.world)
+        self.assertNotIn("alexandria", state.world)
         # Антарктида (mom) не включена
-        self.assertNotIn("Плато Ленг", state.world)
+        self.assertNotIn("plateau-of-leng", state.world)
 
     def test_world_includes_enabled_expansion(self):
         self.game.expansions.add(Expansion.objects.create(code="utp", name="Под пирамидами"))
         state = build_initial_state(self.game, [], rng=random.Random(1))
-        self.assertIn("Александрия", state.world)
+        self.assertIn("alexandria", state.world)
 
 
 class ResolveEncounterTests(EncounterTestBase):
@@ -415,8 +415,8 @@ class ResolveEncounterTests(EncounterTestBase):
         self._set_deck("america", [card.id])
         encounters.resolve_encounter(
             self.game, self.player.id, "america",
-            choice={"location": "Лондон"})
-        self.assertEqual(self.inv()["location"], "Лондон")
+            choice={"location": "london"})
+        self.assertEqual(self.inv()["location"], "london")
 
     def test_effect_error_reported(self):
         # Кривой эффект не роняет розыгрыш, а попадает в effect_errors

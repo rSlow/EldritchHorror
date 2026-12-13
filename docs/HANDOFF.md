@@ -329,6 +329,19 @@
   `mythos`/`reactions` передают константы вместо строк.
   `test_effects.EffectTriggerEnumTests` (+5). Всего **297 тестов**.
 
+- Готово (location_id): локации в state — стабильные id (`location_id`
+  в моделях; JSON-ключ исторически `location` через
+  `serialization_alias` — совместимость со старыми состояниями).
+  `GameState.world` — индекс по id (`WorldLocation.name` для UI/логов);
+  legacy-состояния с именами нормализуются валидатором `GameState` по
+  карте мира. `resolve_location_id`/`location_name` (`state.py`) —
+  имя↔id на границе; `actions` (travel/local_move/acquire/rest/
+  dreamlands/do_local), `encounters`, `effects` (все location-параметры
+  шагов/условий), `mythos`, `combat` — на id. Разметка эффектов может
+  использовать имена — они резолвятся при применении; `$ctx.location`
+  уже id. Тесты переведены на id. `test_state_models` (+2: legacy-
+  нормализация и хелперы). Всего **336 тестов**.
+
 - Готово (GameState-сущности): `world` → `dict[str, WorldLocation]`,
   `expedition` → `Expedition`, `ruins` → `Ruins`, `rumors`/`processes`
   → `list[OngoingCard]`, `mythos_deck` → `list[MythosCardRef]`.
@@ -470,14 +483,11 @@
 
 ## Следующий шаг
 
-**Следующий шаг — локации по `location_id`** (см. `docs/backlog.md`,
-«Локации: хранить по id»; теперь state на моделях, можно делать): ключ
-`GameState.world` — `id`-slug, в state везде `location_id`, имена —
-только на границе UI/API, разметка эффектов — на id (или резолв
-имя→id при импорте). Поиск по имени локации убираем полностью.
-
-После этого — оставшиеся result-словари и `choice` (см. backlog),
-затем `extra="forbid"` в моделях DSL после миграции разметки.
+**Следующий шаг — оставшиеся result-словари и `choice`** (см.
+`docs/backlog.md`, раздел «DSL эффектов → pydantic-модели», блок
+«Осталось»): `fight_monster` (результат боя), результаты действий,
+записи лога эффектов, `choice`. Затем включить `extra="forbid"` в
+моделях DSL после миграции разметки.
 
 После этого — продолжить разметку эффектов:
 - остальные карты core с `[Расплата]` (сложные: 3611 Пёс Тиндалоса,

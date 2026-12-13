@@ -27,7 +27,12 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 from apps.game.engine import combat, effect_models
 from apps.game.engine.dice import roll_check
 from apps.game.models import Card, Game
-from apps.game.engine.state import effective_skill, load_game_state, save_game_state
+from apps.game.engine.state import (
+    effective_skill,
+    load_game_state,
+    resolve_location_id,
+    save_game_state,
+)
 from apps.game.engine.state_models import CardItem, ClueOnBoard, GameState, InvestigatorState, Monster
 from apps.game.engine.triggers import EffectTrigger
 
@@ -567,11 +572,13 @@ def _op_discard_condition(game, step: effect_models.DiscardConditionStep, ctx: E
 def _op_move(game, step: effect_models.MoveStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    to_location = _resolve(step.to_location, ctx)
+    to_location = resolve_location_id(
+        _state(game).world, _resolve(step.to_location, ctx)
+    )
     if not to_location:
         raise EffectError("Не указана целевая локация для перемещения")
-    old = inv.location
-    inv.location = to_location
+    old = inv.location_id
+    inv.location_id = to_location
     _save_inv(game, pid, inv)
     return {"op": "move", "player_id": pid, "from": old, "to": to_location}
 
@@ -680,10 +687,12 @@ def _op_damage_monster(
 def _op_damage_monsters_in_location(
     game, step: effect_models.DamageMonstersInLocationStep, ctx: EffectContext
 ):
-    location = _resolve(step.location, ctx) or ctx.location
+    location = resolve_location_id(
+        _state(game).world, _resolve(step.location, ctx) or ctx.location
+    )
     amount = step.amount
     monsters = _state(game).monsters
-    hit = [m.token_id for m in monsters if m.location == location]
+    hit = [m.token_id for m in monsters if m.location_id == location]
     results = []
     for token_id in hit:
         # Монстр мог быть побеждён предыдущим уроном — проверяем наличие
@@ -713,7 +722,9 @@ def _op_spawn_monster(
     (так появляются эпические монстры по указанию слуха/тайны/расплаты).
     Иначе — использует явные параметры шага (name/toughness/epic).
     """
-    location = _resolve(step.location, ctx) or ctx.location
+    location = resolve_location_id(
+        _state(game).world, _resolve(step.location, ctx) or ctx.location
+    )
     count = step.count or 1
     card_id = step.card_id
     card = None
@@ -741,7 +752,7 @@ def _op_spawn_monster(
             token_id=next_id,
             card_id=card.id if card is not None else None,
             name=base_name,
-            location=location,
+            location_id=location,
             toughness=base_toughness,
             current_health=0,
             horror=step.horror,
@@ -813,7 +824,9 @@ def _op_move_monster(
         token_id = ctx.monster_token_id
     if token_id is None:
         raise EffectError("Не указан монстр для перемещения")
-    to_location = _resolve(step.to_location, ctx)
+    to_location = resolve_location_id(
+        _state(game).world, _resolve(step.to_location, ctx)
+    )
     if not to_location:
         raise EffectError("Не указана целевая локация для монстра")
     state = _state(game)
@@ -825,8 +838,8 @@ def _op_move_monster(
             break
     if target is None:
         raise EffectError("Монстр не найден на поле")
-    old = target.location
-    target.location = to_location
+    old = target.location_id
+    target.location_id = to_location
     state.monsters = monsters
     _save_state(game, state)
     return {"op": "move_monster", "token_id": int(token_id),
@@ -857,24 +870,28 @@ def _op_nearest_location(
     kind = step.target_kind
     if kind not in ("investigator", "monster", "clue", "gate", "expedition"):
         raise EffectError(f"Неизвестный target_kind: {kind}")
-    start = _resolve(step.from_location, ctx) or ctx.location
-    exclude = _resolve(step.exclude, ctx)
+    start = resolve_location_id(
+        _state(game).world, _resolve(step.from_location, ctx) or ctx.location
+    )
+    exclude = resolve_location_id(
+        _state(game).world, _resolve(step.exclude, ctx) or ""
+    )
     store_as = step.store_as
 
     state = _state(game)
 
     def _has_object(loc: str) -> bool:
         if kind == "investigator":
-            return any(inv.location == loc for inv in state.investigators.values())
+            return any(inv.location_id == loc for inv in state.investigators.values())
         if kind == "monster":
-            return any(m.location == loc for m in state.monsters)
+            return any(m.location_id == loc for m in state.monsters)
         if kind == "clue":
-            return any(c.location == loc for c in state.clues_on_board)
+            return any(c.location_id == loc for c in state.clues_on_board)
         if kind == "gate":
-            return any(g.location == loc for g in state.gates)
+            return any(g.location_id == loc for g in state.gates)
         if kind == "expedition":
             exp = state.expedition
-            return exp is not None and exp.location == loc
+            return exp is not None and exp.location_id == loc
         return False
 
     # BFS от стартовой локации
@@ -909,7 +926,9 @@ def _op_open_gate(
     """
     from apps.game.engine import mythos
 
-    location = _resolve(step.location, ctx) or ctx.location
+    location = resolve_location_id(
+        _state(game).world, _resolve(step.location, ctx) or ctx.location
+    )
     if not location:
         raise EffectError("Не указана локация для врат")
     res = mythos.open_gate(
@@ -952,23 +971,27 @@ def _op_modify_doom(game, step: effect_models.ModifyDoomStep, ctx: EffectContext
 
 
 def _op_place_clue(game, step: effect_models.PlaceClueStep, ctx: EffectContext):
-    location = _resolve(step.location, ctx) or ctx.location
+    location = resolve_location_id(
+        _state(game).world, _resolve(step.location, ctx) or ctx.location
+    )
     count = step.count or 1
     state = _state(game)
     clues = list(state.clues_on_board)
     for _ in range(count):
-        clues.append(ClueOnBoard(location=location))
+        clues.append(ClueOnBoard(location_id=location))
     state.clues_on_board = clues
     _save_state(game, state)
     return {"op": "place_clue", "location": location, "count": count}
 
 
 def _op_discard_clue(game, step: effect_models.DiscardClueStep, ctx: EffectContext):
-    location = _resolve(step.location, ctx) or ctx.location
+    location = resolve_location_id(
+        _state(game).world, _resolve(step.location, ctx) or ctx.location
+    )
     state = _state(game)
     clues = list(state.clues_on_board)
     for i, c in enumerate(clues):
-        if c.location == location:
+        if c.location_id == location:
             clues.pop(i)
             break
     state.clues_on_board = clues
@@ -1252,12 +1275,16 @@ def evaluate_condition(
     if ctype == "clues_at_least":
         return inv.inventory.clue_count() >= condition.amount
     if ctype == "in_location":
-        loc = _resolve(condition.location, ctx)
-        return inv.location == loc
+        loc = resolve_location_id(
+            _state(game).world, _resolve(condition.location, ctx)
+        )
+        return inv.location_id == loc
     if ctype == "in_neighbor_location":
         from apps.game.engine import paths
-        loc = _resolve(condition.location, ctx)
-        return bool(loc) and paths.are_neighbors(inv.location, loc)
+        loc = resolve_location_id(
+            _state(game).world, _resolve(condition.location, ctx)
+        )
+        return bool(loc) and paths.are_neighbors(inv.location_id, loc)
     if ctype == "health_below":
         return inv.health < condition.amount
     if ctype == "sanity_below":
@@ -1270,14 +1297,23 @@ def evaluate_condition(
         conds = inv.inventory.condition_names()
         return any(n in conds for n in condition.names)
     if ctype == "location_has_gate":
-        loc = _resolve(condition.location, ctx) or inv.location
-        return any(g.location == loc for g in _state(game).gates)
+        loc = resolve_location_id(
+            _state(game).world,
+            _resolve(condition.location, ctx) or inv.location_id,
+        )
+        return any(g.location_id == loc for g in _state(game).gates)
     if ctype == "location_has_clue":
-        loc = _resolve(condition.location, ctx) or inv.location
-        return any(c.location == loc for c in _state(game).clues_on_board)
+        loc = resolve_location_id(
+            _state(game).world,
+            _resolve(condition.location, ctx) or inv.location_id,
+        )
+        return any(c.location_id == loc for c in _state(game).clues_on_board)
     if ctype == "monsters_in_location":
-        loc = _resolve(condition.location, ctx) or inv.location
-        return any(m.location == loc for m in _state(game).monsters)
+        loc = resolve_location_id(
+            _state(game).world,
+            _resolve(condition.location, ctx) or inv.location_id,
+        )
+        return any(m.location_id == loc for m in _state(game).monsters)
     if ctype == "doom_at_most":
         return _state(game).doom <= condition.amount
     if ctype == "round_at_least":

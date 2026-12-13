@@ -22,8 +22,8 @@ class CombatTestBase(TestCase):
             self.players.append(p)
         self.game.state = {
             "investigators": {
-                str(self.players[0].id): self._inv("Аркхэм"),
-                str(self.players[1].id): self._inv("Аркхэм"),
+                str(self.players[0].id): self._inv("arkham"),
+                str(self.players[1].id): self._inv("arkham"),
             },
             "monsters": [],
         }
@@ -46,7 +46,7 @@ class CombatTestBase(TestCase):
 
     def add_monster(self, **kw):
         m = {
-            "token_id": 1, "name": "Гуль", "location": "Аркхэм",
+            "token_id": 1, "name": "Гуль", "location": "arkham",
             "toughness": 2, "current_health": 0,
             "horror": {"skill": "Воля", "modifier": 0, "amount": 1},
             "damage": {"skill": "Сила", "modifier": 0, "amount": 1},
@@ -61,17 +61,17 @@ class OrderTests(CombatTestBase):
     def test_normal_before_epic(self):
         self.add_monster(token_id=1, epic=True)
         self.add_monster(token_id=2, epic=False)
-        order = combat.monsters_in_location(self.game, "Аркхэм")
+        order = combat.monsters_in_location(self.game, "arkham")
         self.assertEqual([m.token_id for m in order], [2, 1])
 
     def test_only_location(self):
-        self.add_monster(token_id=1, location="Лондон")
-        self.assertEqual(combat.monsters_in_location(self.game, "Аркхэм"), [])
+        self.add_monster(token_id=1, location="london")
+        self.assertEqual(combat.monsters_in_location(self.game, "arkham"), [])
 
 
 class FightTests(CombatTestBase):
     def test_fight_wrong_location(self):
-        self.add_monster(token_id=1, location="Лондон")
+        self.add_monster(token_id=1, location="london")
         with self.assertRaises(combat.CombatError):
             combat.fight_monster(self.game, self.players[0].id, 1)
 
@@ -80,7 +80,7 @@ class FightTests(CombatTestBase):
         self.add_monster(token_id=1, toughness=1, horror=None)
         res = combat.fight_monster(self.game, self.players[0].id, 1, rng=random.Random(1))
         self.assertTrue(res["monster_defeated"])
-        self.assertEqual(combat.monsters_in_location(self.game, "Аркхэм"), [])
+        self.assertEqual(combat.monsters_in_location(self.game, "arkham"), [])
 
     def test_fight_horror_loss(self):
         # Воля 3, ужас 5 — недостача почти гарантирована
@@ -103,7 +103,7 @@ class EffectTests(CombatTestBase):
     def test_remove_normal_by_effect(self):
         self.add_monster(token_id=1, epic=False)
         combat.remove_monster_by_effect(self.game, 1)
-        self.assertEqual(combat.monsters_in_location(self.game, "Аркхэм"), [])
+        self.assertEqual(combat.monsters_in_location(self.game, "arkham"), [])
 
     def test_remove_epic_by_effect_blocked(self):
         self.add_monster(token_id=1, epic=True)

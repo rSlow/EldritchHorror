@@ -165,7 +165,8 @@ POST /api/game/games/ABCD12/action
 - `rest` (`RestPayload`): `{enter_dreamlands?, spend_clue?}`
 - `acquire` (`AcquirePayload`): `{buy_card_ids?, take_loan?}`
 - `trade` (`TradePayload` + `TradeItem`): `{to_player_id, items: [{type, value}], allow_restricted?}`
-- `travel` (`TravelPayload`): `{to_location, ticket?}` (`ticket`: `train`|`ship`)
+- `travel` (`TravelPayload`): `{to_location, ticket?}` — `to_location` можно
+  именем или id (state хранит id); `ticket`: `train`|`ship`
 - `special` (`SpecialPayload`): `{card_id?, monster_token_id?, choice?}`
 - `local` (`LocalPayload`): `{location?}`
 

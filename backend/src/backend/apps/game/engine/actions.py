@@ -27,7 +27,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from apps.game.engine import phases
 from apps.game.engine.dice import roll_check
 from apps.game.models import Card, Game
-from apps.game.engine.state import effective_skill, load_game_state, save_game_state
+from apps.game.engine.state import (
+    effective_skill,
+    load_game_state,
+    resolve_location_id,
+    save_game_state,
+)
 from apps.game.engine.state_models import (
     CardItem,
     InvestigatorState,
@@ -265,13 +270,16 @@ def do_rest(
     result["health_restored"] = inv.health - before_h
     result["sanity_restored"] = inv.sanity - before_s
 
-    # Вход в Мир грёз
+    # Вход в Мир грёз (локация «Зачарованный лес» по id)
+    dreamlands_id = resolve_location_id(
+        load_game_state(game).world, "Зачарованный лес"
+    )
     if enter_dreamlands:
         if spend_clue:
             if inv.inventory.clue_count() < 1:
                 raise ActionError("Нет улики для входа в Мир грёз")
             inv.inventory.spend_clues(1)
-            inv.location = "Зачарованный лес"
+            inv.location_id = dreamlands_id
             result["dreamlands"] = "clue"
         else:
             check = roll_check(
@@ -285,7 +293,7 @@ def do_rest(
                 "passed": check.passed,
             }
             if check.passed:
-                inv.location = "Зачарованный лес"
+                inv.location_id = dreamlands_id
                 result["dreamlands"] = "check_passed"
             else:
                 result["dreamlands"] = "check_failed"
@@ -299,7 +307,7 @@ def do_rest(
 
     rest_effects = effect_hooks.apply_inventory_trigger(
         game, player_id, EffectTrigger.ON_REST,
-        ctx=EffectContext(location=inv.location),
+        ctx=EffectContext(location=inv.location_id),
         loss_guard=reactions.make_loss_guard(game),
     )
     if rest_effects["applied"] or rest_effects["errors"]:
@@ -334,7 +342,7 @@ def do_acquire(
     buy_card_ids = buy_card_ids or []
 
     # Проверка: город без монстров
-    location = inv.location
+    location = inv.location_id
     if not _is_city(game, location):
         raise ActionError("Приобретать активы можно только в городе")
     if _monsters_in_location(game, location):
@@ -420,13 +428,20 @@ _KNOWN_CITIES = frozenset({
     "Сидней", "Буэнос-Айрес", "Сан-Франциско", "Каир", "Кейптаун",
     "Александрия", "Амарна", "Иннсмут",
 })
+# Те же города, но по стабильным id (state хранит id).
+_KNOWN_CITY_IDS = frozenset({
+    "arkham", "london", "rome", "istanbul", "tokyo", "shanghai",
+    "sydney", "buenos-aires", "san-francisco", "cairo", "cape-town",
+    "alexandria", "amarna", "innsmouth",
+})
 
 
 def _location_id(
     world: dict[str, WorldLocation], name: str
 ) -> str | None:
-    """id локации по имени (None, если локации нет в карте мира)."""
-    place = world.get(name)
+    """id локации по имени/id (None, если локации нет в карте мира)."""
+    location_id = resolve_location_id(world, name)
+    place = world.get(location_id)
     return place.id if place else None
 
 
@@ -440,12 +455,12 @@ def _is_city(game: Game, location: str) -> bool:
     world = load_game_state(game).world
     if location in world:
         return world[location].type == "city"
-    return location in _KNOWN_CITIES
+    return location in _KNOWN_CITIES or location in _KNOWN_CITY_IDS
 
 
 def _monsters_in_location(game: Game, location: str) -> list[Monster]:
     monsters = load_game_state(game).monsters
-    return [m for m in monsters if m.location == location]
+    return [m for m in monsters if m.location_id == location]
 
 
 # ---------------------------------------------------------------------------
@@ -481,7 +496,7 @@ def do_trade(
     if to_inv is None:
         raise ActionError("Получатель не найден в партии")
 
-    if from_inv.location != to_inv.location:
+    if from_inv.location_id != to_inv.location_id:
         raise ActionError("Обмен возможен только в одной локации")
 
     if not items:
@@ -586,15 +601,15 @@ def do_travel(
     if not to_location:
         raise ActionError("Не указана целевая локация")
 
-    old = inv.location
-    if old == to_location:
-        raise ActionError("Вы уже в этой локации")
-
-    # Граф путей хранится по id локаций; в state — имена. Переводим.
+    old = inv.location_id
     world = load_game_state(game).world
-    old_id = _location_id(world, old)
     to_id = _location_id(world, to_location)
-    if not old_id or not to_id:
+    if not to_id:
+        raise ActionError("Неизвестная локация")
+    if old == to_id:
+        raise ActionError("Вы уже в этой локации")
+    old_id = _location_id(world, old)
+    if not old_id:
         raise ActionError("Неизвестная локация")
 
     ptype = paths.path_type(old_id, to_id)
@@ -620,12 +635,12 @@ def do_travel(
                 "Для этого пути нужен билет (поезд/корабль)"
             )
 
-    inv.location = to_location
+    inv.location_id = to_id
     _save_inv(game, player_id, inv)
     return {
         "action": ACTION_TRAVEL,
         "from": old,
-        "to": to_location,
+        "to": to_id,
         "path_type": ptype,
         "ticket_used": ticket,
     }
@@ -655,14 +670,15 @@ def do_local_move(
     if not to_location:
         raise ActionError("Не указана целевая локация")
 
-    old = inv.location
-    if old == to_location:
-        raise ActionError("Вы уже в этой локации")
-
+    old = inv.location_id
     world = load_game_state(game).world
-    old_id = _location_id(world, old)
     to_id = _location_id(world, to_location)
-    if not old_id or not to_id:
+    if not to_id:
+        raise ActionError("Неизвестная локация")
+    if old == to_id:
+        raise ActionError("Вы уже в этой локации")
+    old_id = _location_id(world, old)
+    if not old_id:
         raise ActionError("Неизвестная локация")
 
     ptype = paths.path_type(old_id, to_id)
@@ -673,13 +689,13 @@ def do_local_move(
         raise ActionError("Перемещение по местному пути уже использовано "
                           "в этом раунде")
 
-    inv.location = to_location
+    inv.location_id = to_id
     inv.local_paths_used = True
     _save_inv(game, player_id, inv)
     return {
         "action": "local_move",
         "from": old,
-        "to": to_location,
+        "to": to_id,
         "path_type": ptype,
     }
 
@@ -751,7 +767,7 @@ def do_special(
     from apps.game.engine.effects import EffectContext
 
     ctx = EffectContext(
-        location=inv.location,
+        location=inv.location_id,
         monster_token_id=monster_token_id,
         choice=choice,
         rng=rng,
@@ -821,8 +837,13 @@ def do_local(
     — валидация и отметка использования.
     """
     inv = _inv(game, player_id)
-    current = inv.location
-    target = location or current
+    current = inv.location_id
+    if location:
+        target = _location_id(load_game_state(game).world, location)
+        if not target:
+            raise ActionError("Неизвестная локация")
+    else:
+        target = current
 
     if target != current:
         raise ActionError("Местное действие доступно только в своей локации")

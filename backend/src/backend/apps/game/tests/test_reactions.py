@@ -22,7 +22,7 @@ class ReactionTestBase(TestCase):
         self.host = User.objects.create_user(email="r@test.ru", password="x")
         self.game = Game.objects.create(code="REACT1", host=self.host, max_players=4)
         self.game.state = {
-            "investigators": {"1": self._inv("Аркхэм")},
+            "investigators": {"1": self._inv("arkham")},
             "monsters": [],
             "clues_on_board": [],
             "doom": 15,
@@ -98,7 +98,7 @@ class FindReactionsTests(ReactionTestBase):
 class CombatPauseTests(ReactionTestBase):
     def test_combat_pauses_on_health_loss_with_reaction(self):
         # Монстр с ущербом 2, Сила=2 → 2 кубика, rng=1 (провал) → потеря 2
-        self._add_monster(7, "Аркхэм",
+        self._add_monster(7, "arkham",
                           damage={"skill": "Сила", "modifier": 0, "amount": 2})
         card = self._reaction_card(8010, "health_lost", [
             {"op": "prevent_loss", "amount": 99}])
@@ -115,7 +115,7 @@ class CombatPauseTests(ReactionTestBase):
         self.assertEqual(pending.amount, 2)
 
     def test_combat_no_pause_without_reaction(self):
-        self._add_monster(7, "Аркхэм",
+        self._add_monster(7, "arkham",
                           damage={"skill": "Сила", "modifier": 0, "amount": 2})
         res = combat.fight_monster(self.game, 1, 7, rng=self.FixedRng(1))
         self.assertNotIn("pending_reaction", res)
@@ -125,7 +125,7 @@ class CombatPauseTests(ReactionTestBase):
 
 class ResolveReactionTests(ReactionTestBase):
     def _setup_paused_combat(self):
-        self._add_monster(7, "Аркхэм",
+        self._add_monster(7, "arkham",
                           damage={"skill": "Сила", "modifier": 0, "amount": 2})
         card = self._reaction_card(8020, "health_lost", [
             {"op": "check", "skill": "Знания",
@@ -166,7 +166,7 @@ class ResolveReactionTests(ReactionTestBase):
 
 class ResumeCombatTests(ReactionTestBase):
     def test_resume_applies_remaining_loss(self):
-        self._add_monster(7, "Аркхэм",
+        self._add_monster(7, "arkham",
                           damage={"skill": "Сила", "modifier": 0, "amount": 2})
         card = self._reaction_card(8030, "health_lost", [
             {"op": "prevent_loss", "amount": 1}])
@@ -186,7 +186,7 @@ class ResumeCombatTests(ReactionTestBase):
 
     def test_resume_defeats_investigator(self):
         self.inv()["health"] = 1
-        self._add_monster(7, "Аркхэм",
+        self._add_monster(7, "arkham",
                           damage={"skill": "Сила", "modifier": 0, "amount": 2})
         card = self._reaction_card(8031, "health_lost", [
             {"op": "prevent_loss", "amount": 0}])
@@ -205,7 +205,7 @@ class ResumeCombatTests(ReactionTestBase):
 class EffectLossReactionTests(ReactionTestBase):
     """Реакции вне боя: потеря здоровья/рассудка через effects._op_lose."""
 
-    def _add_investigator(self, pid, location="Аркхэм"):
+    def _add_investigator(self, pid, location="arkham"):
         self.game.state["investigators"][str(pid)] = self._inv(location)
         self.game.save(update_fields=["state"])
 

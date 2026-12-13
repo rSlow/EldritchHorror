@@ -83,7 +83,7 @@ def _save_monsters(game: Game, monsters: list[Monster]) -> None:
 
 def monsters_in_location(game: Game, location: str) -> list[Monster]:
     """Монстры в локации в порядке боя: сначала обычные, затем эпические."""
-    here = [m for m in _monsters(game) if m.location == location]
+    here = [m for m in _monsters(game) if m.location_id == location]
     normal = [m for m in here if not m.epic]
     epic = [m for m in here if m.epic]
     return normal + epic
@@ -156,7 +156,7 @@ def fight_monster(
     inv = _inv(game, player_id)
     monster = _find_monster(game, token_id)
 
-    if monster.location != inv.location:
+    if monster.location_id != inv.location_id:
         raise CombatError("Монстр не в вашей локации")
 
     result: dict[str, Any] = {
@@ -175,7 +175,7 @@ def fight_monster(
 
     combat_effects = effect_hooks.apply_inventory_trigger(
         game, player_id, EffectTrigger.ON_COMBAT,
-        ctx=EffectContext(monster_token_id=token_id, location=inv.location),
+        ctx=EffectContext(monster_token_id=token_id, location=inv.location_id),
     )
     if combat_effects["applied"] or combat_effects["errors"]:
         result["effects"] = combat_effects

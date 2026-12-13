@@ -200,7 +200,7 @@ def open_gate(
                 "monster_token_id": None, "doom": res["doom"]}
 
     symbol = symbol or omen_symbol(game)
-    state.gates.append(Gate(location=location, symbol=symbol))
+    state.gates.append(Gate(location_id=location, symbol=symbol))
 
     # С вратами приходит монстр
     monsters = _load_monsters(state)
@@ -258,7 +258,7 @@ def _make_monster(
     """
     card = _draw_monster_card(game, rng=rng)
     if card is None:
-        return Monster(token_id=token_id, name="Монстр", location=location)
+        return Monster(token_id=token_id, name="Монстр", location_id=location)
     meta = (card.data or {}).get("meta", {}) or {}
     from apps.game.engine.state import parse_toughness
     toughness = parse_toughness(meta.get("Стойкость", "1"), game)
@@ -266,7 +266,7 @@ def _make_monster(
         token_id=token_id,
         card_id=card.id,
         name=card.name,
-        location=location,
+        location_id=location,
         toughness=toughness,
     )
 
@@ -289,7 +289,7 @@ def monster_surge(game: Game, *, rng: random.Random | None = None) -> dict[str, 
     spawned: list[int] = []
     for gate in gates:
         token_id = _next_token_id(monsters)
-        monsters.append(_make_monster(game, token_id, gate.location, rng=rng))
+        monsters.append(_make_monster(game, token_id, gate.location_id, rng=rng))
         spawned.append(token_id)
     state.monsters = _dump_monsters(monsters)
     _save_state(game, state)
@@ -312,13 +312,13 @@ def place_clues(
     state = _state(game)
     rng = rng or random.Random()
     clues = list(state.clues_on_board)
-    occupied = {c.location for c in clues}
+    occupied = {c.location_id for c in clues}
     candidates = [loc for loc in _locations(game) if loc not in occupied]
     rng.shuffle(candidates)
 
     placed: list[str] = []
     for loc in candidates[:count]:
-        clues.append(ClueOnBoard(location=loc))
+        clues.append(ClueOnBoard(location_id=loc))
         placed.append(loc)
     state.clues_on_board = clues
     _save_state(game, state)
@@ -429,7 +429,7 @@ def _open_random_gate(
     """Открывает врата в случайной локации без врат (если есть куда)."""
     state = _state(game)
     rng = rng or random.Random()
-    occupied = {g.location for g in state.gates}
+    occupied = {g.location_id for g in state.gates}
     candidates = [loc for loc in _locations(game) if loc not in occupied]
     if not candidates:
         return None

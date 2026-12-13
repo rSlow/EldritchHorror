@@ -15,7 +15,7 @@ class HookTestBase(TestCase):
         self.host = User.objects.create_user(email="h@test.ru", password="x")
         self.game = Game.objects.create(code="HOOK01", host=self.host, max_players=4)
         self.game.state = {
-            "investigators": {"1": self._inv("Аркхэм")},
+            "investigators": {"1": self._inv("arkham")},
             "monsters": [],
             "clues_on_board": [],
             "doom": 15,
@@ -166,7 +166,7 @@ class CombatEffectTests(HookTestBase):
         self.game.save(update_fields=["state"])
 
     def test_combat_effect_damages_monster(self):
-        self._add_monster(7, "Аркхэм", toughness=5)
+        self._add_monster(7, "arkham", toughness=5)
         card = self._card(9040, {"trigger": "on_combat", "steps": [
             {"op": "damage_monster", "token_id": "$ctx.monster_token_id",
              "amount": 2}]}, card_type="Актив")
@@ -178,7 +178,7 @@ class CombatEffectTests(HookTestBase):
         self.assertEqual(m["current_health"], 2)
 
     def test_combat_effect_defeats_monster_early(self):
-        self._add_monster(7, "Аркхэм", toughness=2)
+        self._add_monster(7, "arkham", toughness=2)
         card = self._card(9041, {"trigger": "on_combat", "steps": [
             {"op": "damage_monster", "token_id": "$ctx.monster_token_id",
              "amount": 2}]}, card_type="Актив")
@@ -213,7 +213,7 @@ class SpecialPlayTests(HookTestBase):
         ]}, card_type="Заклинание")
         self.inv()["inventory"]["spells"].append(
             {"card_id": card.id, "name": card.name, "side": 0})
-        self._add_monster(7, "Аркхэм", toughness=5)
+        self._add_monster(7, "arkham", toughness=5)
         res = actions.do_special(
             self.game, 1, card_id=card.id, monster_token_id=7,
             rng=self.FixedRng())

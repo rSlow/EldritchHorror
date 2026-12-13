@@ -74,8 +74,9 @@ def build_world(
             name = place.get("name")
             if not name:
                 continue
-            world[name] = WorldLocation(
-                id=place.get("id", ""),
+            location_id = place.get("id") or name
+            world[location_id] = WorldLocation(
+                id=location_id,
                 name=name,
                 kind=place.get("kind", ""),
                 type=place.get("type", ""),
@@ -99,3 +100,24 @@ def location_decks(
     """Базовые колоды контактов локации (пусто, если локация неизвестна)."""
     place = world.get(location)
     return list(place.decks) if place else []
+
+
+@lru_cache(maxsize=1)
+def _name_to_id() -> dict[str, str]:
+    """Глобальный справочник имя локации → id из data/world.json."""
+    mapping: dict[str, str] = {}
+    for field in _load_raw():
+        for place in field.get("places", []):
+            name, location_id = place.get("name"), place.get("id")
+            if name and location_id:
+                mapping[name] = location_id
+    return mapping
+
+
+def known_location_id(name: str) -> str:
+    """id локации по имени из world.json (независимо от дополнений).
+
+    Нужен, когда локации нет в `GameState.world` (например, «Зачарованный
+    лес» в тесте без карты мира). Неизвестное имя возвращается как есть.
+    """
+    return _name_to_id().get(name, name)

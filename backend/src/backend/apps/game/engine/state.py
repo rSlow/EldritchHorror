@@ -16,7 +16,7 @@
         "<player_id>": {
             "card_id": 1,                 # id листа сыщика
             "name": "Акачи Оньеле",
-            "location": "Южная Африка",   # текущая локация
+            "location": "south-africa",   # id локации (имя — в world)
             "health": 5,                  # текущее здоровье
             "max_health": 5,              # максимум здоровья
             "sanity": 7,                  # текущий рассудок
@@ -47,9 +47,9 @@
     "gates": [],                 # открытые врата
     "monsters": [],              # монстры на поле
     "clues_on_board": [],        # улики на поле
-    "expedition": {...},         # текущая экспедиция
-    "world": {                   # карта мира (локации включённых полей)
-        "Аркхэм": {"type": "city", "decks": ["america", "expedition"], ...}
+    "expedition": {"location": "cairo"},  # жетон экспедиции (id)
+    "world": {                   # карта мира: индекс по id локации
+        "arkham": {"id": "arkham", "name": "Аркхэм", "type": "city", ...}
     },
     "encounter_decks": {         # перемешанные колоды контактов
         "america": {"cards": [id, ...], "index": 0},
@@ -241,11 +241,15 @@ def draw_condition(
     return Card.objects.filter(id=card_id).first()
 
 
-def init_investigator_state(player: Player) -> InvestigatorState:
+def init_investigator_state(
+    player: Player,
+    world: dict[str, WorldLocation] | None = None,
+) -> InvestigatorState:
     """Создаёт начальное состояние сыщика из листа сыщика.
 
     Берёт данные из Card.investigator (health, sanity, skills, start_location)
     и возвращает модель `InvestigatorState` для `GameState.investigators`.
+    Стартовая локация из текста карты (имя) переводится в `location_id`.
     """
     card: Card = player.investigator
     inv_data = (card.data or {}).get("investigator", {}) if card else {}
@@ -256,12 +260,14 @@ def init_investigator_state(player: Player) -> InvestigatorState:
 
     # Стартовая локация: "Южная Африка (локация 15)" -> "Южная Африка"
     start_location = inv_data.get("start_location", "") or ""
-    location = _clean_location(start_location)
+    location_id = _clean_location(start_location)
+    if world:
+        location_id = resolve_location_id(world, location_id)
 
     return InvestigatorState(
         card_id=card.id if card else None,
         name=card.name if card else "",
-        location=location,
+        location_id=location_id,
         health=health,
         max_health=health,
         sanity=sanity,
@@ -303,18 +309,18 @@ def build_initial_state(
     мира (локации включённых дополнений) и перемешанные колоды контактов.
     В JSON (`Game.state`) сохраняется сервисом через `save_game_state`.
     """
+    # Карта мира: только поля включённых дополнений (ключ — id локации)
+    expansion_codes = list(game.expansions.values_list("code", flat=True))
+    world = world_mod.build_world(expansion_codes)
+
     investigators: dict[int, InvestigatorState] = {}
     for player in game.players.select_related("investigator").all():
-        investigators[player.id] = init_investigator_state(player)
+        investigators[player.id] = init_investigator_state(player, world)
 
     # Безысходность (doom) — из листа Древнего
     doom = 0
     if game.ancient:
         doom = int((game.ancient.data or {}).get("ancient", {}).get("doom", 0) or 0)
-
-    # Карта мира: только поля включённых дополнений
-    expansion_codes = list(game.expansions.values_list("code", flat=True))
-    world = world_mod.build_world(expansion_codes)
 
     # Колоды контактов (перемешаны один раз)
     encounter_decks = build_encounter_decks(game, rng=rng)
@@ -341,49 +347,44 @@ def build_initial_state(
 
 
 def get_investigator(game: Game, player_id: int) -> "InvestigatorState | None":
-    """Состояние сыщика как модель InvestigatorState (или None)."""
-    raw = (game.state or {}).get("investigators", {}).get(str(player_id))
-    if raw is None:
-        return None
-    return InvestigatorState.model_validate(raw)
+    """Состояние сыщика как модель InvestigatorState (или None).
+
+    Единая точка чтения: `GameState` (без ручного dict-доступа).
+    """
+    return load_game_state(game).investigators.get(int(player_id))
 
 
 def save_investigator(
     game: Game, player_id: int, inv: "InvestigatorState"
 ) -> None:
-    """Сохраняет модель InvestigatorState обратно в Game.state."""
-    state = dict(game.state or {})
-    investigators = dict(state.get("investigators", {}))
-    investigators[str(player_id)] = inv.model_dump()
-    state["investigators"] = investigators
-    game.state = state
+    """Сохраняет модель InvestigatorState через `save_game_state`."""
+    state = load_game_state(game)
+    state.investigators[int(player_id)] = inv
+    save_game_state(game, state)
 
 
 def load_gates(game: Game) -> list["Gate"]:
     """Врата на поле как модели Gate."""
-    return [Gate.model_validate(g) for g in (game.state or {}).get("gates", [])]
+    return load_game_state(game).gates
 
 
 def save_gates(game: Game, gates: list["Gate"]) -> None:
-    """Сохраняет список Gate обратно в Game.state."""
-    state = dict(game.state or {})
-    state["gates"] = [g.model_dump() for g in gates]
-    game.state = state
+    """Сохраняет список Gate через `save_game_state`."""
+    state = load_game_state(game)
+    state.gates = gates
+    save_game_state(game, state)
 
 
 def load_clues(game: Game) -> list["ClueOnBoard"]:
     """Улики на поле как модели ClueOnBoard."""
-    return [
-        ClueOnBoard.model_validate(c)
-        for c in (game.state or {}).get("clues_on_board", [])
-    ]
+    return load_game_state(game).clues_on_board
 
 
 def save_clues(game: Game, clues: list["ClueOnBoard"]) -> None:
-    """Сохраняет список ClueOnBoard обратно в Game.state."""
-    state = dict(game.state or {})
-    state["clues_on_board"] = [c.model_dump() for c in clues]
-    game.state = state
+    """Сохраняет список ClueOnBoard через `save_game_state`."""
+    state = load_game_state(game)
+    state.clues_on_board = clues
+    save_game_state(game, state)
 
 
 def load_game_state(game: Game) -> GameState:
@@ -402,7 +403,35 @@ def save_game_state(game: Game, gs: GameState) -> None:
     коллекций (player_id, коды колод) снова становятся строками, а
     модели/энумы — простыми значениями.
     """
-    game.state = gs.model_dump(mode="json")
+    game.state = gs.model_dump(mode="json", by_alias=True)
+
+
+def resolve_location_id(
+    world: dict[str, WorldLocation], value: str | None
+) -> str:
+    """Имя локации → стабильный id по карте мира.
+
+    Если значение уже id (есть в `world`) или пустое — возвращаем как есть.
+    Неизвестное имя тоже возвращаем как есть (ошибку даст вызывающий код).
+    """
+    if not value:
+        return ""
+    if value in world:
+        return value
+    for location_id, place in world.items():
+        if place.name == value:
+            return location_id
+    return world_mod.known_location_id(value)
+
+
+def location_name(
+    world: dict[str, WorldLocation], location_id: str | None
+) -> str:
+    """id локации → имя (для UI/логов); неизвестное — как есть."""
+    if not location_id:
+        return ""
+    place = world.get(location_id)
+    return place.name if place else location_id
 
 
 def investigator_count(game: Game) -> int:

@@ -27,8 +27,8 @@ class ApiTestBase(TestCase):
         self.game.status = Game.Status.IN_PROGRESS
         self.game.state = {
             "investigators": {
-                str(self.players[0].id): self._inv("Аркхэм"),
-                str(self.players[1].id): self._inv("Аркхэм"),
+                str(self.players[0].id): self._inv("arkham"),
+                str(self.players[1].id): self._inv("arkham"),
             },
             "monsters": [],
         }
@@ -113,26 +113,26 @@ class ActionApiTests(ApiTestBase):
 class LocalMoveApiTests(ApiTestBase):
     def test_local_move(self):
         self.game.state["world"] = {
-            "Каир": {"id": "cairo", "type": "city"},
-            "Пирамиды": {"id": "pyramids", "type": "wild"},
+            "cairo": {"id": "cairo", "type": "city"},
+            "pyramids": {"id": "pyramids", "type": "wild"},
         }
-        self.game.state["investigators"][str(self.players[0].id)]["location"] = "Каир"
+        self.game.state["investigators"][str(self.players[0].id)]["location"] = "cairo"
         self.game.save()
         r = self.post("/api/game/games/API001/local-move",
-                      {"to_location": "Пирамиды"}, 0)
+                      {"to_location": "pyramids"}, 0)
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json()["to"], "Пирамиды")
+        self.assertEqual(r.json()["to"], "pyramids")
 
     def test_local_move_not_local_path(self):
         r = self.post("/api/game/games/API001/local-move",
-                      {"to_location": "Токио"}, 0)
+                      {"to_location": "tokyo"}, 0)
         self.assertEqual(r.status_code, 400)
 
 
 class CombatApiTests(ApiTestBase):
     def test_combat(self):
         self.game.state["monsters"] = [{
-            "token_id": 1, "name": "Гуль", "location": "Аркхэм",
+            "token_id": 1, "name": "Гуль", "location": "arkham",
             "toughness": 1, "current_health": 0,
             "horror": None, "damage": {"skill": "Сила", "modifier": 0, "amount": 1},
             "epic": False, "abilities": [],

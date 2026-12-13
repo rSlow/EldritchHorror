@@ -19,8 +19,8 @@ class EffectsTestBase(TestCase):
         self.game = Game.objects.create(code="EFF001", host=self.host, max_players=4)
         self.game.state = {
             "investigators": {
-                "1": self._inv("Аркхэм"),
-                "2": self._inv("Лондон"),
+                "1": self._inv("arkham"),
+                "2": self._inv("london"),
             },
             "monsters": [],
             "clues_on_board": [],
@@ -110,9 +110,9 @@ class SkillItemTests(EffectsTestBase):
 
 class MoveDelayTests(EffectsTestBase):
     def test_move(self):
-        eff = {"steps": [{"op": "move", "target": "self", "to_location": "Рим"}]}
+        eff = {"steps": [{"op": "move", "target": "self", "to_location": "rome"}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(self.inv(1)["location"], "Рим")
+        self.assertEqual(self.inv(1)["location"], "rome")
 
     def test_delay(self):
         eff = {"steps": [{"op": "delay", "target": "self"}]}
@@ -164,7 +164,7 @@ class ConditionTests(EffectsTestBase):
 
     def test_condition_all_any_not(self):
         cond = {"type": "all", "of": [
-            {"type": "in_location", "location": "Аркхэм"},
+            {"type": "in_location", "location": "arkham"},
             {"type": "not", "of": {"type": "has_condition", "name": "Долг"}},
         ]}
         self.assertTrue(effects.evaluate_condition(self.game, cond, {"player_id": 1}))
@@ -180,24 +180,24 @@ class MonsterTests(EffectsTestBase):
         self.game.save(update_fields=["state"])
 
     def test_damage_monster(self):
-        self._add_monster(7, "Аркхэм", toughness=3)
+        self._add_monster(7, "arkham", toughness=3)
         eff = {"steps": [{"op": "damage_monster", "token_id": 7, "amount": 2}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
         m = self.game.state["monsters"][0]
         self.assertEqual(m["current_health"], 2)
 
     def test_damage_monster_defeats(self):
-        self._add_monster(7, "Аркхэм", toughness=2)
+        self._add_monster(7, "arkham", toughness=2)
         eff = {"steps": [{"op": "damage_monster", "token_id": 7, "amount": 2}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
         self.assertEqual(len(self.game.state["monsters"]), 0)
 
     def test_damage_monsters_in_location(self):
-        self._add_monster(7, "Аркхэм", toughness=5)
-        self._add_monster(8, "Аркхэм", toughness=5)
-        self._add_monster(9, "Лондон", toughness=5)
+        self._add_monster(7, "arkham", toughness=5)
+        self._add_monster(8, "arkham", toughness=5)
+        self._add_monster(9, "london", toughness=5)
         eff = {"steps": [{"op": "damage_monsters_in_location",
-                          "location": "Аркхэм", "amount": 4}]}
+                          "location": "arkham", "amount": 4}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
         by_id = {m["token_id"]: m for m in self.game.state["monsters"]}
         self.assertEqual(by_id[7]["current_health"], 4)
@@ -205,13 +205,13 @@ class MonsterTests(EffectsTestBase):
         self.assertEqual(by_id[9]["current_health"], 0)
 
     def test_remove_epic_monster_blocked(self):
-        self._add_monster(7, "Аркхэм", epic=True)
+        self._add_monster(7, "arkham", epic=True)
         eff = {"steps": [{"op": "remove_monster", "token_id": 7}]}
         with self.assertRaises(Exception):
             effects.apply_effect(self.game, eff, {"player_id": 1})
 
     def test_spawn_monster(self):
-        eff = {"steps": [{"op": "spawn_monster", "location": "Аркхэм", "count": 2}]}
+        eff = {"steps": [{"op": "spawn_monster", "location": "arkham", "count": 2}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
         self.assertEqual(len(self.game.state["monsters"]), 2)
 
@@ -222,7 +222,7 @@ class MonsterTests(EffectsTestBase):
             external_id=99001, name="Орда зомби", card_type="Эпический монстр",
             data={"meta": {"Стойкость": "7"}}, effect={},
         )
-        eff = {"steps": [{"op": "spawn_monster", "location": "Аркхэм",
+        eff = {"steps": [{"op": "spawn_monster", "location": "arkham",
                           "card_id": card.id}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
         m = self.game.state["monsters"][0]
@@ -239,10 +239,10 @@ class DoomClueTests(EffectsTestBase):
         self.assertEqual(self.game.state["doom"], 13)
 
     def test_place_and_discard_clue(self):
-        place = {"steps": [{"op": "place_clue", "location": "Аркхэм", "count": 2}]}
+        place = {"steps": [{"op": "place_clue", "location": "arkham", "count": 2}]}
         effects.apply_effect(self.game, place, {"player_id": 1})
         self.assertEqual(len(self.game.state["clues_on_board"]), 2)
-        disc = {"steps": [{"op": "discard_clue", "location": "Аркхэм"}]}
+        disc = {"steps": [{"op": "discard_clue", "location": "arkham"}]}
         effects.apply_effect(self.game, disc, {"player_id": 1})
         self.assertEqual(len(self.game.state["clues_on_board"]), 1)
 
@@ -259,12 +259,12 @@ class ForEachTests(EffectsTestBase):
 class ResolveTests(EffectsTestBase):
     def test_resolve_choice_location(self):
         eff = {"steps": [{"op": "move", "target": "self", "to_location": "$choice.location"}]}
-        effects.apply_effect(self.game, eff, {"player_id": 1, "choice": {"location": "Каир"}})
-        self.assertEqual(self.inv(1)["location"], "Каир")
+        effects.apply_effect(self.game, eff, {"player_id": 1, "choice": {"location": "cairo"}})
+        self.assertEqual(self.inv(1)["location"], "cairo")
 
     def test_resolve_ctx_monster(self):
         self.game.state["monsters"].append({
-            "token_id": 7, "name": "Гуль", "location": "Аркхэм",
+            "token_id": 7, "name": "Гуль", "location": "arkham",
             "toughness": 5, "current_health": 0, "horror": None,
             "damage": None, "epic": False, "abilities": [],
         })
@@ -446,7 +446,7 @@ class RollbackTests(EffectsTestBase):
         # apply_effect копирует ctx, поэтому проверяем через побочный
         # эффект: следующий check_by_successes(use_ctx_successes) видит
         # успехи предыдущей проверки.
-        self._add_monster(7, "Аркхэм", toughness=5)
+        self._add_monster(7, "arkham", toughness=5)
         eff = {"steps": [
             {"op": "check", "skill": "Знания"},
             {"op": "check_by_successes", "skill": "Знания",
@@ -465,7 +465,7 @@ class RollbackTests(EffectsTestBase):
 
     def test_check_by_successes_uses_ctx(self):
         # ctx["successes"]=3 → ветка min=3 (damage_monster)
-        self._add_monster(7, "Аркхэм", toughness=5)
+        self._add_monster(7, "arkham", toughness=5)
         eff = {"steps": [{"op": "check_by_successes", "skill": "Знания",
                           "use_ctx_successes": True,
                           "branches": [
@@ -547,7 +547,7 @@ class RollbackTests(EffectsTestBase):
         self.inv(1)["inventory"]["spells"].append(
             {"card_id": card.id, "name": card.name, "side": 0})
         self.inv(1)["skills"]["Знания"] = 3  # 3 кубика → 3 успеха (ветка 3+)
-        self._add_monster(7, "Аркхэм", toughness=10)
+        self._add_monster(7, "arkham", toughness=10)
 
         class FixedRng:
             def randint(self, a, b):
@@ -695,7 +695,7 @@ class NewConditionTests(EffectsTestBase):
         self.assertIn("Благословение", [c["name"] for c in self.inv(1)["inventory"]["conditions"]])
 
     def test_location_has_clue(self):
-        self.game.state["clues_on_board"] = [{"location": "Аркхэм"}]
+        self.game.state["clues_on_board"] = [{"location": "arkham"}]
         self.game.save(update_fields=["state"])
         eff = self._if({"type": "location_has_clue"},
                        [{"op": "gain", "target": "self", "clues": 1}])
@@ -703,7 +703,7 @@ class NewConditionTests(EffectsTestBase):
         self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
     def test_location_has_gate(self):
-        self.game.state["gates"] = [{"location": "Аркхэм"}]
+        self.game.state["gates"] = [{"location": "arkham"}]
         self.game.save(update_fields=["state"])
         eff = self._if({"type": "location_has_gate"},
                        [{"op": "gain", "target": "self", "clues": 1}])
@@ -711,7 +711,7 @@ class NewConditionTests(EffectsTestBase):
         self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
     def test_monsters_in_location(self):
-        self.game.state["monsters"] = [{"token_id": 1, "location": "Аркхэм"}]
+        self.game.state["monsters"] = [{"token_id": 1, "location": "arkham"}]
         self.game.save(update_fields=["state"])
         eff = self._if({"type": "monsters_in_location"},
                        [{"op": "gain", "target": "self", "clues": 1}])
@@ -754,34 +754,34 @@ class HealMoveMonsterTests(EffectsTestBase):
         self.game.save(update_fields=["state"])
 
     def test_heal_monster_amount(self):
-        self._add_monster(7, "Аркхэм", current_health=3)
+        self._add_monster(7, "arkham", current_health=3)
         eff = {"steps": [{"op": "heal_monster", "token_id": 7, "amount": 2}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
         self.assertEqual(self.game.state["monsters"][0]["current_health"], 1)
 
     def test_heal_monster_full(self):
-        self._add_monster(7, "Аркхэм", current_health=4)
+        self._add_monster(7, "arkham", current_health=4)
         eff = {"steps": [{"op": "heal_monster", "token_id": 7, "full": True}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
         self.assertEqual(self.game.state["monsters"][0]["current_health"], 0)
 
     def test_heal_monster_from_ctx(self):
-        self._add_monster(7, "Аркхэм", current_health=2)
+        self._add_monster(7, "arkham", current_health=2)
         eff = {"steps": [{"op": "heal_monster", "amount": 1}]}
         effects.apply_effect(self.game, eff, {"player_id": 1, "monster_token_id": 7})
         self.assertEqual(self.game.state["monsters"][0]["current_health"], 1)
 
     def test_move_monster(self):
-        self._add_monster(7, "Аркхэм")
-        eff = {"steps": [{"op": "move_monster", "token_id": 7, "to_location": "Лондон"}]}
+        self._add_monster(7, "arkham")
+        eff = {"steps": [{"op": "move_monster", "token_id": 7, "to_location": "london"}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(self.game.state["monsters"][0]["location"], "Лондон")
+        self.assertEqual(self.game.state["monsters"][0]["location"], "london")
 
     def test_move_monster_from_ctx(self):
-        self._add_monster(7, "Аркхэм")
-        eff = {"steps": [{"op": "move_monster", "to_location": "Лондон"}]}
+        self._add_monster(7, "arkham")
+        eff = {"steps": [{"op": "move_monster", "to_location": "london"}]}
         effects.apply_effect(self.game, eff, {"player_id": 1, "monster_token_id": 7})
-        self.assertEqual(self.game.state["monsters"][0]["location"], "Лондон")
+        self.assertEqual(self.game.state["monsters"][0]["location"], "london")
 
 
 class NearestLocationTests(EffectsTestBase):
@@ -789,15 +789,15 @@ class NearestLocationTests(EffectsTestBase):
 
     def test_nearest_investigator(self):
         eff = {"steps": [{"op": "nearest_location", "target_kind": "investigator",
-                          "from": "Аркхэм", "exclude": "Аркхэм"}]}
+                          "from": "arkham", "exclude": "arkham"}]}
         res = effects.apply_effect(self.game, eff, {"player_id": 1})
         self.assertEqual(res["log"][0]["op"], "nearest_location")
 
     def test_nearest_clue(self):
-        self.game.state["clues_on_board"] = [{"location": "Лондон"}]
+        self.game.state["clues_on_board"] = [{"location": "london"}]
         self.game.save(update_fields=["state"])
         eff = {"steps": [{"op": "nearest_location", "target_kind": "clue",
-                          "from": "Аркхэм", "store_as": "found"}]}
+                          "from": "arkham", "store_as": "found"}]}
         res = effects.apply_effect(self.game, eff, {"player_id": 1})
         self.assertEqual(res["log"][0]["target_kind"], "clue")
 
@@ -923,17 +923,17 @@ class EffectContextTests(EffectsTestBase):
     def test_extra_keys_are_kept(self):
         # nearest_location кладёт результат в произвольный ключ store_as
         ctx = effects.EffectContext.from_any(
-            {"nearest_location": "Лондон", "die": 4}
+            {"nearest_location": "london", "die": 4}
         )
-        self.assertEqual(ctx.nearest_location, "Лондон")
+        self.assertEqual(ctx.nearest_location, "london")
         self.assertEqual(ctx.die, 4)
 
     def test_resolve_ctx_from_model(self):
         ctx = effects.EffectContext.from_any(
-            {"player_id": 1, "nearest_location": "Рим"}
+            {"player_id": 1, "nearest_location": "rome"}
         )
         self.assertEqual(effects._resolve("$ctx.player_id", ctx), 1)
-        self.assertEqual(effects._resolve("$ctx.nearest_location", ctx), "Рим")
+        self.assertEqual(effects._resolve("$ctx.nearest_location", ctx), "rome")
         self.assertIsNone(effects._resolve("$ctx.unknown", ctx))
 
     def test_apply_effect_with_model(self):

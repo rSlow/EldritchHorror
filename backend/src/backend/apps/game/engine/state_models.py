@@ -18,10 +18,20 @@ from __future__ import annotations
 from enum import Enum
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 # Навыки (совпадает с state.SKILL_NAMES)
 SKILL_NAMES = ("Знания", "Общение", "Внимание", "Сила", "Воля")
+
+# Поле локации: новый ключ `location_id`, старый `location` — совместимость.
+LOCATION_ALIAS = AliasChoices("location_id", "location")
 
 
 class EncounterDeck(str, Enum):
@@ -166,9 +176,11 @@ class TicketItem(TokenItem):
 
 
 class ClueItem(TokenItem):
-    """Улика: жетон с номером/названием локации, куда она выкладывается."""
+    """Улика: жетон с id локации, куда она выкладывается."""
 
-    location: str
+    location_id: str = Field(
+        validation_alias=LOCATION_ALIAS, serialization_alias="location"
+    )
 
 
 class FocusItem(TokenItem):
@@ -285,7 +297,7 @@ class Inventory(BaseModel):
     def add_clues(self, count: int, *, location: str = "") -> None:
         """Добавляет улики (жетоны)."""
         for _ in range(max(0, count)):
-            self.clues.append(ClueItem(location=location))
+            self.clues.append(ClueItem(location_id=location))
 
     def spend_clues(self, count: int) -> None:
         """Убирает улики (жетоны). Ошибка, если не хватает."""
@@ -312,7 +324,7 @@ class InvestigatorState(BaseModel):
 
     card_id: int | None = None
     name: str = ""
-    location: str = ""
+    location_id: str = Field(default="", validation_alias=LOCATION_ALIAS, serialization_alias="location")
     health: int = 0
     max_health: int = 0
     sanity: int = 0
@@ -353,7 +365,7 @@ class Monster(BaseModel):
     token_id: int = 0
     card_id: int | None = None
     name: str = ""
-    location: str = ""
+    location_id: str = Field(default="", validation_alias=LOCATION_ALIAS, serialization_alias="location")
     toughness: int = 1
     current_health: int = 0
     horror: MonsterCheck | None = None
@@ -370,7 +382,7 @@ class Gate(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    location: str
+    location_id: str = Field(validation_alias=LOCATION_ALIAS, serialization_alias="location")
     symbol: str = ""
 
 
@@ -379,7 +391,7 @@ class ClueOnBoard(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    location: str
+    location_id: str = Field(validation_alias=LOCATION_ALIAS, serialization_alias="location")
 
 
 class TurnState(BaseModel):
@@ -518,7 +530,7 @@ class Expedition(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    location: str = ""
+    location_id: str = Field(default="", validation_alias=LOCATION_ALIAS, serialization_alias="location")
 
 
 class Ruins(BaseModel):
@@ -526,7 +538,7 @@ class Ruins(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    location: str = ""
+    location_id: str = Field(default="", validation_alias=LOCATION_ALIAS, serialization_alias="location")
 
 
 class OngoingCard(BaseModel):
@@ -540,7 +552,7 @@ class OngoingCard(BaseModel):
     card_id: int
     name: str = ""
     kind: str = ""
-    location: str = ""
+    location_id: str = Field(default="", validation_alias=LOCATION_ALIAS, serialization_alias="location")
 
 
 class MythosCardRef(BaseModel):
@@ -563,6 +575,60 @@ class GameState(BaseModel):
     """
 
     model_config = ConfigDict(extra="allow")
+
+    @field_validator("world", mode="before")
+    @classmethod
+    def _normalize_world(cls, value: Any) -> Any:
+        """Карта мира: ключ — id локации (legacy — имя).
+
+        id берём из значения (`id`), иначе — из ключа. В значение всегда
+        прописываем `id` (нужно, чтобы хелперы не зависели от ключа).
+        """
+        if not value:
+            return {}
+        result: dict[str, Any] = {}
+        for key, place in value.items():
+            if isinstance(place, dict):
+                raw = dict(place)
+            elif hasattr(place, "model_dump"):
+                raw = place.model_dump()
+            else:
+                continue
+            location_id = str(raw.get("id") or key)
+            raw["id"] = location_id
+            raw.setdefault("name", "")
+            result[location_id] = raw
+        return result
+
+    @model_validator(mode="after")
+    def _normalize_location_ids(self) -> "GameState":
+        """Legacy-состояния: значения-имена локаций → стабильные id."""
+        if not self.world:
+            return self
+        by_name = {
+            loc.name: location_id
+            for location_id, loc in self.world.items()
+            if loc.name
+        }
+
+        def to_id(value: str) -> str:
+            return by_name.get(value, value) if value else value
+
+        for inv in self.investigators.values():
+            inv.location_id = to_id(inv.location_id)
+        for monster in self.monsters:
+            monster.location_id = to_id(monster.location_id)
+        for gate in self.gates:
+            gate.location_id = to_id(gate.location_id)
+        for clue in self.clues_on_board:
+            clue.location_id = to_id(clue.location_id)
+        if self.expedition is not None:
+            self.expedition.location_id = to_id(self.expedition.location_id)
+        if self.ruins is not None:
+            self.ruins.location_id = to_id(self.ruins.location_id)
+        for card in (*self.rumors, *self.processes):
+            card.location_id = to_id(card.location_id)
+        return self
 
     # Сыщики и поле (ключ — player_id; JSON пишет ключи строками)
     investigators: dict[int, InvestigatorState] = Field(default_factory=dict)

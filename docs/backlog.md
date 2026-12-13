@@ -230,9 +230,17 @@ dict и копирует модель (изоляция мутаций, как �
 
 ## Локации: хранить по id, а не по имени
 
-**Статус:** следующая крупная задача (после перевода state на модели).
-Поиск по имени локации убираем полностью: `GameState.world` — ключ
-`id`-slug, в state везде `location_id`, имя — только поле модели/UI.
+**Статус:** ВЫПОЛНЕНО (13.12.2026).
+
+**Итог.** В state везде `location_id` (стабильный id): поля
+`InvestigatorState`/`Monster`/`Gate`/`ClueOnBoard`/`ClueItem`/
+`Expedition`/`Ruins`/`OngoingCard`. `GameState.world` — индекс по id
+(`WorldLocation.name` для UI), legacy-состояния с именами нормализуются
+валидатором. Хелперы `resolve_location_id`/`location_name` (`state.py`)
+— перевод имя↔id на границе (API/разметка/логи). JSON-ключ поля в state
+исторически `location` (`serialization_alias`) для совместимости;
+значение — id. `actions`/`encounters`/`effects`/`mythos`/`combat` —
+на id; разметка эффектов может использовать имена (резолвятся).
 
 **Проблема.** В `state` локации хранятся по ИМЕНИ (`"Аркхэм"`), а граф
 путей (`paths`) и `world` — по `id`. Поэтому в `actions.py` идёт
