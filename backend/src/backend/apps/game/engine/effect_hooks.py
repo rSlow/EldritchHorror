@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any
 
 from apps.game.engine import effect_models, effects
+from apps.game.engine.log_models import EffectLogEntry
 from apps.game.engine.results import (
     CardEffectRun,
     EffectRunError,
@@ -63,7 +64,7 @@ def apply_card_effect(
     - `ctx` — контекст применения (EffectContext или dict); дополняется
       player_id и source_card_id (нужно для flip_self/discard_self).
 
-    Возвращает {"applied": bool, "log": [...], "error": str|None}.
+    Возвращает `CardEffectRun` (модель).
     """
     effect = card.effect or {}
     if not effect:
@@ -100,7 +101,7 @@ def apply_inventory_trigger(
     срабатывающие при отдыхе. Для каждой карты берётся её текущая сторона
     (item["side"], по умолчанию 0).
 
-    Возвращает {"applied": [card_id, ...], "log": [...], "errors": [...]}.
+    Возвращает `InventoryTriggerResult` (модель).
     """
     from apps.game.engine.state import get_investigator
 
@@ -109,7 +110,7 @@ def apply_inventory_trigger(
         return InventoryTriggerResult()
 
     applied: list[int] = []
-    log: list[dict[str, Any]] = []
+    log: list[EffectLogEntry] = []
     errors: list[EffectRunError] = []
 
     for bucket in INVENTORY_BUCKETS:
@@ -157,7 +158,7 @@ def apply_reckoning(
     """
     state = load_game_state(game)
     applied: list[ReckoningEntry] = []
-    log: list[dict[str, Any]] = []
+    log: list[EffectLogEntry] = []
     errors: list[EffectRunError] = []
 
     def _run(

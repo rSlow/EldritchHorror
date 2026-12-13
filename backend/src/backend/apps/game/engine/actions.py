@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from apps.game.engine import phases
 from apps.game.engine.dice import roll_check
 from apps.game.models import Card, Game
+from apps.game.engine.log_models import EffectLogEntry
 from apps.game.engine.results import CardEffectRun, InventoryTriggerResult
 from apps.game.engine.state import (
     effective_skill,
@@ -287,7 +288,7 @@ class SpecialResult(BaseModel):
     card_id: int | None = None
     side: int | None = None
     applied: bool = False
-    log: list[dict[str, Any]] = Field(default_factory=list)
+    log: list[EffectLogEntry] = Field(default_factory=list)
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -332,7 +333,7 @@ def _clamp(value: int, low: int, high: int) -> int:
 
 def _effect_discards_self(res: CardEffectRun) -> bool:
     """Проверяет, содержит ли лог применения эффекта шаг discard_self."""
-    return any(entry.get("op") == "discard_self" for entry in res.log)
+    return any(entry.op == "discard_self" for entry in res.log)
 
 
 def _remove_from_inventory(game: Game, player_id: int, card_id: int) -> None:

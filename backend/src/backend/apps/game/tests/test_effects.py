@@ -327,7 +327,7 @@ class BlessingCurseTests(EffectsTestBase):
         conds = self.inv(1)["inventory"]["conditions"]
         self.assertIn("Благословение", [c["name"] for c in conds])
         self.assertNotIn("Проклятие", [c["name"] for c in conds])
-        self.assertEqual(res["log"][0]["replaced"], "Проклятие")
+        self.assertEqual(res["log"][0].replaced, "Проклятие")
 
     def test_gain_curse_replaces_blessing(self):
         self.inv(1)["inventory"]["conditions"].append({"card_id": self.cond_cards["Благословение"].id, "name": "Благословение", "side": 0})
@@ -667,7 +667,7 @@ class RollDieTests(EffectsTestBase):
     def test_roll_die_no_branches_logs(self):
         eff = {"steps": [{"op": "roll_die"}]}
         res = effects.apply_effect(self.game, eff, {"player_id": 1, "rng": FixedDieRng(6)})
-        self.assertEqual(res["log"][0]["die"], 6)
+        self.assertEqual(res["log"][0].die, 6)
 
 
 class NewConditionTests(EffectsTestBase):
@@ -739,7 +739,7 @@ class GrantActionTests(EffectsTestBase):
         eff = {"steps": [{"op": "grant_action", "target": "other", "modifier": 1}]}
         res = effects.apply_effect(self.game, eff, {"player_id": 1})
         self.assertTrue(res["applied"])
-        self.assertTrue(res["log"][0]["deferred"])
+        self.assertTrue(res["log"][0].deferred)
 
 
 class HealMoveMonsterTests(EffectsTestBase):
@@ -791,7 +791,7 @@ class NearestLocationTests(EffectsTestBase):
         eff = {"steps": [{"op": "nearest_location", "target_kind": "investigator",
                           "from": "arkham", "exclude": "arkham"}]}
         res = effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(res["log"][0]["op"], "nearest_location")
+        self.assertEqual(res["log"][0].op, "nearest_location")
 
     def test_nearest_clue(self):
         self.game.state["clues_on_board"] = [{"location_id": "london"}]
@@ -799,7 +799,7 @@ class NearestLocationTests(EffectsTestBase):
         eff = {"steps": [{"op": "nearest_location", "target_kind": "clue",
                           "from": "arkham", "store_as": "found"}]}
         res = effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(res["log"][0]["target_kind"], "clue")
+        self.assertEqual(res["log"][0].target_kind, "clue")
 
     def test_nearest_unknown_kind_raises(self):
         eff = {"steps": [{"op": "nearest_location", "target_kind": "bogus"}]}

@@ -1,0 +1,401 @@
+"""Модели записей лога применения эффектов.
+
+Лог — это результат работы обработчиков `effects.py` (``{"op": ...}``),
+а не входной DSL. Каждая запись описана моделью; union по полю ``op``
+повторяет приём `effect_models.Step`.
+
+Поле ``extra="allow"`` — переходный период: разметка/тесты могут нести
+дополнительные поля, они не теряются при сериализации.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal, Union
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+
+from apps.game.engine.state_models import CardItem
+
+
+class LogEntryBase(BaseModel):
+    """Базовая запись лога: общий конфиг и поле операции."""
+
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    op: str
+
+
+class GainAmounts(BaseModel):
+    """Сколько чего получено (для op=gain)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    clues: int = 0
+    focus: int = 0
+
+
+class MonsterDamageLog(BaseModel):
+    """Урон конкретному монстру (вложенный результат)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    token_id: int
+    damage: int
+    defeated: bool = False
+
+
+class InvestigatorLog(BaseModel):
+    """Лог шагов для одного сыщика (for_each_investigator)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    player_id: int
+    log: list["EffectLogEntry"] = Field(default_factory=list)
+
+
+class RestoreLog(LogEntryBase):
+    """op=restore: восстановление здоровья/рассудка."""
+
+    op: Literal["restore"] = "restore"
+    player_id: int
+    health: int = 0
+    sanity: int = 0
+
+
+class LoseLog(LogEntryBase):
+    """op=lose: потеря здоровья/рассудка (deferred — отложено реакцией)."""
+
+    op: Literal["lose"] = "lose"
+    player_id: int
+    health: int = 0
+    sanity: int = 0
+    defeated: bool = False
+    deferred: list[str] = Field(default_factory=list)
+
+
+class PreventLossLog(LogEntryBase):
+    """op=prevent_loss: защита от потери."""
+
+    op: Literal["prevent_loss"] = "prevent_loss"
+    amount: int
+    prevented_total: int = 0
+
+
+class GainLog(LogEntryBase):
+    """op=gain: получение улик/собранности."""
+
+    op: Literal["gain"] = "gain"
+    player_id: int
+    gained: GainAmounts = Field(default_factory=GainAmounts)
+
+
+class SpendLog(LogEntryBase):
+    """op=spend: трата улик/собранности."""
+
+    op: Literal["spend"] = "spend"
+    player_id: int
+
+
+class ModifySkillLog(LogEntryBase):
+    """op=modify_skill: изменение значения навыка."""
+
+    op: Literal["modify_skill"] = "modify_skill"
+    player_id: int
+    skill: str
+    amount: int
+
+
+class GainItemLog(LogEntryBase):
+    """op=gain_item: получение карты-предмета."""
+
+    op: Literal["gain_item"] = "gain_item"
+    player_id: int
+    item: CardItem
+
+
+class DiscardItemLog(LogEntryBase):
+    """op=discard_item: сброс карты-предмета."""
+
+    op: Literal["discard_item"] = "discard_item"
+    player_id: int
+
+
+class GainConditionLog(LogEntryBase):
+    """op=gain_condition: получение состояния (replaced — заменённое)."""
+
+    op: Literal["gain_condition"] = "gain_condition"
+    player_id: int
+    name: str = ""
+    replaced: str | None = None
+
+
+class DiscardConditionLog(LogEntryBase):
+    """op=discard_condition: сброс состояния."""
+
+    op: Literal["discard_condition"] = "discard_condition"
+    player_id: int
+    name: str = ""
+
+
+class MoveLog(LogEntryBase):
+    """op=move: перемещение сыщика."""
+
+    op: Literal["move"] = "move"
+    player_id: int
+    from_location: str = Field(alias="from")
+    to_location: str = Field(alias="to")
+
+
+class DelayLog(LogEntryBase):
+    """op=delay: задержка сыщика."""
+
+    op: Literal["delay"] = "delay"
+    player_id: int
+
+
+class DefeatLog(LogEntryBase):
+    """op=defeat: выбывание сыщика."""
+
+    op: Literal["defeat"] = "defeat"
+    player_id: int
+
+
+class CheckLog(LogEntryBase):
+    """op=check: проверка навыка с ветвлением."""
+
+    op: Literal["check"] = "check"
+    skill: str
+    successes: int
+    passed: bool
+    branch: list["EffectLogEntry"] = Field(default_factory=list)
+
+
+class CheckBySuccessesLog(LogEntryBase):
+    """op=check_by_successes: ветвление по числу успехов."""
+
+    op: Literal["check_by_successes"] = "check_by_successes"
+    skill: str
+    successes: int
+    branch: list["EffectLogEntry"] = Field(default_factory=list)
+
+
+class IfLog(LogEntryBase):
+    """op=if: условное ветвление."""
+
+    op: Literal["if"] = "if"
+    condition_met: bool
+    branch: list["EffectLogEntry"] = Field(default_factory=list)
+
+
+class DamageMonsterLog(LogEntryBase):
+    """op=damage_monster: урон монстру."""
+
+    op: Literal["damage_monster"] = "damage_monster"
+    token_id: int
+    damage: int
+    defeated: bool = False
+
+
+class DamageMonstersInLocationLog(LogEntryBase):
+    """op=damage_monsters_in_location: урон всем монстрам локации."""
+
+    op: Literal["damage_monsters_in_location"] = "damage_monsters_in_location"
+    location: str = ""
+    results: list[MonsterDamageLog] = Field(default_factory=list)
+
+
+class RemoveMonsterLog(LogEntryBase):
+    """op=remove_monster: удаление монстра эффектом."""
+
+    op: Literal["remove_monster"] = "remove_monster"
+    token_id: int
+    removed: bool = True
+
+
+class SpawnMonsterLog(LogEntryBase):
+    """op=spawn_monster: выставление монстров."""
+
+    op: Literal["spawn_monster"] = "spawn_monster"
+    location: str = ""
+    spawned: list[int] = Field(default_factory=list)
+
+
+class HealMonsterLog(LogEntryBase):
+    """op=heal_monster: восстановление монстра."""
+
+    op: Literal["heal_monster"] = "heal_monster"
+    token_id: int
+    healed: int = 0
+    current_health: int = 0
+
+
+class MoveMonsterLog(LogEntryBase):
+    """op=move_monster: перемещение монстра."""
+
+    op: Literal["move_monster"] = "move_monster"
+    token_id: int
+    from_location: str = Field(alias="from")
+    to_location: str = Field(alias="to")
+
+
+class NearestLocationLog(LogEntryBase):
+    """op=nearest_location: поиск ближайшей локации."""
+
+    op: Literal["nearest_location"] = "nearest_location"
+    target_kind: str
+    location: str | None = None
+    found: bool = False
+
+
+class OpenGateLog(LogEntryBase):
+    """op=open_gate: открытие врат."""
+
+    op: Literal["open_gate"] = "open_gate"
+    location_id: str
+    symbol: str | None = None
+    monster_token_id: int | None = None
+    doom: int = 0
+
+
+class StartCombatLog(LogEntryBase):
+    """op=start_combat: отложенный бой из эффекта."""
+
+    op: Literal["start_combat"] = "start_combat"
+    token_id: int | None = None
+    player_id: int | None = None
+    deferred: bool = True
+
+
+class ModifyDoomLog(LogEntryBase):
+    """op=modify_doom: изменение безысходности."""
+
+    op: Literal["modify_doom"] = "modify_doom"
+    amount: int
+    doom: int
+
+
+class PlaceClueLog(LogEntryBase):
+    """op=place_clue: выставление улик."""
+
+    op: Literal["place_clue"] = "place_clue"
+    location: str = ""
+    count: int = 1
+
+
+class DiscardClueLog(LogEntryBase):
+    """op=discard_clue: сброс улики."""
+
+    op: Literal["discard_clue"] = "discard_clue"
+    location: str = ""
+
+
+class ForEachInvestigatorLog(LogEntryBase):
+    """op=for_each_investigator: шаги для каждого сыщика."""
+
+    op: Literal["for_each_investigator"] = "for_each_investigator"
+    results: list[InvestigatorLog] = Field(default_factory=list)
+
+
+class DiscardSelfLog(LogEntryBase):
+    """op=discard_self: отметка сброса карты-источника."""
+
+    op: Literal["discard_self"] = "discard_self"
+
+
+class FlipSelfLog(LogEntryBase):
+    """op=flip_self: переворот карты-источника."""
+
+    op: Literal["flip_self"] = "flip_self"
+    flipped: bool = False
+    side: int | None = None
+    back_log: list["EffectLogEntry"] = Field(default_factory=list)
+
+
+class RollDieLog(LogEntryBase):
+    """op=roll_die: простой бросок d6 с ветвлением."""
+
+    op: Literal["roll_die"] = "roll_die"
+    die: int
+    branch: list["EffectLogEntry"] = Field(default_factory=list)
+
+
+class OptionalLog(LogEntryBase):
+    """op=optional: необязательный шаг."""
+
+    op: Literal["optional"] = "optional"
+    pending: bool = False
+    skipped: str | None = None
+    pending_id: str | None = None
+
+
+class GrantActionLog(LogEntryBase):
+    """op=grant_action: передача действия (заглушка)."""
+
+    op: Literal["grant_action"] = "grant_action"
+    target: str | int = "other"
+    modifier: int | None = None
+    deferred: bool = True
+
+
+class LogLog(LogEntryBase):
+    """op=log: сообщение в лог."""
+
+    op: Literal["log"] = "log"
+    message: str = ""
+
+
+LOG_MODELS = (
+    RestoreLog,
+    LoseLog,
+    PreventLossLog,
+    GainLog,
+    SpendLog,
+    ModifySkillLog,
+    GainItemLog,
+    DiscardItemLog,
+    GainConditionLog,
+    DiscardConditionLog,
+    MoveLog,
+    DelayLog,
+    DefeatLog,
+    CheckLog,
+    CheckBySuccessesLog,
+    IfLog,
+    DamageMonsterLog,
+    DamageMonstersInLocationLog,
+    RemoveMonsterLog,
+    SpawnMonsterLog,
+    HealMonsterLog,
+    MoveMonsterLog,
+    NearestLocationLog,
+    OpenGateLog,
+    StartCombatLog,
+    ModifyDoomLog,
+    PlaceClueLog,
+    DiscardClueLog,
+    ForEachInvestigatorLog,
+    DiscardSelfLog,
+    FlipSelfLog,
+    RollDieLog,
+    OptionalLog,
+    GrantActionLog,
+    LogLog,
+)
+
+EffectLogEntry = Annotated[Union[LOG_MODELS], Field(discriminator="op")]
+
+# Разрешаем рекурсивные ссылки list["EffectLogEntry"].
+for _model in (
+    InvestigatorLog,
+    CheckLog,
+    CheckBySuccessesLog,
+    IfLog,
+    FlipSelfLog,
+    RollDieLog,
+):
+    _model.model_rebuild()
+
+# Адаптер для разбора/валидации записей лога (dict → модель по `op`).
+EffectLogEntryAdapter = TypeAdapter(EffectLogEntry)
+
+

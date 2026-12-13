@@ -42,7 +42,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from apps.game.engine import effect_models, effects
+from apps.game.engine import effect_models, effects, log_models
 from apps.game.models import Card, Game
 from apps.game.engine.results import ReactionResolveResult
 from apps.game.engine.state_models import (
@@ -321,7 +321,7 @@ def _resolve_reaction(
     player_id = pending.player_id
     amount = int(pending.amount)
     prevented = 0
-    log: list[dict[str, Any]] = []
+    log: list[log_models.EffectLogEntry] = []
 
     if apply:
         card = Card.objects.filter(id=pending.card_id).first()
@@ -359,7 +359,7 @@ def _resolve_optional(
 ) -> ReactionResolveResult:
     """Разрешает необязательный шаг: при согласии оплатить цену и применить."""
     player_id = pending.player_id
-    log: list[dict[str, Any]] = []
+    log: list[log_models.EffectLogEntry] = []
     paid = False
 
     if apply:
@@ -410,17 +410,15 @@ def _resolve_grant(
         pending=pending, applied=apply, deferred=True)
 
 
-def _sum_prevented(log: list[dict[str, Any]]) -> int:
+def _sum_prevented(log: list[log_models.EffectLogEntry]) -> int:
     """Суммирует защиту (prevent_loss) по логу, включая вложенные ветки."""
     total = 0
     for entry in log:
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("op") == "prevent_loss":
-            total += int(entry.get("amount", 0) or 0)
-        # Вложенные ветки (check/if/check_by_successes)
+        if entry.op == "prevent_loss":
+            total += int(entry.amount or 0)
+        # Вложенные ветки (check/if/check_by_successes/flip_self)
         for key in ("branch", "back_log"):
-            sub = entry.get(key)
+            sub = getattr(entry, key, None)
             if isinstance(sub, list):
                 total += _sum_prevented(sub)
     return total

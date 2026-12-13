@@ -24,7 +24,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
-from apps.game.engine import combat, effect_models
+from apps.game.engine import combat, effect_models, log_models
 from apps.game.engine.dice import roll_check
 from apps.game.models import Card, Game
 from apps.game.engine.state import (
@@ -346,14 +346,14 @@ def apply_steps(
     game: Game,
     steps: list[effect_models.StepBase | dict[str, Any]],
     ctx: EffectContext | dict[str, Any] | None = None,
-) -> list[dict[str, Any]]:
+) -> list[log_models.EffectLogEntry]:
     """Применяет список шагов по порядку. Возвращает лог применения.
 
     Каждый шаг валидируется в модель (`effect_models.parse_step`);
     кривая разметка → EffectError с понятным сообщением (HTTP 400).
     """
     ctx = EffectContext.from_any(ctx)
-    log: list[dict[str, Any]] = []
+    log: list[log_models.EffectLogEntry] = []
     for raw_step in steps or []:
         step = (
             raw_step
@@ -368,7 +368,7 @@ def apply_steps(
 
 def _apply_step(
     game: Game, step: effect_models.StepBase, ctx: EffectContext
-) -> dict[str, Any] | None:
+) -> log_models.EffectLogEntry | None:
     op = step.op
     if op not in OPS:
         raise EffectError(f"Неизвестная операция эффекта: {op}")
@@ -393,12 +393,11 @@ def _op_restore(game, step: effect_models.RestoreStep, ctx: EffectContext):
     if step.sanity is not None:
         inv.sanity = _clamp(inv.sanity + step.sanity, 0, inv.max_sanity)
     _save_inv(game, pid, inv)
-    return {
-        "op": "restore",
-        "player_id": pid,
-        "health": inv.health - before_h,
-        "sanity": inv.sanity - before_s,
-    }
+    return log_models.RestoreLog(
+        player_id=pid,
+        health=inv.health - before_h,
+        sanity=inv.sanity - before_s,
+    )
 
 
 def _op_lose(game, step: effect_models.LoseStep, ctx: EffectContext):
@@ -438,14 +437,13 @@ def _op_lose(game, step: effect_models.LoseStep, ctx: EffectContext):
     if defeated:
         inv.defeated = True
     _save_inv(game, pid, inv)
-    return {
-        "op": "lose",
-        "player_id": pid,
-        "health": inv.health,
-        "sanity": inv.sanity,
-        "defeated": defeated,
-        "deferred": deferred,
-    }
+    return log_models.LoseLog(
+        player_id=pid,
+        health=inv.health,
+        sanity=inv.sanity,
+        defeated=defeated,
+        deferred=deferred,
+    )
 
 
 def _op_prevent_loss(game, step: effect_models.PreventLossStep, ctx: EffectContext):
@@ -457,8 +455,8 @@ def _op_prevent_loss(game, step: effect_models.PreventLossStep, ctx: EffectConte
     """
     amount = step.amount
     ctx.prevented = int(ctx.prevented or 0) + amount
-    return {"op": "prevent_loss", "amount": amount,
-            "prevented_total": ctx.prevented}
+    return log_models.PreventLossLog(
+        amount=amount, prevented_total=ctx.prevented)
 
 
 def _op_gain(game, step: effect_models.GainStep, ctx: EffectContext):
@@ -472,7 +470,8 @@ def _op_gain(game, step: effect_models.GainStep, ctx: EffectContext):
         inv.inventory.add_focus(step.focus)
         gained["focus"] = step.focus
     _save_inv(game, pid, inv)
-    return {"op": "gain", "player_id": pid, "gained": gained}
+    return log_models.GainLog(
+        player_id=pid, gained=log_models.GainAmounts(**gained))
 
 
 def _op_spend(game, step: effect_models.SpendStep, ctx: EffectContext):
@@ -487,7 +486,7 @@ def _op_spend(game, step: effect_models.SpendStep, ctx: EffectContext):
             raise EffectError("Недостаточно собранности для эффекта")
         inv.inventory.spend_focus(step.focus)
     _save_inv(game, pid, inv)
-    return {"op": "spend", "player_id": pid}
+    return log_models.SpendLog(player_id=pid)
 
 
 def _op_modify_skill(game, step: effect_models.ModifySkillStep, ctx: EffectContext):
@@ -497,7 +496,8 @@ def _op_modify_skill(game, step: effect_models.ModifySkillStep, ctx: EffectConte
     amount = step.amount
     inv.skill_modifiers[skill] = inv.skill_modifiers.get(skill, 0) + amount
     _save_inv(game, pid, inv)
-    return {"op": "modify_skill", "player_id": pid, "skill": skill, "amount": amount}
+    return log_models.ModifySkillLog(
+        player_id=pid, skill=skill, amount=amount)
 
 
 def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
@@ -510,7 +510,7 @@ def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
     item = CardItem(card_id=step.card_id, name=step.name)
     getattr(inv.inventory, bucket).append(item)
     _save_inv(game, pid, inv)
-    return {"op": "gain_item", "player_id": pid, "item": item.model_dump()}
+    return log_models.GainItemLog(player_id=pid, item=item)
 
 
 def _op_discard_item(game, step: effect_models.DiscardItemStep, ctx: EffectContext):
@@ -526,7 +526,7 @@ def _op_discard_item(game, step: effect_models.DiscardItemStep, ctx: EffectConte
     elif lst:
         lst.pop()
     _save_inv(game, pid, inv)
-    return {"op": "discard_item", "player_id": pid}
+    return log_models.DiscardItemLog(player_id=pid)
 
 
 def _item_bucket(item_type: str) -> str:
@@ -564,7 +564,8 @@ def _op_gain_condition(game, step: effect_models.GainConditionStep, ctx: EffectC
     if not inv.inventory.has_condition(name):
         inv.inventory.add_condition(name, card_id=card_id)
     _save_inv(game, pid, inv)
-    return {"op": "gain_condition", "player_id": pid, "name": name, "replaced": replaced}
+    return log_models.GainConditionLog(
+        player_id=pid, name=name, replaced=replaced)
 
 
 def _op_discard_condition(game, step: effect_models.DiscardConditionStep, ctx: EffectContext):
@@ -573,7 +574,7 @@ def _op_discard_condition(game, step: effect_models.DiscardConditionStep, ctx: E
     name = step.name
     inv.inventory.remove_condition(name)
     _save_inv(game, pid, inv)
-    return {"op": "discard_condition", "player_id": pid, "name": name}
+    return log_models.DiscardConditionLog(player_id=pid, name=name)
 
 
 def _op_move(game, step: effect_models.MoveStep, ctx: EffectContext):
@@ -587,7 +588,8 @@ def _op_move(game, step: effect_models.MoveStep, ctx: EffectContext):
     old = inv.location_id
     inv.location_id = to_location
     _save_inv(game, pid, inv)
-    return {"op": "move", "player_id": pid, "from": old, "to": to_location}
+    return log_models.MoveLog(
+        player_id=pid, from_location=old, to_location=to_location)
 
 
 def _op_delay(game, step, ctx):
@@ -595,7 +597,7 @@ def _op_delay(game, step, ctx):
     inv = _inv(game, pid)
     inv.delayed = True
     _save_inv(game, pid, inv)
-    return {"op": "delay", "player_id": pid}
+    return log_models.DelayLog(player_id=pid)
 
 
 def _op_defeat(game, step, ctx):
@@ -603,7 +605,7 @@ def _op_defeat(game, step, ctx):
     inv = _inv(game, pid)
     inv.defeated = True
     _save_inv(game, pid, inv)
-    return {"op": "defeat", "player_id": pid}
+    return log_models.DefeatLog(player_id=pid)
 
 
 def _op_check(game, step: effect_models.CheckStep, ctx: EffectContext):
@@ -625,13 +627,12 @@ def _op_check(game, step: effect_models.CheckStep, ctx: EffectContext):
     ctx.successes = check.successes
     branch = step.then if check.passed else step.else_steps
     sub_log = apply_steps(game, branch, ctx)
-    return {
-        "op": "check",
-        "skill": skill,
-        "successes": check.successes,
-        "passed": check.passed,
-        "branch": sub_log,
-    }
+    return log_models.CheckLog(
+        skill=skill,
+        successes=check.successes,
+        passed=check.passed,
+        branch=sub_log,
+    )
 
 
 def _op_check_by_successes(
@@ -663,19 +664,19 @@ def _op_check_by_successes(
             chosen_steps = branch.steps
             break
     sub_log = apply_steps(game, chosen_steps, ctx)
-    return {
-        "op": "check_by_successes",
-        "skill": skill,
-        "successes": successes,
-        "branch": sub_log,
-    }
+    return log_models.CheckBySuccessesLog(
+        skill=skill,
+        successes=successes,
+        branch=sub_log,
+    )
 
 
 def _op_if(game, step: effect_models.IfStep, ctx: EffectContext):
     ok = evaluate_condition(game, step.condition, ctx)
     branch = step.then if ok else step.else_steps
     sub_log = apply_steps(game, branch, ctx)
-    return {"op": "if", "condition_met": ok, "branch": sub_log}
+    return log_models.IfLog(
+        condition_met=ok, branch=sub_log)
 
 
 def _op_damage_monster(
@@ -688,7 +689,11 @@ def _op_damage_monster(
         raise EffectError("Не указан монстр для урона")
     amount = step.amount
     result = combat.damage_monster(game, int(token_id), amount)
-    return {"op": "damage_monster", **result.model_dump()}
+    return log_models.DamageMonsterLog(
+        token_id=result.token_id,
+        damage=result.damage,
+        defeated=result.defeated,
+    )
 
 
 def _op_damage_monsters_in_location(
@@ -704,10 +709,11 @@ def _op_damage_monsters_in_location(
     for token_id in hit:
         # Монстр мог быть побеждён предыдущим уроном — проверяем наличие
         if any(x.token_id == token_id for x in _state(game).monsters):
-            results.append(
-                combat.damage_monster(game, token_id, amount).model_dump()
-            )
-    return {"op": "damage_monsters_in_location", "location": location, "results": results}
+            r = combat.damage_monster(game, token_id, amount)
+            results.append(log_models.MonsterDamageLog(
+                token_id=r.token_id, damage=r.damage, defeated=r.defeated))
+    return log_models.DamageMonstersInLocationLog(
+        location=location, results=results)
 
 
 def _op_remove_monster(
@@ -719,7 +725,8 @@ def _op_remove_monster(
     if token_id is None:
         raise EffectError("Не указан монстр для удаления")
     result = combat.remove_monster_by_effect(game, int(token_id))
-    return {"op": "remove_monster", **result.model_dump()}
+    return log_models.RemoveMonsterLog(
+        token_id=result.token_id, removed=result.removed)
 
 
 def _op_spawn_monster(
@@ -774,7 +781,8 @@ def _op_spawn_monster(
         next_id += 1
     state.monsters = monsters
     _save_state(game, state)
-    return {"op": "spawn_monster", "location": location, "spawned": spawned}
+    return log_models.SpawnMonsterLog(
+        location=location, spawned=spawned)
 
 
 def _op_heal_monster(
@@ -814,9 +822,11 @@ def _op_heal_monster(
         target.current_health = max(0, before - amount)
     state.monsters = monsters
     _save_state(game, state)
-    return {"op": "heal_monster", "token_id": int(token_id),
-            "healed": before - target.current_health,
-            "current_health": target.current_health}
+    return log_models.HealMonsterLog(
+        token_id=int(token_id),
+        healed=before - target.current_health,
+        current_health=target.current_health,
+    )
 
 
 def _op_move_monster(
@@ -851,8 +861,11 @@ def _op_move_monster(
     target.location_id = to_location
     state.monsters = monsters
     _save_state(game, state)
-    return {"op": "move_monster", "token_id": int(token_id),
-            "from": old, "to": to_location}
+    return log_models.MoveMonsterLog(
+        token_id=int(token_id),
+        from_location=old,
+        to_location=to_location,
+    )
 
 
 def _op_nearest_location(
@@ -920,8 +933,8 @@ def _op_nearest_location(
                     queue.append(nxt)
 
     setattr(ctx, store_as, found)
-    return {"op": "nearest_location", "target_kind": kind,
-            "location": found, "found": found is not None}
+    return log_models.NearestLocationLog(
+        target_kind=kind, location=found, found=found is not None)
 
 
 def _op_open_gate(
@@ -945,7 +958,7 @@ def _op_open_gate(
         symbol=step.symbol,
         rng=ctx.rng,
     )
-    return {"op": "open_gate", **res.model_dump()}
+    return log_models.OpenGateLog(**res.model_dump())
 
 
 def _op_start_combat(
@@ -967,8 +980,8 @@ def _op_start_combat(
     pid = _resolve(step.player_id, ctx)
     if pid is None:
         pid = ctx.player_id
-    return {"op": "start_combat", "token_id": token_id,
-            "player_id": pid, "deferred": True}
+    return log_models.StartCombatLog(
+        token_id=token_id, player_id=pid)
 
 
 def _op_modify_doom(game, step: effect_models.ModifyDoomStep, ctx: EffectContext):
@@ -976,7 +989,8 @@ def _op_modify_doom(game, step: effect_models.ModifyDoomStep, ctx: EffectContext
     amount = step.amount
     state.doom = state.doom + amount
     _save_state(game, state)
-    return {"op": "modify_doom", "amount": amount, "doom": state.doom}
+    return log_models.ModifyDoomLog(
+        amount=amount, doom=state.doom)
 
 
 def _op_place_clue(game, step: effect_models.PlaceClueStep, ctx: EffectContext):
@@ -990,7 +1004,8 @@ def _op_place_clue(game, step: effect_models.PlaceClueStep, ctx: EffectContext):
         clues.append(ClueOnBoard(location_id=location))
     state.clues_on_board = clues
     _save_state(game, state)
-    return {"op": "place_clue", "location": location, "count": count}
+    return log_models.PlaceClueLog(
+        location=location, count=count)
 
 
 def _op_discard_clue(game, step: effect_models.DiscardClueStep, ctx: EffectContext):
@@ -1005,7 +1020,7 @@ def _op_discard_clue(game, step: effect_models.DiscardClueStep, ctx: EffectConte
             break
     state.clues_on_board = clues
     _save_state(game, state)
-    return {"op": "discard_clue", "location": location}
+    return log_models.DiscardClueLog(location=location)
 
 
 def _op_for_each_investigator(
@@ -1016,14 +1031,15 @@ def _op_for_each_investigator(
     for pid_str in list(state.investigators.keys()):
         sub_ctx = ctx.model_copy(update={"player_id": int(pid_str)})
         sub_log = apply_steps(game, step.steps, sub_ctx)
-        results.append({"player_id": int(pid_str), "log": sub_log})
-    return {"op": "for_each_investigator", "results": results}
+        results.append(log_models.InvestigatorLog(
+            player_id=int(pid_str), log=sub_log))
+    return log_models.ForEachInvestigatorLog(results=results)
 
 
 def _op_discard_self(game, step: effect_models.DiscardSelfStep, ctx: EffectContext):
     # Сброс карты-источника: помечаем в контексте (реальная чистка колоды —
     # в сервисе/фазе, где известна карта). Здесь — только отметка.
-    return {"op": "discard_self"}
+    return log_models.DiscardSelfLog()
 
 
 def _op_flip_self(game, step: effect_models.FlipSelfStep, ctx: EffectContext):
@@ -1042,23 +1058,25 @@ def _op_flip_self(game, step: effect_models.FlipSelfStep, ctx: EffectContext):
     pid = ctx.player_id
     card_id = ctx.source_card_id
     if pid is None or card_id is None:
-        return {"op": "flip_self", "flipped": False}
+        return log_models.FlipSelfLog(flipped=False)
     inv = _inv(game, int(pid))
     for bucket in ("assets", "spells", "artifacts", "conditions"):
         for item in getattr(inv.inventory, bucket):
             if item.card_id == card_id:
                 item.side = 1 - int(item.side)
                 _save_inv(game, int(pid), inv)
-                result = {"op": "flip_self", "flipped": True, "side": item.side}
-                if step.apply_back:
-                    result["back_log"] = _apply_back_side(game, card_id, item.side, ctx)
-                return result
-    return {"op": "flip_self", "flipped": False}
+                back_log = (
+                    _apply_back_side(game, card_id, item.side, ctx)
+                    if step.apply_back else []
+                )
+                return log_models.FlipSelfLog(
+                    flipped=True, side=item.side, back_log=back_log)
+    return log_models.FlipSelfLog(flipped=False)
 
 
 def _apply_back_side(
     game: Game, card_id: int, side: int, ctx: EffectContext
-) -> list[dict[str, Any]]:
+) -> list[log_models.EffectLogEntry]:
     """Применяет эффект текущей стороны карты-источника (для «отката»).
 
     Берёт Card.effect по card_id, выбирает сторону `side` и применяет её
@@ -1126,7 +1144,7 @@ def _op_roll_die(game, step: effect_models.RollDieStep, ctx: EffectContext):
             chosen_steps = branch.steps
             break
     sub_log = apply_steps(game, chosen_steps, ctx)
-    return {"op": "roll_die", "die": die, "branch": sub_log}
+    return log_models.RollDieLog(die=die, branch=sub_log)
 
 
 def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
@@ -1155,15 +1173,14 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
     cost = step.cost
     if cost is not None:
         if cost.clues is not None and inv.inventory.clue_count() < cost.clues:
-            return {"op": "optional", "pending": False,
-                    "skipped": "недостаточно clues"}
+            return log_models.OptionalLog(
+                skipped="недостаточно clues")
         if cost.focus is not None and inv.inventory.focus_count() < cost.focus:
-            return {"op": "optional", "pending": False,
-                    "skipped": "недостаточно focus"}
+            return log_models.OptionalLog(
+                skipped="недостаточно focus")
 
     if reactions.get_pending(game) is not None:
-        return {"op": "optional", "pending": False,
-                "skipped": "уже ждём ответа"}
+        return log_models.OptionalLog(skipped="уже ждём ответа")
 
     pending = reactions.build_optional_pending(
         game,
@@ -1173,7 +1190,8 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
         prompt=step.prompt,
         resume=ctx.resume or None,
     )
-    return {"op": "optional", "pending": True, "pending_id": pending.id}
+    return log_models.OptionalLog(
+        pending=True, pending_id=pending.id)
 
 
 def _op_grant_action(game, step: effect_models.GrantActionStep, ctx: EffectContext):
@@ -1186,12 +1204,11 @@ def _op_grant_action(game, step: effect_models.GrantActionStep, ctx: EffectConte
     """
     target = step.target
     modifier = step.modifier
-    return {"op": "grant_action", "target": target, "modifier": modifier,
-            "deferred": True}
+    return log_models.GrantActionLog(target=target, modifier=modifier)
 
 
 def _op_log(game, step: effect_models.LogStep, ctx: EffectContext):
-    return {"op": "log", "message": step.message}
+    return log_models.LogLog(message=step.message)
 
 
 _HANDLERS = {

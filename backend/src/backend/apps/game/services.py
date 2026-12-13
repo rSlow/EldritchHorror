@@ -660,7 +660,7 @@ def fight(user, game: Game, token_id: int) -> dict[str, Any]:
         raise LobbyError(str(e))
     game.save(update_fields=["state"])
     log(game, f"{user.name}: бой с монстром {result.monster}")
-    data = result.model_dump()
+    data = result.model_dump(by_alias=True)
     broadcast_game_update(game, {"action": "combat", "result": data})
     return data
 
@@ -700,8 +700,13 @@ def resolve_encounter(
 
     game.save(update_fields=["state"])
     log(game, f"{user.name}: контакт «{result['card']['name']}»")
-    broadcast_game_update(game, {"action": "encounter_resolved", "result": result})
-    return result
+    # API/WebSocket получают JSON: лог — модели, конвертируем в dict.
+    data = dict(result)
+    data["log"] = [
+        entry.model_dump(by_alias=True) for entry in result.get("log", [])
+    ]
+    broadcast_game_update(game, {"action": "encounter_resolved", "result": data})
+    return data
 
 
 @transaction.atomic
@@ -730,7 +735,7 @@ def resolve_mythos(user, game: Game) -> dict[str, Any]:
 
     game.save(update_fields=["state"])
     log(game, f"{user.name}: карта Мифа «{result.card.name}»")
-    payload = result.model_dump()
+    payload = result.model_dump(by_alias=True)
     broadcast_game_update(game, {
         "action": "mythos_resolved", "result": payload})
     return payload
@@ -779,9 +784,10 @@ def resolve_reaction(
     log(game, f"{user.name}: {label} {'применён' if apply else 'отклонён'}")
     # API/WebSocket получают JSON — модели конвертируем в dict.
     payload = {
-        "reaction": res.model_dump(),
+        "reaction": res.model_dump(by_alias=True),
         "resume": (
-            resume_result.model_dump() if resume_result is not None else None
+            resume_result.model_dump(by_alias=True)
+            if resume_result is not None else None
         ),
     }
     broadcast_game_update(game, {

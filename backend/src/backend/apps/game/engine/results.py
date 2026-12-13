@@ -5,8 +5,7 @@
 Теперь это pydantic-модели; на границе API/WebSocket они
 сериализуются через `model_dump()`.
 
-Лог применения эффектов (`log`) пока остаётся `list[dict]` — записи
-лога будут отдельным этапом.
+Лог применения эффектов — `list[EffectLogEntry]` (см. `log_models`).
 """
 
 from __future__ import annotations
@@ -15,6 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from apps.game.engine.log_models import EffectLogEntry
 from apps.game.engine.state_models import PendingChoice
 
 
@@ -38,7 +38,7 @@ class ReactionResolveResult(BaseModel):
     remaining: int = 0
     paid: bool = False
     deferred: bool = False
-    log: list[dict[str, Any]] = Field(default_factory=list)
+    log: list[EffectLogEntry] = Field(default_factory=list)
 
 
 class CombatCheckResult(BaseModel):
@@ -108,7 +108,7 @@ class CardEffectRun(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     applied: bool = False
-    log: list[dict[str, Any]] = Field(default_factory=list)
+    log: list[EffectLogEntry] = Field(default_factory=list)
     error: str | None = None
 
 
@@ -118,7 +118,7 @@ class InventoryTriggerResult(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     applied: list[int] = Field(default_factory=list)
-    log: list[dict[str, Any]] = Field(default_factory=list)
+    log: list[EffectLogEntry] = Field(default_factory=list)
     errors: list[EffectRunError] = Field(default_factory=list)
 
 
@@ -139,7 +139,7 @@ class ReckoningResult(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     applied: list[ReckoningEntry] = Field(default_factory=list)
-    log: list[dict[str, Any]] = Field(default_factory=list)
+    log: list[EffectLogEntry] = Field(default_factory=list)
     errors: list[EffectRunError] = Field(default_factory=list)
 
 
@@ -214,7 +214,7 @@ class ResolveMythosResult(BaseModel):
     surge: SurgeResult
     clues: CluesResult
     text: str = ""
-    log: list[dict[str, Any]] = Field(default_factory=list)
+    log: list[EffectLogEntry] = Field(default_factory=list)
     effect_errors: list[str] = Field(default_factory=list)
 
 

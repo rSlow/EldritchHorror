@@ -221,7 +221,7 @@ class EffectLossReactionTests(ReactionTestBase):
         res = self._apply_lose([{"op": "lose", "target": "self", "sanity": 2}])
         self.assertEqual(self.inv()["sanity"], 1)  # 3 - 2
         self.assertIsNone(reactions.get_pending(self.game))
-        self.assertEqual(res["log"][0]["deferred"], [])
+        self.assertEqual(res["log"][0].deferred, [])
 
     def test_reaction_own_card_pauses_loss(self):
         card = self._reaction_card(8100, "sanity_lost", [
@@ -231,7 +231,7 @@ class EffectLossReactionTests(ReactionTestBase):
         res = self._apply_lose([{"op": "lose", "target": "self", "sanity": 2}])
         # Потеря отложена — рассудок не изменился
         self.assertEqual(self.inv()["sanity"], 3)
-        self.assertEqual(res["log"][0]["deferred"], ["sanity"])
+        self.assertEqual(res["log"][0].deferred, ["sanity"])
         pending = reactions.get_pending(self.game)
         self.assertIsNotNone(pending)
         self.assertEqual(pending.event, "sanity_lost")
@@ -320,7 +320,7 @@ class OptionalChoiceTests(ReactionTestBase):
             "op": "optional", "cost": {"clues": 1},
             "steps": [{"op": "restore", "target": "self", "sanity": 1}],
         })
-        self.assertTrue(res["log"][0]["pending"])
+        self.assertTrue(res["log"][0].pending)
         pending = reactions.get_pending(self.game)
         self.assertIsNotNone(pending)
         self.assertIsInstance(pending.cost, OptionalCost)
@@ -357,7 +357,7 @@ class OptionalChoiceTests(ReactionTestBase):
             "op": "optional", "cost": {"clues": 5},
             "steps": [{"op": "restore", "target": "self", "sanity": 1}],
         })
-        self.assertFalse(res["log"][0]["pending"])
+        self.assertFalse(res["log"][0].pending)
         self.assertIsNone(reactions.get_pending(self.game))
 
     def test_optional_no_cost(self):
@@ -390,7 +390,7 @@ class OptionalChoiceTests(ReactionTestBase):
             "op": "optional", "cost": {"clues": 1},
             "steps": [{"op": "restore", "target": "self", "sanity": 1}],
         })
-        self.assertFalse(res["log"][0]["pending"])
+        self.assertFalse(res["log"][0].pending)
         self.assertEqual(reactions.get_pending(self.game).id, first.id)
 
 

@@ -15,7 +15,7 @@
 - `engine/` — игровая логика: `state`, `state_models`, `actions`,
   `combat`, `effects`, `effect_models`, `effect_hooks`, `phases`,
   `encounters`, `mythos`, `reactions`, `dice`, `paths`, `world`,
-  `triggers`;
+  `triggers`, `results`, `log_models`;
 - корень — Django/HTTP-слой: `models.py`, `admin.py`, `api.py`,
   `services.py`, `consumers.py`;
 - `tests/` — все тесты (`test_*.py`, `test_helpers.py`).
@@ -490,9 +490,8 @@
 
 ## Следующий шаг
 
-**Следующий шаг — записи лога эффектов, фазы и контакты** (см.
-`docs/backlog.md`, раздел «DSL эффектов → pydantic-модели», блок
-«Осталось»).
+**Следующий шаг — фазы, контакты и API** (см. `docs/backlog.md`, раздел
+«DSL эффектов → pydantic-модели», блок «Осталось»).
 
 Сделано (13.12.2026): результаты боя (`FightResult`,
 `HorrorCheckResult`/`DamageCheckResult`, `MonsterDamageResult`,
@@ -504,8 +503,10 @@
 разметка); `zone` оставлен строкой — это ключ зоны карты
 (Город/Глушь/Море или имя локации), не структура.
 
-Осталось: записи лога эффектов (`log: list[dict]` в `effects`/`reactions`/
-`actions`/`ReckoningResult`) → модели; фазы (`phases.*`) и контакты
+Сделаны записи лога эффектов: `log_models.EffectLogEntry` — union по
+`op` (35 моделей, вложенные `branch`/`back_log`/`results`), `log` в
+результатах/хуках/реакциях — `list[EffectLogEntry]`; единый адаптер
+`EffectLogEntryAdapter`. Осталось: фазы (`phases.*`) и контакты
 (`encounters.resolve_encounter`); API/services (`MythosConfigOut.config`,
 `requirements`, `GameStateOut.state`). После миграции разметки —
 `extra="forbid"` в `StepBase`/`EffectSide`/`CardEffect`.

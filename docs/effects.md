@@ -378,6 +378,11 @@ class EffectContext(BaseModel):
 | `grant_action`    | `target`, `modifier?`                       | Передать действие другому сыщику (Этап 3 — заглушка) |
 | `log`             | `message`                                   | Записать в лог применения           |
 
+Лог применения шага — модель из `log_models` (union `EffectLogEntry` по
+`op`), а не произвольный dict. Вложенные ветки (`branch`, `back_log`,
+`results`) — тоже лог-модели. На границе API/WebSocket лог
+сериализуется через `model_dump(by_alias=True)` (ключи `from`/`to`).
+
 ## Условия (`condition`)
 
 Для `if` и как фильтр целей. Условие — объект:
