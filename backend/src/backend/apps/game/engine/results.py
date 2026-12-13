@@ -108,6 +108,20 @@ class CombatResumeResult(BaseModel):
     damage: CombatCheckResult | None = None
 
 
+class CombatAftermathResult(BaseModel):
+    """Послебоевые шаги засады («если победили / в противном случае»).
+
+    Поля: `monster_defeated` — исход боя; `applied` — были ли шаги;
+    `log` — лог их применения.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    monster_defeated: bool = False
+    applied: bool = False
+    log: list[EffectLogEntry] = Field(default_factory=list)
+
+
 class EffectLossResult(BaseModel):
     """Результат применения остатка потери вне боя после реакции.
 

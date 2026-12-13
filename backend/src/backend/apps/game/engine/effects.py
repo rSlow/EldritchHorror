@@ -1292,6 +1292,14 @@ def _op_ambush(
             player_id=victim_id,
             monster_token_id=token_id,
             prompt=f"{monster.name} нападает из засады",
+            location=location or None,
+            # Исходы боя НЕ привязываем к текущему ctx: они выполняются
+            # после боя (внутри могут быть свои nearest_location и т.п.,
+            # создающие значения контекста уже в момент aftermath).
+            victory_steps=[s.model_dump() for s in step.victory_steps],
+            otherwise_steps=[
+                s.model_dump() for s in step.otherwise_steps
+            ],
         )
         pending_id = pending.id
 

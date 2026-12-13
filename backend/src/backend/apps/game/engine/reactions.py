@@ -201,13 +201,17 @@ def build_pending(
     target_player_id: int,
     monster_token_id: int | None = None,
     resume: PendingResume | dict[str, Any] | None = None,
+    victory_steps: list[dict[str, Any]] | None = None,
+    otherwise_steps: list[dict[str, Any]] | None = None,
 ) -> PendingChoice:
     """Создаёт и сохраняет PendingChoice (kind="reaction").
 
     Параметры: reaction — найденная карта (ReactionOption); event — тип
     события (health_lost/sanity_lost); amount — сколько потери под
     угрозой; target_player_id — кто теряет (может быть другой сыщик);
-    monster_token_id — контекст боя; resume — данные продолжения.
+    monster_token_id — контекст боя; resume — данные продолжения;
+    `victory_steps`/`otherwise_steps` — послебоевые шаги засады: пауза
+    не должна их терять, они переезжают в pending реакции.
 
     Возвращает созданный PendingChoice (сохранён в Game.state).
     """
@@ -222,6 +226,8 @@ def build_pending(
         target_player_id=target_player_id,
         monster_token_id=monster_token_id,
         resume=resume or None,
+        victory_steps=list(victory_steps or []),
+        otherwise_steps=list(otherwise_steps or []),
     )
     _store_pending(game, pending)
     return pending
@@ -263,14 +269,24 @@ def build_combat_pending(
     player_id: int,
     monster_token_id: int,
     prompt: str = "Вступите в бой с монстром",
+    location: str | None = None,
+    victory_steps: list[dict[str, Any]] | None = None,
+    otherwise_steps: list[dict[str, Any]] | None = None,
 ) -> PendingChoice:
-    """Создаёт PendingChoice (kind=\"combat\") для немедленного боя."""
+    """Создаёт PendingChoice (kind="combat") для немедленного боя.
+
+    `victory_steps`/`otherwise_steps` — что применить после контакта
+    («если победили» / «в противном случае»); `location` — локация боя.
+    """
     pending = PendingChoice(
         id=uuid.uuid4().hex,
         kind="combat",
         player_id=player_id,
         monster_token_id=monster_token_id,
         prompt=prompt,
+        location=location,
+        victory_steps=list(victory_steps or []),
+        otherwise_steps=list(otherwise_steps or []),
     )
     _store_pending(game, pending)
     return pending

@@ -551,7 +551,10 @@ class AmbushStep(StepBase):
         card_external_id? — named-монстр по `external_id` карты;
         card_id?          — id карты в БД (тесты);
         name?             — имя монстра без карты;
-        player_id?        — сыщик-цель (по умолчанию ctx.player_id).
+        player_id?        — сыщик-цель (по умолчанию ctx.player_id);
+        victory_steps?    — шаги после боя, если монстр побеждён
+                            («Если победили его, …»);
+        otherwise_steps?  — шаги, если НЕ побеждён («В противном случае…»).
     """
 
     op: Literal["ambush"] = "ambush"
@@ -559,6 +562,8 @@ class AmbushStep(StepBase):
     card_id: int | None = None
     name: str = ""
     player_id: Ref | None = None
+    victory_steps: list["Step"] = Field(default_factory=list)
+    otherwise_steps: list["Step"] = Field(default_factory=list)
 
 
 class OpenGateStep(StepBase):
@@ -779,6 +784,7 @@ for _model in (
     OptionalStep,
     RollDieStep,
     ChooseLocationStep,
+    AmbushStep,
 ):
     _model.model_rebuild()
 

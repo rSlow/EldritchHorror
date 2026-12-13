@@ -330,7 +330,16 @@
   **с поля** (в локации всегда не более одной улики). «И ещё 1 улику» —
   дополнительно `{"op": "gain", "target": "self", "clues": 1}`.
 - «Ми-го/Культист нападает из засады!» — `ambush` с `card_external_id`
-  монстра (без карты — вслепую из колоды обычных монстров).
+  монстра (без карты — вслепую из колоды обычных монстров). Исходы
+  «Если победили его, … В противном случае …» — `victory_steps` /
+  `otherwise_steps`:
+
+  ```jsonc
+  {"op": "ambush", "card_external_id": 3601,
+   "victory_steps": [{"op": "take_clue", "target": "self"}],
+   "otherwise_steps": [{"op": "gain_condition", "target": "self",
+                        "code": "paranoia"}]}
+  ```
 - «Переместите эту улику в ближайшее море/глушь»:
 
   ```jsonc
@@ -439,7 +448,7 @@ class EffectContext(BaseModel):
 | `nearest_location`| `target_kind`, `from?`, `exclude?`, `store_as?`, `store_player_as?`, `store_ties_as?` | Ближайшая локация: объект (investigator/monster/clue/gate/expedition) или тип (city/wild/sea); BFS по путям, расстояние — число путей; `store_ties_as` — все равноудалённые ближайшие (при равенстве выбирает игрок) |
 | `open_gate`       | `location?`, `symbol?`, `random_location?`  | Открыть врата (с монстром); `random_location` — в случайной локации без врат |
 | `start_combat`    | `token_id?`, `player_id?`                   | Немедленный бой (pending kind=combat) |
-| `ambush`          | `card_external_id?`/`card_id?`, `name?`, `player_id?` | Монстр нападает из засады: бой сразу, монстр сбрасывается после контакта |
+| `ambush`          | `card_external_id?`/`card_id?`, `name?`, `player_id?`, `victory_steps?`, `otherwise_steps?` | Засада: бой сразу; после контакта применяются `victory_steps` («если победили») или `otherwise_steps` («в противном случае»); монстр сбрасывается |
 | `modify_doom`     | `amount`                                    | Сдвинуть безысходность              |
 | `place_clue`      | `location`, `count?`                        | Выложить улику на поле (в конкретную локацию; лицо жетона игнорируется, возможны несколько) |
 | `discard_clue`    | `location?`                                 | Сбросить улику с поля               |
@@ -454,6 +463,15 @@ class EffectContext(BaseModel):
 (`card_external_id`) или вслепую из колоды обычных монстров. Если в
 партии уже есть ожидающий выбор (`pending_choice`), вторая засада не
 ставится: монстр не создаётся (один pending на партию — см. backlog).
+
+Исходы боя: `victory_steps` («если победили») и `otherwise_steps`
+(«в противном случае») хранятся в `pending(kind="combat")` и
+применяются сервисами, когда контакт ЗАВЕРШЁН: ответ `/fight`
+содержит ключ `aftermath` (`applied`, `monster_defeated`, `log`).
+Если бой приостановился на реакцию, шаги переносятся в pending реакции
+и применяются после её разрешения. В шагах исходов доступны
+`$ctx.player_id`, `$ctx.location`, `$ctx.monster_token_id` (контекст
+боя); значения внешнего контекста эффекта не переносятся.
 
 **Случайная локация (`random_location`).** По правилам локацию определяет
 жетон улики из банка (если жетонов нет — выбирает ведущий). Банк жетонов

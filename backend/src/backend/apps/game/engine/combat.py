@@ -34,6 +34,7 @@ from typing import Any
 from apps.game.engine.dice import roll_check
 from apps.game.models import Game
 from apps.game.engine.results import (
+    CombatAftermathResult,
     CombatCheckResult,
     CombatResumeResult,
     DamageCheckResult,
@@ -123,6 +124,15 @@ def _maybe_pause_for_reaction(
     found = reactions.find_reactions(game, player_id, event)
     if not found:
         return None
+    # Послебоевые шаги засады должны пережить паузу на реакцию: переносим
+    # их из боевого pending в pending реакции (иначе «если победили/
+    # иначе» потеряются после продолжения боя).
+    current = reactions.get_pending(game)
+    victory_steps: list[Any] = []
+    otherwise_steps: list[Any] = []
+    if current is not None and current.kind == "combat":
+        victory_steps = list(current.victory_steps)
+        otherwise_steps = list(current.otherwise_steps)
     # Берём первую доступную реакцию (Этап 1: одна реакция за раз)
     reaction = found[0]
     return reactions.build_pending(
@@ -134,6 +144,8 @@ def _maybe_pause_for_reaction(
         target_player_id=player_id,
         monster_token_id=monster_token_id,
         resume=resume,
+        victory_steps=victory_steps,
+        otherwise_steps=otherwise_steps,
     )
 
 
@@ -405,6 +417,41 @@ def _finalize_ambush(game: Game, token_id: int) -> None:
     monsters = _monsters(game)
     if any(m.token_id == token_id and m.ambush for m in monsters):
         _save_monsters(game, [m for m in monsters if m.token_id != token_id])
+
+
+def apply_combat_aftermath(
+    game: Game,
+    pending: PendingChoice,
+    *,
+    monster_defeated: bool,
+    rng=None,
+) -> CombatAftermathResult:
+    """Применяет послебоевые шаги засады по итогу контакта.
+
+    Сервисы вызывают это, когда боевой контакт ЗАВЕРШЁН (в т.ч. после
+    продолжения боя после реакции). Если монстр побеждён — берутся
+    `victory_steps`, иначе `otherwise_steps`. Шаги применяются с
+    контекстом боя: `player_id`, `location`, `monster_token_id`
+    (ссылки `$ctx.*` внутри резолвятся здесь).
+    """
+    from apps.game.engine import effects as effects_mod
+
+    result = CombatAftermathResult(monster_defeated=monster_defeated)
+    steps = (
+        pending.victory_steps if monster_defeated
+        else pending.otherwise_steps
+    )
+    if not steps:
+        return result
+    ctx = effects_mod.EffectContext(
+        player_id=pending.player_id,
+        location=pending.location,
+        monster_token_id=pending.monster_token_id,
+        rng=rng,
+    )
+    result.log = effects_mod.apply_steps(game, steps, ctx)
+    result.applied = True
+    return result
 
 
 # ---------------------------------------------------------------------------

@@ -655,27 +655,35 @@ def fight(user, game: Game, token_id: int) -> dict[str, Any]:
     _require_in_progress(game)
     player = _player_of(game, user)
     pending = reactions.get_pending(game)
-    combat_pending_id = None
+    combat_pending = None
     if pending is not None and pending.kind == "combat":
         if pending.player_id != player.id:
             raise LobbyError("Сейчас бой ждёт другого сыщика")
         if pending.monster_token_id != token_id:
             raise LobbyError("Сейчас нужно сразиться с другим монстром")
-        combat_pending_id = pending.id
+        combat_pending = pending
     try:
         result = combat.fight_monster(game, player.id, token_id)
     except combat.CombatError as e:
         raise LobbyError(str(e))
     # Снимаем ТОЛЬКО тот бой, который ждали. Если бой приостановлен на
-    # реакцию, в state уже другой pending — его трогать нельзя.
+    # реакцию, в state уже другой pending — его не трогаем, а послебоевые
+    # шаги засады переехали в pending реакции (см. combat).
     current = reactions.get_pending(game)
-    if (combat_pending_id is not None and current is not None
-            and current.id == combat_pending_id
-            and current.kind == "combat"):
-        reactions.clear_pending(game)
+    aftermath = None
+    if combat_pending is not None and result.pending_reaction is None:
+        # Контакт завершён: «если победили / в противном случае»
+        aftermath = combat.apply_combat_aftermath(
+            game, combat_pending,
+            monster_defeated=bool(result.monster_defeated))
+        if (current is not None and current.id == combat_pending.id
+                and current.kind == "combat"):
+            reactions.clear_pending(game)
     game.save(update_fields=["state"])
     log(game, f"{user.name}: бой с монстром {result.monster}")
     data = result.model_dump(by_alias=True)
+    if aftermath is not None:
+        data["aftermath"] = aftermath.model_dump(by_alias=True)
     broadcast_game_update(game, {"action": "combat", "result": data})
     return data
 
@@ -775,6 +783,7 @@ def resolve_reaction(
         raise LobbyError(str(e))
 
     resume_result = None
+    aftermath = None
     pending = res.pending
     resume = pending.resume
     from apps.game.engine.state_models import EffectLossResume
@@ -789,6 +798,11 @@ def resolve_reaction(
                 resume=resume)
         except combat.CombatError as e:
             raise LobbyError(str(e))
+        # Боевой контакт завершён: применяем «если победили / иначе»
+        aftermath = combat.apply_combat_aftermath(
+            game, pending,
+            monster_defeated=bool(
+                getattr(resume_result, "monster_defeated", False)))
 
     game.save(update_fields=["state"])
     kind = pending.kind
@@ -802,6 +816,10 @@ def resolve_reaction(
         "resume": (
             resume_result.model_dump(by_alias=True)
             if resume_result is not None else None
+        ),
+        "aftermath": (
+            aftermath.model_dump(by_alias=True)
+            if aftermath is not None else None
         ),
     }
     broadcast_game_update(game, {

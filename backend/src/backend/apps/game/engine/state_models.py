@@ -478,6 +478,12 @@ class PendingChoice(BaseModel):
     options: list[str] = Field(default_factory=list)
     # Локация события (для отложенных шагов: take_clue, move и т.п.)
     location: str | None = None
+    # Послебоевые шаги засады: применяются по итогу боевого контакта
+    # («если победили» / «в противном случае»). Ссылки `$ctx.*` в них
+    # разрешаются при применении (контекст боя: player_id, location,
+    # monster_token_id), а не заранее.
+    victory_steps: list[dict[str, Any]] = Field(default_factory=list)
+    otherwise_steps: list[dict[str, Any]] = Field(default_factory=list)
     # Данные продолжения (см. docstring класса)
     resume: PendingResume | None = None
 

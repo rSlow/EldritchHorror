@@ -23,8 +23,11 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **416 тестов OK**, `manage.py check` чистый.
+- **424 теста OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «Засада: исходы боя (victory/otherwise), контакты 2021/2023/2024» —
+    `victory_steps`/`otherwise_steps`, `aftermath` в `/fight`, пауза
+    на реакцию;
   - «Улики: move_clue, ближайшие по типу, авто-выбор локации» —
     `nearest_location` по city/wild/sea + `store_ties_as`, `move_clue`,
     один вариант без вопроса, контакты `2020/2029`;
@@ -534,16 +537,17 @@
 
 Сделано 14.12.2026 (см. «Сессия 14.12.2026» ниже): размечены
 `3611/3614/3617/3622/3626/3627/3903/3905/3907` + контакты
-`2019/2020/2029/2032`; добавлены `move_toward`, `ambush`,
-`choose_location` (+`pending kind=location`), `store_player_as`,
-`ctx_set`, `ctx_equals`, `random_location`, `card_external_id`,
-`take_clue`, `move_clue`, `nearest_location` по типу локации;
-`Skill`/`ConditionCode` — enum в DSL; **416 тестов OK**.
+`2019/2020/2021/2023/2024/2029/2032`; добавлены `move_toward`,
+`ambush` (+`victory_steps`/`otherwise_steps`), `choose_location`
+(+`pending kind=location`), `store_player_as`, `ctx_set`, `ctx_equals`,
+`random_location`, `card_external_id`, `take_clue`, `move_clue`,
+`nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
+DSL; **424 теста OK**.
 
 Что дальше (по убыванию приоритета):
-1. **«Если победили / в противном случае» у засады** (см. backlog) —
-   остальные контакты с засадой не разметить без этого
-   (2009, 2015, 2017, 2021, 2023, 2024, 2025…).
+1. **Остальные контакты с засадой** (см. backlog): `optional` с
+   ценой-предметом и веткой «иначе», `close_gate`, выбор монстра
+   (2009, 2015, 2017, 2025).
 2. **`on_defeat`** — награда за победу над монстром (3614: артефакт).
 3. **`on_spawn`** монстров (текст «Когда этот монстр выкладывается…»).
 4. **Очередь `pending_choice`** (сейчас один на партию — см. backlog).
@@ -729,18 +733,36 @@ TurnState` (`state` остаётся JSON-границей).
 - `PendingChoice.location` — локация события для отложенных шагов;
   `optional`/`choose_location` прокидывают её в контекст при ответе.
 
+### Часть 4: исходы боя засады
+
+- `ambush` получил `victory_steps` / `otherwise_steps` («если победили /
+  в противном случае»). Они хранятся в `pending(kind="combat")`
+  (`PendingChoice.victory_steps/otherwise_steps`), переживают паузу на
+  реакцию (переносятся в pending реакции) и применяются сервисом, когда
+  контакт завершён: `combat.apply_combat_aftermath`; ответ `/fight`
+  содержит `aftermath` (`applied`, `monster_defeated`, `log`), а ответ
+  на реакцию — `aftermath` в payload.
+- Исходы НЕ привязываются к внешнему ctx заранее: внутри доступны
+  `$ctx.player_id`, `$ctx.location`, `$ctx.monster_token_id`; шаги могут
+  строить свой контекст (`nearest_location` → `choose_location` →
+  `move_clue`).
+- Размечены контакты `2021`, `2023`, `2024` — полностью; в `core.json`
+  **36 карт**. Без новых возможностей остались `2009`, `2015`, `2017`,
+  `2025` (см. backlog: `optional` с ценой-предметом/«иначе»,
+  `close_gate`, выбор монстра).
+
 ### Тесты
 
 - `test_effects`: `NearestVictimTests` (2), `MoveTowardTests` (5),
   `AmbushTests` (4), `ChooseLocationTests` (8), `TakeClueTests` (3),
   `MoveClueTests` (3), `NearestTypeTests` (4), `EnumValidationTests` (5),
-  `ContactMarkupTests` (10), `test_ctx_set` (1).
+  `ContactMarkupTests` (13), `test_ctx_set` (1).
 - `test_combat`: `AmbushCombatTests` (2) + сохранение reaction-pending
-  в `/fight` (1).
+  в `/fight` (1) + `AftermathTests` (4).
 - `test_reactions`: `LocationChoiceTests` (4).
 - `test_mythos.ReckoningMarkupTests`: 20 тестов разметки (карты
   `[Расплата]`, 3626, награды/ветки).
-- Итого **416 тестов OK**.
+- Итого **424 теста OK**.
 
 ## ВАЖНО (окружение)
 

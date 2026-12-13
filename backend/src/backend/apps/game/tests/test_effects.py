@@ -8,7 +8,7 @@ from django.test import TestCase
 from pydantic import ValidationError
 
 from apps.game.engine.state import monster_checks
-from apps.game.engine import effect_models, effects, reactions
+from apps.game.engine import combat, effect_models, effects, reactions
 from apps.game.models import Card, Game
 from apps.game.engine.state_models import MonsterCheck
 from apps.game.engine.triggers import EffectTrigger
@@ -1134,6 +1134,24 @@ class AmbushTests(EffectsTestBase):
         self.assertEqual(self.game.state["monsters"], [])
         self.assertEqual(res["log"][0].pending_id, pending.id)
 
+    def test_ambush_stores_outcome_steps(self):
+        self._monster_card(3606)
+        eff = {"steps": [{
+            "op": "ambush", "card_external_id": 3606, "player_id": 1,
+            "victory_steps": [
+                {"op": "take_clue", "target": "self"}],
+            "otherwise_steps": [
+                {"op": "gain_condition", "target": "self", "code": "curse"}],
+        }]}
+        effects.apply_effect(
+            self.game, eff, {"player_id": 1, "location": "arkham"})
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(
+            pending.victory_steps,
+            [{"op": "take_clue", "target": "self", "location": None}])
+        self.assertEqual(len(pending.otherwise_steps), 1)
+        self.assertEqual(pending.location, "arkham")
+
 
 class ChooseLocationTests(EffectsTestBase):
     """op=choose_location — выбор локации игроком (pending kind=location)."""
@@ -1434,6 +1452,15 @@ class ContactMarkupTests(EffectsTestBase):
         }
         self.game.save(update_fields=["state"])
 
+    def _add_condition_card(self, ext_id, name, code):
+        """Кладёт карту состояния в колоду (если нет в стандартном наборе)."""
+        card = Card.objects.create(
+            external_id=ext_id, name=name, card_type="Состояние",
+            data={"meta": {"code": code}}, effect={})
+        self.game.state["condition_deck"]["cards"].append(card.id)
+        self.game.save(update_fields=["state"])
+        return card
+
     def _run(self, ext_id, zone, rng_value=6, location="arkham"):
         eff = self._load(ext_id)
         return effects.apply_effect(
@@ -1526,3 +1553,42 @@ class ContactMarkupTests(EffectsTestBase):
         self._run(2020, "Город", rng_value=6)
         self.assertEqual(self.game.state["clues_on_board"], [])
         self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
+
+    def test_2021_sea_fail_ambush_doom_on_victory(self):
+        self._card(3620, "Звёздное отродье")
+        self._run(2021, "Море", rng_value=1)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "combat")
+        before = self.game.state["doom"]
+        combat.apply_combat_aftermath(
+            self.game, pending, monster_defeated=True)
+        self.assertEqual(self.game.state["doom"], before - 1)
+
+    def test_2023_city_otherwise_amnesia_and_clue_move(self):
+        self._set_world()
+        self._place_clue("arkham")
+        self._add_condition_card(870, "Амнезия", "amnesia")
+        self._card(3601, "Культист")
+        self._run(2023, "Город", rng_value=6)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "combat")
+        res = combat.apply_combat_aftermath(
+            self.game, pending, monster_defeated=False)
+        self.assertTrue(res.applied)
+        names = [c["name"] for c in self.inv(1)["inventory"]["conditions"]]
+        self.assertIn("Амнезия", names)
+        self.assertEqual(
+            self.game.state["clues_on_board"],
+            [{"location_id": "space-8"}])
+
+    def test_2024_sea_victory_gives_ruby(self):
+        artifact = self._card(505, "Рубин Р’льеха", "Артефакт")
+        self._card(3606, "Глубоководный")
+        self._run(2024, "Море", rng_value=6)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "combat")
+        res = combat.apply_combat_aftermath(
+            self.game, pending, monster_defeated=True)
+        self.assertTrue(res.applied)
+        artifacts = self.inv(1)["inventory"]["artifacts"]
+        self.assertEqual(artifacts[0]["card_id"], artifact.id)

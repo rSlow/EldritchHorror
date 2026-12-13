@@ -112,6 +112,77 @@ class AmbushCombatTests(CombatTestBase):
         self.assertEqual(len(self.game.state["monsters"]), 1)
 
 
+class AftermathTests(CombatTestBase):
+    """Послебоевые шаги засады: «если победили / в противном случае»."""
+
+    def _in_progress(self):
+        self.game.status = Game.Status.IN_PROGRESS
+        self.game.save(update_fields=["status"])
+
+    def _pending(self, victory=None, otherwise=None):
+        return reactions.build_combat_pending(
+            self.game, player_id=self.players[0].id, monster_token_id=7,
+            victory_steps=victory or [], otherwise_steps=otherwise or [])
+
+    def test_victory_steps_applied_after_fight(self):
+        self._in_progress()
+        self.add_monster(
+            token_id=7, horror=None, damage=None,
+            toughness=1, current_health=1)
+        self._pending(victory=[
+            {"op": "gain", "target": "self", "clues": 1}])
+        data = services.fight(self.players[0].user, self.game, 7)
+        self.assertTrue(data["aftermath"]["applied"])
+        self.assertTrue(data["aftermath"]["monster_defeated"])
+        self.assertEqual(len(self.inv(0)["inventory"]["clues"]), 1)
+
+    def test_otherwise_steps_applied_when_monster_survives(self):
+        self._in_progress()
+        self.add_monster(token_id=7, horror=None, damage=None, toughness=5)
+        self._pending(otherwise=[
+            {"op": "lose", "target": "self", "sanity": 1}])
+        data = services.fight(self.players[0].user, self.game, 7)
+        self.assertFalse(data["aftermath"]["monster_defeated"])
+        self.assertEqual(self.inv(0)["sanity"], 4)
+
+    def test_no_aftermath_without_pending(self):
+        self._in_progress()
+        self.add_monster(
+            token_id=7, horror=None, damage=None,
+            toughness=1, current_health=1)
+        data = services.fight(self.players[0].user, self.game, 7)
+        self.assertNotIn("aftermath", data)
+
+    def test_aftermath_survives_reaction_pause(self):
+        self._in_progress()
+        card = Card.objects.create(
+            external_id=987002, name="Успокоение", card_type="Актив",
+            effect={"trigger": "on_event", "event": "sanity_lost",
+                    "steps": [{"op": "prevent_loss", "amount": 10}]})
+        self.inv(0)["inventory"]["assets"].append(
+            {"card_id": card.id, "name": card.name, "side": 0})
+        self.game.save(update_fields=["state"])
+        # Ужас 4 при Воле 3 — потеря гарантирована, сыщик выживает
+        self.add_monster(
+            token_id=7, damage=None, toughness=1, current_health=1,
+            horror={"skill": "Воля", "modifier": 0, "amount": 4})
+        self._pending(
+            victory=[{"op": "gain", "target": "self", "clues": 1}],
+            otherwise=[{"op": "gain", "target": "self", "focus": 1}])
+
+        data = services.fight(self.players[0].user, self.game, 7)
+        self.assertNotIn("aftermath", data)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "reaction")
+        self.assertEqual(len(pending.victory_steps), 1)
+
+        payload = services.resolve_reaction(
+            self.players[0].user, self.game, pending.id, apply=False)
+        self.assertTrue(payload["aftermath"]["applied"])
+        self.assertTrue(payload["aftermath"]["monster_defeated"])
+        self.assertEqual(len(self.inv(0)["inventory"]["clues"]), 1)
+
+
 class OrderTests(CombatTestBase):
     def test_normal_before_epic(self):
         self.add_monster(token_id=1, epic=True)
