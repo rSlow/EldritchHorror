@@ -386,6 +386,56 @@ class CloseGateTests(EffectsTestBase):
         self.assertFalse(res["log"][0].removed)
 
 
+class OnSpawnTests(EffectsTestBase):
+    """on_spawn монстров: текст на обороте + extra-триггер стороны."""
+
+    def _load(self, ext_id):
+        import io as _io
+        import json as _json
+        data = _json.load(
+            _io.open("data/effects/core.json", encoding="utf-8"))
+        return data[str(ext_id)]
+
+    def _monster_card(self, ext_id, name):
+        return Card.objects.create(
+            external_id=ext_id, name=name, card_type="Монстр",
+            data={"meta": {"Стойкость": "2"}}, effect=self._load(ext_id))
+
+    def test_spawn_moves_monster_on_spawn(self):
+        self._monster_card(3617, "Змеиный народ")
+        eff = {"steps": [{"op": "spawn_monster", "location": "arkham",
+                          "card_external_id": 3617}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(
+            self.game.state["monsters"][0]["location_id"], "amazon")
+
+    def test_ambush_does_not_trigger_on_spawn(self):
+        # По правилу «Засада» текст вторжения не разыгрывается
+        self._monster_card(3617, "Змеиный народ")
+        eff = {"steps": [{"op": "ambush", "card_external_id": 3617,
+                          "player_id": 1}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(
+            self.game.state["monsters"][0]["location_id"], "arkham")
+
+    def test_reckoning_with_extra_still_applies(self):
+        self._monster_card(3617, "Змеиный народ")
+        rng = random.Random()
+        rng.randint = lambda a, b: 1
+        res = effects.apply_effect(
+            self.game, self._load(3617),
+            {"player_id": 1, "monster_token_id": 1, "rng": rng},
+            side=1, trigger="on_reckoning")
+        self.assertTrue(res["applied"])
+
+    def test_trigger_mismatch_is_noop(self):
+        self._monster_card(3617, "Змеиный народ")
+        res = effects.apply_effect(
+            self.game, self._load(3617), {"player_id": 1},
+            side=1, trigger="on_rest")
+        self.assertFalse(res["applied"])
+
+
 class NearestTypeTests(EffectsTestBase):
     """nearest_location по типу локации (city/wild/sea) и равенство."""
 

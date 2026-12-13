@@ -304,9 +304,15 @@ def open_gate(
     # С вратами приходит монстр
     monsters = _load_monsters(state)
     token_id = _next_token_id(monsters)
-    monsters.append(_make_monster(game, token_id, location, rng=rng))
+    monster = _make_monster(game, token_id, location, rng=rng)
+    monsters.append(monster)
     state.monsters = _dump_monsters(monsters)
     _save_state(game, state)
+
+    # «Когда этот монстр выкладывается на поле…»
+    from apps.game.engine import effect_hooks
+
+    effect_hooks.apply_monster_spawn(game, monster, rng=rng)
 
     return GateResult(
         location_id=location,
@@ -395,11 +401,13 @@ def monster_surge(
 
     monsters = _load_monsters(state)
     spawned: list[int] = []
+    new_monsters: list[Monster] = []
     for gate in gates:
         for _ in range(scaling.monsters):
             token_id = _next_token_id(monsters)
-            monsters.append(
-                _make_monster(game, token_id, gate.location_id, rng=rng))
+            monster = _make_monster(game, token_id, gate.location_id, rng=rng)
+            monsters.append(monster)
+            new_monsters.append(monster)
             spawned.append(token_id)
 
     if not gates:
@@ -411,6 +419,13 @@ def monster_surge(
 
     state.monsters = _dump_monsters(monsters)
     _save_state(game, state)
+
+    # «Когда этот монстр выкладывается на поле…»
+    from apps.game.engine import effect_hooks
+
+    for monster in new_monsters:
+        effect_hooks.apply_monster_spawn(game, monster, rng=rng)
+
     return SurgeResult(symbol=symbol, spawned=spawned)
 
 

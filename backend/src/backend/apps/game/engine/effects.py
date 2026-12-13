@@ -325,12 +325,16 @@ def apply_effect(
     effect: dict[str, Any] | None,
     ctx: EffectContext | dict[str, Any] | None = None,
     side: int = 0,
+    trigger: EffectTrigger | str | None = None,
 ) -> dict[str, Any]:
     """Применяет эффект карты целиком (для указанной стороны).
 
     side=0 — лицевая сторона, side=1 — обратная. Для двусторонних карт
     разметка хранится как {"front": {...}, "back": {...}}; для
     односторонних — плоский {"trigger","steps"} (трактуется как front).
+
+    `trigger` — если задан, выполняются шаги стороны для ЭТОГО триггера
+    (основной или из `extra`); нет такого — ничего не делаем.
 
     `ctx` — EffectContext или обычный dict (совместимость); внутри
     приводится к модели.
@@ -343,7 +347,10 @@ def apply_effect(
         return {"applied": False, "log": []}
     model = _parse_effect(effect)
     side_eff = effect_models.side_of(model, side)
-    steps = side_eff.steps if side_eff else []
+    if trigger is not None:
+        steps = effect_models.side_trigger_steps(side_eff, trigger)
+    else:
+        steps = side_eff.steps if side_eff else []
     if not steps:
         return {"applied": False, "log": []}
     log = apply_steps(game, steps, ctx)
@@ -837,8 +844,18 @@ def _op_spawn_monster(
         next_id += 1
     state.monsters = monsters
     _save_state(game, state)
+
+    # «Когда этот монстр выкладывается на поле…» (on_spawn) — при реальной
+    # выкладке (не при засаде).
+    from apps.game.engine import effect_hooks
+
+    spawn_log: list = []
+    for monster in monsters[-count:]:
+        res = effect_hooks.apply_monster_spawn(game, monster, rng=ctx.rng)
+        spawn_log.extend(res.log)
+
     return log_models.SpawnMonsterLog(
-        location=location, spawned=spawned)
+        location=location, spawned=spawned, log=spawn_log)
 
 
 def _op_heal_monster(

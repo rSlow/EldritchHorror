@@ -213,11 +213,12 @@ class RemoveMonsterLog(LogEntryBase):
 
 
 class SpawnMonsterLog(LogEntryBase):
-    """op=spawn_monster: выставление монстров."""
+    """op=spawn_monster: выставление монстров (+ их on_spawn)."""
 
     op: Literal["spawn_monster"] = "spawn_monster"
     location: str = ""
     spawned: list[int] = Field(default_factory=list)
+    log: list["EffectLogEntry"] = Field(default_factory=list)
 
 
 class HealMonsterLog(LogEntryBase):
@@ -470,6 +471,7 @@ for _model in (
     RollDieLog,
     ChooseLocationLog,
     OptionalLog,
+    SpawnMonsterLog,
 ):
     _model.model_rebuild()
 

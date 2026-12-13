@@ -23,8 +23,10 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **434 теста OK**, `manage.py check` чистый.
+- **440 тестов OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «Монстры: on_spawn и несколько триггеров на стороне» —
+    `EffectTrigger.ON_SPAWN`, `EffectSide.extra`, хук выкладки;
   - «Контакты: optional с ценой-предметом/иначе, close_gate, выбор» —
     `OptionalCost.item_type`, `optional.else`, `close_gate`, `choice`
     в `/reaction`, контакты `2009/2015/2017/2025`;
@@ -545,14 +547,14 @@
 `choose_location` (+`pending kind=location`), `store_player_as`,
 `ctx_set`, `ctx_equals`, `random_location`, `card_external_id`,
 `take_clue`, `move_clue`, `close_gate`, `optional` с ценой-предметом и
-веткой `else`, `choice` в `/reaction`; `nearest_location` по типу
-локации; `Skill`/`ConditionCode` — enum в DSL; **434 теста OK**.
+веткой `else`, `choice` в `/reaction`, `on_spawn` (+`EffectSide.extra`);
+`nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
+DSL; **440 тестов OK**.
 
 Что дальше (по убыванию приоритета):
-1. **`on_spawn`** монстров (текст «Когда этот монстр выкладывается…»).
-2. **`on_defeat`** — награда за победу над монстром (3614: артефакт).
-3. **Очередь `pending_choice`** (сейчас один на партию — см. backlog).
-4. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
+1. **`on_defeat`** — награда за победу над монстром (3614: артефакт).
+2. **Очередь `pending_choice`** (сейчас один на партию — см. backlog).
+3. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
 
 Сделано (13.12.2026): результаты боя (`FightResult`,
 `HorrorCheckResult`/`DamageCheckResult`, `MonsterDamageResult`,
@@ -769,18 +771,31 @@ TurnState` (`state` остаётся JSON-границей).
   `core.json` **40 карт**, все core-контакты с засадой/поисковой уликой
   закрыты.
 
+### Часть 6: on_spawn монстров
+
+- Новый триггер `on_spawn`; сторона карты теперь может иметь несколько
+  триггеров (`EffectSide.extra`, `ExtraEffect`), а
+  `apply_effect(..., trigger=...)` выбирает шаги основного или
+  дополнительного триггера (`effect_models.side_trigger_steps`).
+- Хук `effect_hooks.apply_monster_spawn` — при РЕАЛЬНОЙ выкладке
+  (`spawn_monster`, врата, наплыв); при засаде не вызывается; для
+  «ведущего сыщика» в контексте `player_id` ведущего.
+- `SpawnMonsterLog.log` — вложенный лог `on_spawn`.
+- Размечены core-монстры: 3603/3604/3607/3609/3615/3617 (переезды) и
+  3624 (Проклятие ведущему); в `core.json` **45 карт**.
+
 ### Тесты
 
 - `test_effects`: `NearestVictimTests` (2), `MoveTowardTests` (5),
   `AmbushTests` (4), `ChooseLocationTests` (8), `TakeClueTests` (3),
   `MoveClueTests` (3), `NearestTypeTests` (4), `EnumValidationTests` (5),
-  `ContactMarkupTests` (18), `CloseGateTests` (2), `test_ctx_set` (1).
+  `ContactMarkupTests` (18), `CloseGateTests` (2),
+  `OnSpawnTests` (4), `test_ctx_set` (1).
 - `test_combat`: `AmbushCombatTests` (2) + сохранение reaction-pending
   в `/fight` (1) + `AftermathTests` (4).
 - `test_reactions`: `LocationChoiceTests` (4).
-- `test_mythos.ReckoningMarkupTests`: 20 тестов разметки (карты
-  `[Расплата]`, 3626, награды/ветки).
-- Итого **434 теста OK**.
+- `test_mythos`: `ReckoningMarkupTests` (20), `OnSpawnMarkupTests` (2).
+- Итого **440 тестов OK**.
 
 ## ВАЖНО (окружение)
 

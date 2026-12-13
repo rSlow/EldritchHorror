@@ -367,6 +367,18 @@
             }
           ]
         }
+      ],
+      "extra": [
+        {
+          "trigger": "on_spawn",
+          "steps": [
+            {
+              "op": "move_monster",
+              "token_id": "$ctx.monster_token_id",
+              "to_location": "Гималаи"
+            }
+          ]
+        }
       ]
     }
   },
@@ -586,6 +598,18 @@
                   ]
                 }
               ]
+            }
+          ]
+        }
+      ],
+      "extra": [
+        {
+          "trigger": "on_spawn",
+          "steps": [
+            {
+              "op": "move_monster",
+              "token_id": "$ctx.monster_token_id",
+              "to_location": "Амазония"
             }
           ]
         }
@@ -1898,5 +1922,65 @@
         ]
       }
     ]
+  },
+  "3603": {
+    "back": {
+      "trigger": "on_spawn",
+      "steps": [
+        {
+          "op": "move_monster",
+          "token_id": "$ctx.monster_token_id",
+          "to_location": "Сердце Африки"
+        }
+      ]
+    }
+  },
+  "3604": {
+    "back": {
+      "trigger": "on_spawn",
+      "steps": [
+        {
+          "op": "move_monster",
+          "token_id": "$ctx.monster_token_id",
+          "to_location": "Тунгуска"
+        }
+      ]
+    }
+  },
+  "3607": {
+    "back": {
+      "trigger": "on_spawn",
+      "steps": [
+        {
+          "op": "move_monster",
+          "token_id": "$ctx.monster_token_id",
+          "to_location": "Антарктида"
+        }
+      ]
+    }
+  },
+  "3615": {
+    "back": {
+      "trigger": "on_spawn",
+      "steps": [
+        {
+          "op": "move_monster",
+          "token_id": "$ctx.monster_token_id",
+          "to_location": "Пирамиды"
+        }
+      ]
+    }
+  },
+  "3624": {
+    "back": {
+      "trigger": "on_spawn",
+      "steps": [
+        {
+          "op": "gain_condition",
+          "target": "self",
+          "code": "curse"
+        }
+      ]
+    }
   }
 }

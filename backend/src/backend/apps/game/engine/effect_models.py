@@ -759,20 +759,41 @@ Step = Annotated[
 ]
 
 
+class ExtraEffect(BaseModel):
+    """Дополнительный триггер стороны карты.
+
+    Одна сторона может срабатывать на несколько событий (у монстра на
+    обороте — и «Когда этот монстр выкладывается» (`on_spawn`), и
+    `[Расплата]`). Основной триггер — поля стороны, остальные — здесь.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid", populate_by_name=True, use_enum_values=True)
+
+    trigger: EffectTrigger
+    event: str | None = None
+    optional: bool | None = None
+    targets: str | None = None
+    steps: list["Step"] = Field(default_factory=list)
+
+
 class EffectSide(BaseModel):
     """Одна сторона эффекта карты (или плоский эффект).
 
     `trigger` — единый энум `EffectTrigger`; `event`/`optional`/`targets`
-    используются реакциями (`on_event`); `steps` — список шагов.
+    используются реакциями (`on_event`); `steps` — список шагов;
+    `extra` — дополнительные триггеры этой же стороны.
     """
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True, use_enum_values=True)
+    model_config = ConfigDict(
+        extra="forbid", populate_by_name=True, use_enum_values=True)
 
     trigger: EffectTrigger | None = None
     event: str | None = None
     optional: bool | None = None
     targets: str | None = None
     steps: list[Step] = Field(default_factory=list)
+    extra: list[ExtraEffect] = Field(default_factory=list)
 
 
 class CardEffect(BaseModel):
@@ -802,6 +823,7 @@ for _model in (
     RollDieStep,
     ChooseLocationStep,
     AmbushStep,
+    ExtraEffect,
 ):
     _model.model_rebuild()
 
@@ -841,6 +863,25 @@ def parse_effect(data: dict[str, Any] | None) -> CardEffect:
 def side_of(effect: CardEffect, side: int) -> EffectSide | None:
     """Возвращает сторону эффекта: back для side=1, иначе front."""
     return effect.back if side == 1 else effect.front
+
+
+def side_trigger_steps(
+    side: EffectSide | None,
+    trigger: EffectTrigger | str,
+) -> list[Step] | None:
+    """Шаги стороны для указанного триггера (основной или дополнительный).
+
+    Возвращает None, если триггер на этой стороне не размечен; список
+    (возможно пустой) — если размечен (в т.ч. `extra`).
+    """
+    if side is None:
+        return None
+    if side.trigger is not None and side.trigger == trigger:
+        return side.steps
+    for extra in side.extra:
+        if extra.trigger == trigger:
+            return extra.steps
+    return None
 
 
 class SideMeta(BaseModel):

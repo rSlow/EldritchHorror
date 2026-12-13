@@ -729,3 +729,45 @@ class ReckoningMarkupTests(MythosTestBase):
         self._resolve_rec()
         self.assertIsNone(reactions.get_pending(self.game))
         self.assertEqual(self.state()["monsters"][0]["location_id"], "arkham")
+
+
+class OnSpawnMarkupTests(MythosTestBase):
+    """on_spawn при выкладке из колоды (врата) и «ведущий сыщик»."""
+
+    def _load(self, ext_id):
+        import io as _io
+        import json as _json
+        data = _json.load(
+            _io.open("data/effects/core.json", encoding="utf-8"))
+        return data[str(ext_id)]
+
+    def _monster_card(self, ext_id, name, toughness="2"):
+        return Card.objects.create(
+            external_id=ext_id, name=name, card_type="Монстр",
+            data={"meta": {"Стойкость": toughness}},
+            effect=self._load(ext_id))
+
+    def test_gate_monster_on_spawn_moves(self):
+        card = self._monster_card(3617, "Змеиный народ")
+        self.state()["monster_deck"] = {"cards": [card.id], "index": 0}
+        self.game.save(update_fields=["state"])
+        mythos.open_gate(self.game, "arkham")
+        monsters = self.state()["monsters"]
+        self.assertEqual(len(monsters), 1)
+        self.assertEqual(monsters[0]["location_id"], "amazon")
+
+    def test_spawn_curse_goes_to_lead_investigator(self):
+        self.game.lead_investigator = self.player
+        self.game.save(update_fields=["lead_investigator"])
+        self._monster_card(3624, "Дух", toughness="3")
+        from apps.game.engine import effects
+
+        effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "spawn_monster", "location": "arkham",
+                        "card_external_id": 3624}]},
+            {"player_id": 0},
+        )
+        inv = self.state()["investigators"][str(self.player.id)]
+        names = [c["name"] for c in inv["inventory"]["conditions"]]
+        self.assertIn("Проклятие", names)

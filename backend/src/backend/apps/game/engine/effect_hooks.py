@@ -70,9 +70,6 @@ def apply_card_effect(
     if not effect:
         return CardEffectRun()
 
-    if trigger is not None and _trigger_of(effect, side) != trigger:
-        return CardEffectRun()
-
     full_ctx = effects.EffectContext.from_any(ctx)
     if full_ctx.player_id is None:
         full_ctx.player_id = player_id
@@ -81,10 +78,42 @@ def apply_card_effect(
         full_ctx.loss_guard = loss_guard
 
     try:
-        result = effects.apply_effect(game, effect, full_ctx, side=side)
+        result = effects.apply_effect(
+            game, effect, full_ctx, side=side, trigger=trigger)
     except effects.EffectError as e:
         return CardEffectRun(error=str(e))
     return CardEffectRun(applied=result["applied"], log=result["log"])
+
+
+def apply_monster_spawn(
+    game: Game,
+    monster: Any,
+    *,
+    rng: Any = None,
+) -> CardEffectRun:
+    """Применяет `on_spawn` монстра («Когда этот монстр выкладывается…»).
+
+    Вызывается при РЕАЛЬНОЙ выкладке на поле (spawn эффектом, врата,
+    наплыв), но НЕ при засаде — по правилу «Засада» текст вторжения не
+    разыгрывается. Текст на обороте карты (side=1); для «ведущего сыщика»
+    в контексте передаётся player_id ведущего.
+    """
+    card_id = getattr(monster, "card_id", None)
+    if card_id is None:
+        return CardEffectRun()
+    card = Card.objects.filter(id=card_id).first()
+    if card is None or not card.effect:
+        return CardEffectRun()
+    lead_id = getattr(game, "lead_investigator_id", None) or 0
+    ctx = effects.EffectContext(
+        player_id=lead_id,
+        monster_token_id=int(monster.token_id),
+        location=monster.location_id,
+        rng=rng,
+    )
+    return apply_card_effect(
+        game, card, player_id=lead_id, trigger=EffectTrigger.ON_SPAWN,
+        side=1, ctx=ctx)
 
 
 def apply_inventory_trigger(
@@ -122,8 +151,6 @@ def apply_inventory_trigger(
             if not card or not card.effect:
                 continue
             side = int(item.side)
-            if _trigger_of(card.effect, side) != trigger:
-                continue
             res = apply_card_effect(
                 game, card, player_id=player_id, trigger=trigger,
                 side=side, ctx=ctx, loss_guard=loss_guard,
