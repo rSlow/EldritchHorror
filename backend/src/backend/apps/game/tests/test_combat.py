@@ -183,6 +183,93 @@ class AftermathTests(CombatTestBase):
         self.assertEqual(len(self.inv(0)["inventory"]["clues"]), 1)
 
 
+class DefeatEffectsTests(CombatTestBase):
+    """«Победив этого монстра…» (on_defeat) в боевом контакте."""
+
+    def _effect(self, ext_id):
+        import io as _io
+        import json as _json
+        data = _json.load(
+            _io.open("data/effects/core.json", encoding="utf-8"))
+        return data[str(ext_id)]
+
+    def _monster_card(self, ext_id, name):
+        return Card.objects.create(
+            external_id=ext_id, name=name, card_type="Монстр",
+            data={"meta": {"Стойкость": "1"}},
+            effect=self._effect(ext_id))
+
+    def _add_monster_with_card(self, token_id, card, location="arkham"):
+        self.game.state["monsters"].append({
+            "token_id": token_id, "card_id": card.id, "name": card.name,
+            "location_id": location, "toughness": 1, "current_health": 1,
+            "horror": None, "damage": None, "epic": False, "abilities": [],
+        })
+        self.game.save(update_fields=["state"])
+
+    def test_defeat_effect_restores_sanity(self):
+        card = self._monster_card(3619, "Скелет")
+        self._add_monster_with_card(7, card)
+        self.inv(0)["sanity"] = 3
+        self.game.save(update_fields=["state"])
+        res = combat.fight_monster(self.game, self.players[0].id, 7)
+        self.assertTrue(res.monster_defeated)
+        self.assertIsNotNone(res.defeat_effects)
+        self.assertTrue(res.defeat_effects.applied)
+        self.assertEqual(self.inv(0)["sanity"], 4)
+
+    def test_defeat_effect_gains_asset(self):
+        card = self._monster_card(3613, "Маньяк")
+        axe = Card.objects.create(
+            external_id=225, name="Топор", card_type="Актив", effect={})
+        self._add_monster_with_card(7, card)
+        res = combat.fight_monster(self.game, self.players[0].id, 7)
+        self.assertTrue(res.defeat_effects.applied)
+        assets = self.inv(0)["inventory"]["assets"]
+        self.assertEqual(assets[0]["card_id"], axe.id)
+
+    def test_defeat_optional_discard_curse(self):
+        card = self._monster_card(3624, "Дух")
+        curse = Card.objects.create(
+            external_id=945, name="Проклятие", card_type="Состояние",
+            data={"meta": {"code": "curse"}}, effect={})
+        self.inv(0)["inventory"]["conditions"].append(
+            {"card_id": curse.id, "name": "Проклятие", "side": 0})
+        self._add_monster_with_card(7, card)
+        res = combat.fight_monster(self.game, self.players[0].id, 7)
+        self.assertTrue(res.monster_defeated)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(
+            self.game, self.players[0].id, pending.id, apply=True)
+        names = [c["name"] for c in self.inv(0)["inventory"]["conditions"]]
+        self.assertNotIn("Проклятие", names)
+
+    def test_defeat_effect_after_reaction_resume(self):
+        card = self._monster_card(3619, "Скелет")
+        self._add_monster_with_card(7, card)
+        reaction_card = Card.objects.create(
+            external_id=987003, name="Успокоение", card_type="Актив",
+            effect={"trigger": "on_event", "event": "sanity_lost",
+                    "steps": [{"op": "prevent_loss", "amount": 10}]})
+        self.inv(0)["inventory"]["assets"].append(
+            {"card_id": reaction_card.id, "name": reaction_card.name,
+             "side": 0})
+        # Ужас гарантирует потерю, но не выбывание
+        self.game.state["monsters"][0]["horror"] = {
+            "skill": "Воля", "modifier": 0, "amount": 4}
+        self.game.status = Game.Status.IN_PROGRESS
+        self.game.save(update_fields=["state", "status"])
+        reactions.build_combat_pending(
+            self.game, player_id=self.players[0].id, monster_token_id=7)
+        services.fight(self.players[0].user, self.game, 7)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "reaction")
+        payload = services.resolve_reaction(
+            self.players[0].user, self.game, pending.id, apply=False)
+        self.assertTrue(payload["resume"]["defeat_effects"]["applied"])
+
+
 class OrderTests(CombatTestBase):
     def test_normal_before_epic(self):
         self.add_monster(token_id=1, epic=True)

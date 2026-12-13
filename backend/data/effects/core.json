@@ -1980,6 +1980,49 @@
           "target": "self",
           "code": "curse"
         }
+      ],
+      "extra": [
+        {
+          "trigger": "on_defeat",
+          "steps": [
+            {
+              "op": "optional",
+              "prompt": "Сбросить состояние «Проклятие»?",
+              "steps": [
+                {
+                  "op": "discard_condition",
+                  "target": "self",
+                  "name": "Проклятие"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3613": {
+    "back": {
+      "trigger": "on_defeat",
+      "steps": [
+        {
+          "op": "gain_item",
+          "target": "self",
+          "item_type": "asset",
+          "card_external_id": 225
+        }
+      ]
+    }
+  },
+  "3619": {
+    "back": {
+      "trigger": "on_defeat",
+      "steps": [
+        {
+          "op": "restore",
+          "target": "self",
+          "sanity": 1
+        }
       ]
     }
   }

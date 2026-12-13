@@ -29,6 +29,7 @@ class EffectTrigger(str, Enum):
     ON_MYTHOS = "on_mythos"
     ON_RECKONING = "on_reckoning"
     ON_SPAWN = "on_spawn"
+    ON_DEFEAT = "on_defeat"
     ON_EVENT = "on_event"
     PASSIVE = "passive"
     MANUAL = "manual"

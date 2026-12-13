@@ -116,6 +116,35 @@ def apply_monster_spawn(
         side=1, ctx=ctx)
 
 
+def apply_monster_defeat(
+    game: Game,
+    monster: Any,
+    *,
+    player_id: int,
+    rng: Any = None,
+) -> CardEffectRun:
+    """Применяет `on_defeat` монстра («Победив этого монстра…»).
+
+    Вызывается при победе в боевом контакте (урон >= стойкость). Текст —
+    на обороте карты (side=1); `player_id` — победивший сыщик.
+    """
+    card_id = getattr(monster, "card_id", None)
+    if card_id is None:
+        return CardEffectRun()
+    card = Card.objects.filter(id=card_id).first()
+    if card is None or not card.effect:
+        return CardEffectRun()
+    ctx = effects.EffectContext(
+        player_id=player_id,
+        monster_token_id=int(monster.token_id),
+        location=monster.location_id,
+        rng=rng,
+    )
+    return apply_card_effect(
+        game, card, player_id=player_id, trigger=EffectTrigger.ON_DEFEAT,
+        side=1, ctx=ctx)
+
+
 def apply_inventory_trigger(
     game: Game,
     player_id: int,

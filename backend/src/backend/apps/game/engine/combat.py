@@ -34,6 +34,7 @@ from typing import Any
 from apps.game.engine.dice import roll_check
 from apps.game.models import Game
 from apps.game.engine.results import (
+    CardEffectRun,
     CombatAftermathResult,
     CombatCheckResult,
     CombatResumeResult,
@@ -197,6 +198,8 @@ def fight_monster(
         result.monster_defeated = True
         _finalize_ambush(game, token_id)
         _save_inv(game, player_id, inv)
+        result.defeat_effects = _apply_defeat_effects(
+            game, monster, player_id, rng)
         return result
     monster = _find_monster(game, token_id)
 
@@ -285,6 +288,11 @@ def fight_monster(
     _finalize_ambush(game, token_id)
 
     _save_inv(game, player_id, inv)
+    if result.monster_defeated:
+        # «Победив этого монстра…» — ПОСЛЕ сохранения сыщика, иначе
+        # устаревшая копия inv затрёт изменения эффекта.
+        result.defeat_effects = _apply_defeat_effects(
+            game, monster, player_id, rng)
     return result
 
 
@@ -350,6 +358,9 @@ def resume_after_reaction(
     _finalize_ambush(game, token_id)
 
     _save_inv(game, player_id, inv)
+    if result.monster_defeated:
+        result.defeat_effects = _apply_defeat_effects(
+            game, monster, player_id)
     return result
 
 
@@ -389,6 +400,9 @@ def _continue_damage_phase(
     _finalize_ambush(game, monster.token_id)
 
     _save_inv(game, player_id, inv)
+    if result.monster_defeated:
+        result.defeat_effects = _apply_defeat_effects(
+            game, monster, player_id)
     return result
 
 
@@ -417,6 +431,23 @@ def _finalize_ambush(game: Game, token_id: int) -> None:
     monsters = _monsters(game)
     if any(m.token_id == token_id and m.ambush for m in monsters):
         _save_monsters(game, [m for m in monsters if m.token_id != token_id])
+
+
+def _apply_defeat_effects(
+    game: Game, monster: Monster, player_id: int, rng=None
+) -> CardEffectRun | None:
+    """Применяет `on_defeat` монстра («Победив этого монстра…»).
+
+    Возвращает `CardEffectRun`, если эффект размечен (применён или с
+    ошибкой), иначе None.
+    """
+    from apps.game.engine import effect_hooks
+
+    res = effect_hooks.apply_monster_defeat(
+        game, monster, player_id=player_id, rng=rng)
+    if res.applied or res.error:
+        return res
+    return None
 
 
 def apply_combat_aftermath(

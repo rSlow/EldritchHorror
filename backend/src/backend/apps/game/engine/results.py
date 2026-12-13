@@ -15,10 +15,21 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from apps.game.engine.log_models import EffectLogEntry
+
+
+class ResultBase(BaseModel):
+    """База результатов движка (JSON для сервисов/API).
+
+    `extra="allow"` — переходный период: разметка/тесты/клиенты могут
+    передавать дополнительные поля без потери. Все результаты наследуются
+    от этой базы, чтобы конфиг задавался в одном месте.
+    """
+
+    model_config = ConfigDict(extra="allow")
 from apps.game.engine.state_models import PendingChoice
 
 
-class ReactionResolveResult(BaseModel):
+class ReactionResolveResult(ResultBase):
     """Результат разрешения ожидающего выбора (`reactions.resolve`).
 
     Поля:
@@ -30,8 +41,6 @@ class ReactionResolveResult(BaseModel):
     - `log` — лог применённых эффектов.
     """
 
-    model_config = ConfigDict(extra="allow")
-
     pending: PendingChoice
     applied: bool
     prevented: int = 0
@@ -41,30 +50,24 @@ class ReactionResolveResult(BaseModel):
     log: list[EffectLogEntry] = Field(default_factory=list)
 
 
-class EncounterOption(BaseModel):
+class EncounterOption(ResultBase):
     """Доступный контакт в локации сыщика."""
-
-    model_config = ConfigDict(extra="allow")
 
     kind: str
     card_type: str = ""
     source: str = ""
 
 
-class EncounterCardInfo(BaseModel):
+class EncounterCardInfo(ResultBase):
     """Краткая информация о вытянутой карте контакта."""
-
-    model_config = ConfigDict(extra="allow")
 
     id: int
     name: str = ""
     card_type: str = ""
 
 
-class EncounterResult(BaseModel):
+class EncounterResult(ResultBase):
     """Результат розыгрыша контакта (`encounters.resolve_encounter`)."""
-
-    model_config = ConfigDict(extra="allow")
 
     card: EncounterCardInfo
     text: str = ""
@@ -73,10 +76,8 @@ class EncounterResult(BaseModel):
     effect_errors: list[str] = Field(default_factory=list)
 
 
-class CombatCheckResult(BaseModel):
+class CombatCheckResult(ResultBase):
     """Результат проверки ущерба после реакции (ужас → ущерб)."""
-
-    model_config = ConfigDict(extra="allow")
 
     skill: str
     successes: int
@@ -84,7 +85,7 @@ class CombatCheckResult(BaseModel):
     wounds_dealt: int
 
 
-class CombatResumeResult(BaseModel):
+class CombatResumeResult(ResultBase):
     """Результат продолжения боя после ответа на реакцию.
 
     Поля:
@@ -95,8 +96,6 @@ class CombatResumeResult(BaseModel):
     - `monster_defeated` / `investigator_defeated` — итоги боя.
     """
 
-    model_config = ConfigDict(extra="allow")
-
     token_id: int
     resumed: bool = True
     stage: Literal["horror", "damage"]
@@ -106,30 +105,27 @@ class CombatResumeResult(BaseModel):
     sanity_lost: int | None = None
     health_lost: int | None = None
     damage: CombatCheckResult | None = None
+    defeat_effects: "CardEffectRun | None" = None
 
 
-class CombatAftermathResult(BaseModel):
+class CombatAftermathResult(ResultBase):
     """Послебоевые шаги засады («если победили / в противном случае»).
 
     Поля: `monster_defeated` — исход боя; `applied` — были ли шаги;
     `log` — лог их применения.
     """
 
-    model_config = ConfigDict(extra="allow")
-
     monster_defeated: bool = False
     applied: bool = False
     log: list[EffectLogEntry] = Field(default_factory=list)
 
 
-class EffectLossResult(BaseModel):
+class EffectLossResult(ResultBase):
     """Результат применения остатка потери вне боя после реакции.
 
     `target_player_id` — кто терял; `event` — health_lost/sanity_lost;
     `remaining_loss` — сколько применили; `defeated` — выбыл ли сыщик.
     """
-
-    model_config = ConfigDict(extra="allow")
 
     kind: Literal["effect_loss"] = "effect_loss"
     target_player_id: int
@@ -138,40 +134,32 @@ class EffectLossResult(BaseModel):
     defeated: bool = False
 
 
-class EffectRunError(BaseModel):
+class EffectRunError(ResultBase):
     """Ошибка применения эффекта карты (для результатов-агрегатов)."""
-
-    model_config = ConfigDict(extra="allow")
 
     card_id: int | None = None
     source: str | None = None
     error: str = ""
 
 
-class CardEffectRun(BaseModel):
+class CardEffectRun(ResultBase):
     """Результат применения эффекта одной карты (`effect_hooks`)."""
-
-    model_config = ConfigDict(extra="allow")
 
     applied: bool = False
     log: list[EffectLogEntry] = Field(default_factory=list)
     error: str | None = None
 
 
-class InventoryTriggerResult(BaseModel):
+class InventoryTriggerResult(ResultBase):
     """Результат применения триггеров инвентаря (`effect_hooks`)."""
-
-    model_config = ConfigDict(extra="allow")
 
     applied: list[int] = Field(default_factory=list)
     log: list[EffectLogEntry] = Field(default_factory=list)
     errors: list[EffectRunError] = Field(default_factory=list)
 
 
-class ReckoningEntry(BaseModel):
+class ReckoningEntry(ResultBase):
     """Источник, чей on_reckoning-эффект применился (Расплата)."""
-
-    model_config = ConfigDict(extra="allow")
 
     source: str
     card_id: int | None = None
@@ -179,30 +167,24 @@ class ReckoningEntry(BaseModel):
     player_id: int | None = None
 
 
-class ReckoningResult(BaseModel):
+class ReckoningResult(ResultBase):
     """Результат Расплаты (`effect_hooks.apply_reckoning`)."""
-
-    model_config = ConfigDict(extra="allow")
 
     applied: list[ReckoningEntry] = Field(default_factory=list)
     log: list[EffectLogEntry] = Field(default_factory=list)
     errors: list[EffectRunError] = Field(default_factory=list)
 
 
-class DoomResult(BaseModel):
+class DoomResult(ResultBase):
     """Результат изменения безысходности (`mythos.modify_doom`)."""
-
-    model_config = ConfigDict(extra="allow")
 
     doom: int
     awakened: bool = False
     delta: int = 0
 
 
-class OmenResult(BaseModel):
+class OmenResult(ResultBase):
     """Результат сдвига знамения (`mythos.advance_omen`)."""
-
-    model_config = ConfigDict(extra="allow")
 
     omen: int
     symbol: str
@@ -210,10 +192,8 @@ class OmenResult(BaseModel):
     gates: int = 0
 
 
-class GateResult(BaseModel):
+class GateResult(ResultBase):
     """Результат открытия врат (`mythos.open_gate`)."""
-
-    model_config = ConfigDict(extra="allow")
 
     location_id: str
     symbol: str | None = None
@@ -221,28 +201,22 @@ class GateResult(BaseModel):
     doom: int = 0
 
 
-class SurgeResult(BaseModel):
+class SurgeResult(ResultBase):
     """Результат наплыва монстров (`mythos.monster_surge`)."""
-
-    model_config = ConfigDict(extra="allow")
 
     symbol: str
     spawned: list[int] = Field(default_factory=list)
     gate: GateResult | None = None
 
 
-class CluesResult(BaseModel):
+class CluesResult(ResultBase):
     """Результат выкладывания улик (`mythos.place_clues`)."""
-
-    model_config = ConfigDict(extra="allow")
 
     placed: list[str] = Field(default_factory=list)
 
 
-class MythosCardInfo(BaseModel):
+class MythosCardInfo(ResultBase):
     """Карта Мифа, которую разыграли (id/имя/признак)."""
-
-    model_config = ConfigDict(extra="allow")
 
     id: int
     name: str
@@ -250,10 +224,8 @@ class MythosCardInfo(BaseModel):
     symbols: list[str] = Field(default_factory=list)
 
 
-class ResolveMythosResult(BaseModel):
+class ResolveMythosResult(ResultBase):
     """Результат полного розыгрыша карты Мифа (`mythos.resolve_mythos`)."""
-
-    model_config = ConfigDict(extra="allow")
 
     card: MythosCardInfo
     omen: OmenResult
@@ -266,20 +238,16 @@ class ResolveMythosResult(BaseModel):
     effect_errors: list[str] = Field(default_factory=list)
 
 
-class HorrorCheckResult(BaseModel):
+class HorrorCheckResult(ResultBase):
     """Результат проверки ужаса в бою."""
-
-    model_config = ConfigDict(extra="allow")
 
     skill: str
     successes: int
     sanity_lost: int
 
 
-class DamageCheckResult(BaseModel):
+class DamageCheckResult(ResultBase):
     """Результат проверки ущерба в бою."""
-
-    model_config = ConfigDict(extra="allow")
 
     skill: str
     successes: int
@@ -287,10 +255,8 @@ class DamageCheckResult(BaseModel):
     wounds_dealt: int
 
 
-class FightResult(BaseModel):
+class FightResult(ResultBase):
     """Результат боя с одним монстром (`combat.fight_monster`)."""
-
-    model_config = ConfigDict(extra="allow")
 
     token_id: int
     monster: str = ""
@@ -300,22 +266,24 @@ class FightResult(BaseModel):
     investigator_defeated: bool = False
     effects: InventoryTriggerResult | None = None
     pending_reaction: PendingChoice | None = None
+    defeat_effects: CardEffectRun | None = None
 
 
-class MonsterDamageResult(BaseModel):
+class MonsterDamageResult(ResultBase):
     """Результат урона монстру (`combat.damage_monster`)."""
-
-    model_config = ConfigDict(extra="allow")
 
     token_id: int
     damage: int
     defeated: bool = False
 
 
-class MonsterRemoveResult(BaseModel):
+class MonsterRemoveResult(ResultBase):
     """Результат удаления монстра эффектом (`remove_monster_by_effect`)."""
-
-    model_config = ConfigDict(extra="allow")
 
     token_id: int
     removed: bool = True
+
+
+# CombatResumeResult.defeat_effects ссылается на CardEffectRun, определённый
+# ниже в файле (прямая ссылка до объявления не резолвится).
+CombatResumeResult.model_rebuild()

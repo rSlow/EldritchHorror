@@ -23,8 +23,10 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **440 тестов OK**, `manage.py check` чистый.
+- **444 теста OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «on_defeat и ResultBase для результатов» —
+    хук победы над монстром, `defeat_effects`, база `ResultBase`;
   - «Монстры: on_spawn и несколько триггеров на стороне» —
     `EffectTrigger.ON_SPAWN`, `EffectSide.extra`, хук выкладки;
   - «Контакты: optional с ценой-предметом/иначе, close_gate, выбор» —
@@ -547,12 +549,13 @@
 `choose_location` (+`pending kind=location`), `store_player_as`,
 `ctx_set`, `ctx_equals`, `random_location`, `card_external_id`,
 `take_clue`, `move_clue`, `close_gate`, `optional` с ценой-предметом и
-веткой `else`, `choice` в `/reaction`, `on_spawn` (+`EffectSide.extra`);
-`nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
-DSL; **440 тестов OK**.
+веткой `else`, `choice` в `/reaction`, `on_spawn` (+`EffectSide.extra`),
+`on_defeat`; база `ResultBase` для результатов; `nearest_location` по
+типу локации; `Skill`/`ConditionCode` — enum в DSL; **444 теста OK**.
 
 Что дальше (по убыванию приоритета):
-1. **`on_defeat`** — награда за победу над монстром (3614: артефакт).
+1. **Колоды активов/артефактов** — «возьмите 1 артефакт» (3614) и
+   подобные награды (см. backlog).
 2. **Очередь `pending_choice`** (сейчас один на партию — см. backlog).
 3. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
 
@@ -782,7 +785,26 @@ TurnState` (`state` остаётся JSON-границей).
   «ведущего сыщика» в контексте `player_id` ведущего.
 - `SpawnMonsterLog.log` — вложенный лог `on_spawn`.
 - Размечены core-монстры: 3603/3604/3607/3609/3615/3617 (переезды) и
-  3624 (Проклятие ведущему); в `core.json` **45 карт**.
+  3624 (Проклятие ведущему); в `core.json` **47 карт**.
+
+### Часть 7: on_defeat и ResultBase
+
+- Новый триггер `on_defeat` («Победив этого монстра…»), хук
+  `effect_hooks.apply_monster_defeat`. Срабатывает при победе в боевом
+  контакте (в т.ч. после продолжения после реакции); `player_id` —
+  победитель; урон эффектом вне боя его не вызывает.
+- `FightResult.defeat_effects` / `CombatResumeResult.defeat_effects`
+  (`CardEffectRun`).
+- Исправлены «грабли»: финальный `_save_inv` сохранял устаревшую копию
+  сыщика и затирал изменения `on_defeat` — эффект теперь применяется
+  ПОСЛЕ сохранения.
+- Рефакторинг результатов: `ResultBase(BaseModel)` с единым конфигом
+  (`extra="allow"`); все 25 result-моделей наследуются от него
+  (дублирующие `model_config` убраны).
+- Размечены `3613` (Топор), `3619` (+1 рассудок), `3624` (optional:
+  сбросить «Проклятие»); в `core.json` **47 карт**. Способность 3613
+  «сбросить союзника вместо потери здоровья» — отдельная механика, в
+  backlog (`on_damage_fail`).
 
 ### Тесты
 
@@ -792,10 +814,10 @@ TurnState` (`state` остаётся JSON-границей).
   `ContactMarkupTests` (18), `CloseGateTests` (2),
   `OnSpawnTests` (4), `test_ctx_set` (1).
 - `test_combat`: `AmbushCombatTests` (2) + сохранение reaction-pending
-  в `/fight` (1) + `AftermathTests` (4).
+  в `/fight` (1) + `AftermathTests` (4) + `DefeatEffectsTests` (4).
 - `test_reactions`: `LocationChoiceTests` (4).
 - `test_mythos`: `ReckoningMarkupTests` (20), `OnSpawnMarkupTests` (2).
-- Итого **440 тестов OK**.
+- Итого **444 теста OK**.
 
 ## ВАЖНО (окружение)
 
