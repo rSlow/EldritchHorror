@@ -91,6 +91,19 @@ class ActionApiTests(ApiTestBase):
                       {"action": "rest", "payload": {}}, 1)
         self.assertEqual(r.status_code, 400)
 
+    def test_action_invalid_payload_rejected(self):
+        """Опечатка в ключе payload ловится Ninja (422), а не игнорируется."""
+        r = self.post("/api/game/games/API001/action",
+                      {"action": "rest",
+                       "payload": {"enter_dreamland": True}}, 0)
+        self.assertEqual(r.status_code, 422)
+
+    def test_trade_payload_requires_target(self):
+        """Без to_player_id Ninja возвращает 422 (раньше был KeyError → 500)."""
+        r = self.post("/api/game/games/API001/action",
+                      {"action": "trade", "payload": {"items": []}}, 0)
+        self.assertEqual(r.status_code, 422)
+
     def test_pass_turn(self):
         r = self.post("/api/game/games/API001/pass", {}, 0)
         self.assertEqual(r.status_code, 200)

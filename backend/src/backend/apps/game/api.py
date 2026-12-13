@@ -13,13 +13,14 @@ LobbyError в HTTP 400.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from ninja import Router, Schema
 from ninja.errors import HttpError
 from ninja_jwt.authentication import JWTAuth
+from pydantic import Field
 
-from apps.game import services
+from apps.game import actions, services
 from apps.game.models import Card, Expansion, Game, Player
 from apps.game.services import LobbyError
 
@@ -381,9 +382,65 @@ def finish_game(request, code: str, defeat: bool = False):
 # ---------------------------------------------------------------------------
 
 
-class ActionIn(Schema):
-    action: str
-    payload: dict[str, Any] = {}
+class RestActionIn(Schema):
+    """Действие «Отдых»: action=rest + RestPayload."""
+
+    action: Literal["rest"]
+    payload: actions.RestPayload = Field(default_factory=actions.RestPayload)
+
+
+class AcquireActionIn(Schema):
+    """Действие «Приобретение активов»: action=acquire + AcquirePayload."""
+
+    action: Literal["acquire"]
+    payload: actions.AcquirePayload = Field(
+        default_factory=actions.AcquirePayload
+    )
+
+
+class TradeActionIn(Schema):
+    """Действие «Обмен»: action=trade + TradePayload (to_player_id обязателен)."""
+
+    action: Literal["trade"]
+    payload: actions.TradePayload
+
+
+class TravelActionIn(Schema):
+    """Действие «Путешествие»: action=travel + TravelPayload."""
+
+    action: Literal["travel"]
+    payload: actions.TravelPayload = Field(
+        default_factory=actions.TravelPayload
+    )
+
+
+class SpecialActionIn(Schema):
+    """Действие «Особое»: action=special + SpecialPayload."""
+
+    action: Literal["special"]
+    payload: actions.SpecialPayload = Field(
+        default_factory=actions.SpecialPayload
+    )
+
+
+class LocalActionIn(Schema):
+    """Действие «Местное»: action=local + LocalPayload."""
+
+    action: Literal["local"]
+    payload: actions.LocalPayload = Field(default_factory=actions.LocalPayload)
+
+
+# Дискриминированный union: Django Ninja сам валидирует JSON в нужную
+# модель payload по полю `action` (ошибки → HTTP 422).
+ActionIn = Annotated[
+    RestActionIn
+    | AcquireActionIn
+    | TradeActionIn
+    | TravelActionIn
+    | SpecialActionIn
+    | LocalActionIn,
+    Field(discriminator="action"),
+]
 
 
 class FightIn(Schema):
@@ -427,7 +484,11 @@ def get_state(request, code: str):
 
 @router.post("/games/{code}/action", response={200: dict, 400: ErrorOut})
 def perform_action(request, code: str, payload: ActionIn):
-    """Выполнить действие фазы действий."""
+    """Выполнить действие фазы действий.
+
+    Payload уже провалидирован Django Ninja в модель нужного действия
+    (см. `ActionIn` — дискриминированный union по полю `action`).
+    """
     game = _get_game(code)
     try:
         result = services.perform_action(

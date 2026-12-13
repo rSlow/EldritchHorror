@@ -310,6 +310,16 @@
   `mythos`/`reactions` передают константы вместо строк.
   `test_effects.EffectTriggerEnumTests` (+5). Всего **297 тестов**.
 
+- Готово (payload действий): payload — pydantic-модели в `actions.py`
+  (`ActionPayload` с `extra="forbid"`; `RestPayload`/`AcquirePayload`/
+  `TradePayload`+`TradeItem`/`TravelPayload`/`SpecialPayload`/
+  `LocalPayload`). Граница API — дискриминированный union `ActionIn`
+  по `action` (django-ninja сам валидирует JSON; ошибки → 422).
+  `perform_action` принимает готовую модель (тип сверяется с
+  `ACTION_PAYLOADS`), `do_trade` принимает `TradeItem`; ручной
+  `_parse_payload` убран. Тесты: +7 (`PayloadModelTests`,
+  trade через `perform_action`, 422 в API). Всего **318 тестов**.
+
 - Готово (PendingChoice): `pending_choice`/`pending_reaction` больше
   не dict — pydantic-модель `state_models.PendingChoice` (`id`, `kind`
   (Literal reaction|optional|grant), `player_id`, поля реакции/optional,
@@ -399,7 +409,13 @@
 
 ## Следующий шаг
 
-Продолжить разметку эффектов:
+**Сначала — рефакторинг DSL эффектов на pydantic-модели** (см.
+`docs/backlog.md`, раздел «DSL эффектов → pydantic-модели»). Пока он
+не завершён, новую функциональность не разрабатываем: модели `Effect`
+и дискриминированный union `Step` по `op`, затем движок/обработчики —
+на типизированных шагах.
+
+После этого — продолжить разметку эффектов:
 - остальные карты core с `[Расплата]` (сложные: 3611 Пёс Тиндалоса,
   3614 Ми-го, 3617 Змеиный народ, 3622 Зомби, 3626 Ночной призрак,
   3627 Колдун, 3903 Ктилла, 3905 Данвичский ужас, 3907 Нуг) — требуют

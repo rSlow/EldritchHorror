@@ -20,7 +20,9 @@ phases.register_action. Здесь только применение эффек�
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from apps.game import phases
 from apps.game.dice import roll_check
@@ -52,6 +54,131 @@ TRADEABLE_DEFAULT = ("assets", "tickets", "clues")
 
 class ActionError(Exception):
     """Ошибка выполнения действия (преобразуется в HTTP 400)."""
+
+
+# ---------------------------------------------------------------------------
+# Payload действий (pydantic-модели вместо dict[str, Any])
+# ---------------------------------------------------------------------------
+
+
+class ActionPayload(BaseModel):
+    """Базовый payload действия.
+
+    `extra="forbid"` — лишние/опечатанные ключи считаются ошибкой
+    (раньше они молча игнорировались). Неверный payload → ActionError
+    (HTTP 400), а не KeyError/500.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class RestPayload(ActionPayload):
+    """payload «Отдых».
+
+    - `enter_dreamlands` — попытаться войти в Мир грёз;
+    - `spend_clue` — потратить улику вместо проверки Воли (при входе).
+    """
+
+    enter_dreamlands: bool = False
+    spend_clue: bool = False
+
+
+class AcquirePayload(ActionPayload):
+    """payload «Приобретение активов».
+
+    - `buy_card_ids` — какие активы купить (id карт из резерва);
+    - `take_loan` — взять банковскую ссуду (+2 успеха, состояние «Долг»).
+    """
+
+    buy_card_ids: list[int] = Field(default_factory=list)
+    take_loan: bool = False
+
+
+class TradeItem(ActionPayload):
+    """Один предмет обмена (см. `do_trade`).
+
+    `type` — вид предмета, `value` — его значение:
+    - asset/spell/artifact/condition — card_id (int);
+    - ticket — "train" | "ship";
+    - clue/focus — количество (int > 0).
+    """
+
+    type: Literal[
+        "asset", "spell", "artifact", "condition", "ticket", "clue", "focus"
+    ]
+    value: int | str
+
+    @model_validator(mode="after")
+    def _check_value(self) -> "TradeItem":
+        """Проверяет, что value соответствует типу предмета."""
+        if self.type == "ticket":
+            if self.value not in ("train", "ship"):
+                raise ValueError("Билет: value должен быть 'train' или 'ship'")
+        elif self.type in ("clue", "focus"):
+            if not isinstance(self.value, int) or self.value <= 0:
+                raise ValueError(
+                    f"{self.type}: value должен быть положительным числом"
+                )
+        elif not isinstance(self.value, int):
+            raise ValueError(f"{self.type}: value должен быть card_id (int)")
+        return self
+
+
+class TradePayload(ActionPayload):
+    """payload «Обмен»: кому и что передать.
+
+    - `to_player_id` — получатель (обязателен: раньше отсутствие давало
+      KeyError → 500);
+    - `items` — список `TradeItem`;
+    - `allow_restricted` — разрешить передачу заклинаний/артефактов/
+      состояний (свойство сыщика; Этап B).
+    """
+
+    to_player_id: int
+    items: list[TradeItem] = Field(default_factory=list)
+    allow_restricted: bool = False
+
+
+class TravelPayload(ActionPayload):
+    """payload «Путешествие».
+
+    - `to_location` — целевая локация (соседняя по графу путей);
+    - `ticket` — "train"/"ship" (или None — по тропе/местному пути).
+    """
+
+    to_location: str = ""
+    ticket: Literal["train", "ship"] | None = None
+
+
+class SpecialPayload(ActionPayload):
+    """payload «Особое действие».
+
+    - `card_id` — компонент из инвентаря (None — свойство с листа);
+    - `monster_token_id` — цель-монстр (для эффектов боя);
+    - `choice` — произвольный выбор игрока (ключи задаёт разметка карты,
+      передаётся в эффект как `$choice.*`).
+    """
+
+    card_id: int | None = None
+    monster_token_id: int | None = None
+    choice: dict[str, Any] | None = None
+
+
+class LocalPayload(ActionPayload):
+    """payload «Местное действие»: локация (по умолчанию — текущая)."""
+
+    location: str | None = None
+
+
+# Реестр: тип действия → модель payload (единая точка валидации)
+ACTION_PAYLOADS: dict[str, type[ActionPayload]] = {
+    ACTION_REST: RestPayload,
+    ACTION_ACQUIRE: AcquirePayload,
+    ACTION_TRADE: TradePayload,
+    ACTION_TRAVEL: TravelPayload,
+    ACTION_SPECIAL: SpecialPayload,
+    ACTION_LOCAL: LocalPayload,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -318,16 +445,15 @@ def do_trade(
     player_id: int,
     *,
     to_player_id: int,
-    items: list[dict[str, Any]],
+    items: list[TradeItem],
     allow_restricted: bool = False,
 ) -> dict[str, Any]:
     """Обмен: одно действие, любое число предметов.
 
-    items — список {type, value}:
+    items — список `TradeItem` (типизированный):
       - type="asset"/"spell"/"artifact"/"condition": value = card_id
       - type="ticket": value = "train" | "ship"
-      - type="clue": value = количество
-      - type="focus"/"resources": value = количество
+      - type="clue"/"focus": value = количество
 
     По умолчанию разрешены активы, билеты, улики. Остальное — только
     если allow_restricted (свойство сыщика разрешает; Этап B).
@@ -353,18 +479,22 @@ def do_trade(
 
     _save_inv(game, player_id, from_inv)
     _save_inv(game, to_player_id, to_inv)
-    return {"action": ACTION_TRADE, "to_player_id": to_player_id, "items": items}
+    return {
+        "action": ACTION_TRADE,
+        "to_player_id": to_player_id,
+        "items": [item.model_dump() for item in items],
+    }
 
 
 def _transfer_item(
     from_inv: InvestigatorState,
     to_inv: InvestigatorState,
-    item: dict[str, Any],
+    item: TradeItem,
     allow_restricted: bool,
 ) -> None:
-    """Переносит один предмет из инвентаря в инвентарь (модели)."""
-    itype = item.get("type")
-    value = item.get("value")
+    """Переносит один предмет (TradeItem) из инвентаря в инвентарь."""
+    itype = item.type
+    value = item.value
     src = from_inv.inventory
     dst = to_inv.inventory
 
@@ -707,52 +837,68 @@ def perform_action(
     game: Game,
     player_id: int,
     action: str,
-    payload: dict[str, Any] | None = None,
+    payload: ActionPayload,
     *,
     rng=None,
 ) -> dict[str, Any]:
     """Выполняет действие по типу и регистрирует его в фазе.
 
+    payload — уже провалидированная модель действия (`ACTION_PAYLOADS`):
+    rest → RestPayload, acquire → AcquirePayload, trade → TradePayload,
+    travel → TravelPayload, special → SpecialPayload, local → LocalPayload.
+    Валидация JSON → модель происходит на границе API (Django Ninja).
+
     Валидация «чей ход / 2 разных действия» — в phases.register_action.
     Здесь — применение эффекта действия и запись в actions_done.
     """
-    payload = payload or {}
     if action not in ALL_ACTIONS:
         raise ActionError(f"Неизвестное действие: {action}")
+
+    expected = ACTION_PAYLOADS[action]
+    if not isinstance(payload, expected):
+        raise ActionError(
+            f"Payload для действия «{action}» должен быть {expected.__name__}"
+        )
 
     # Сначала регистрируем (проверка хода/повторов/лимита)
     phases.register_action(game, player_id, action)
 
-    if action == ACTION_REST:
+    if isinstance(payload, RestPayload):
         return do_rest(
             game, player_id,
-            enter_dreamlands=payload.get("enter_dreamlands", False),
-            spend_clue=payload.get("spend_clue", False),
+            enter_dreamlands=payload.enter_dreamlands,
+            spend_clue=payload.spend_clue,
             rng=rng,
         )
-    if action == ACTION_ACQUIRE:
+    if isinstance(payload, AcquirePayload):
         return do_acquire(
             game, player_id,
-            buy_card_ids=payload.get("buy_card_ids"),
-            take_loan=payload.get("take_loan", False),
+            buy_card_ids=payload.buy_card_ids,
+            take_loan=payload.take_loan,
             rng=rng,
         )
-    if action == ACTION_TRADE:
+    if isinstance(payload, TradePayload):
         return do_trade(
             game, player_id,
-            to_player_id=payload["to_player_id"],
-            items=payload.get("items", []),
-            allow_restricted=payload.get("allow_restricted", False),
+            to_player_id=payload.to_player_id,
+            items=payload.items,
+            allow_restricted=payload.allow_restricted,
         )
-    if action == ACTION_TRAVEL:
+    if isinstance(payload, TravelPayload):
         return do_travel(
             game, player_id,
-            to_location=payload.get("to_location", ""),
-            ticket=payload.get("ticket"),
+            to_location=payload.to_location,
+            ticket=payload.ticket,
         )
-    if action == ACTION_SPECIAL:
-        return do_special(game, player_id, **payload)
-    if action == ACTION_LOCAL:
-        return do_local(game, player_id, **payload)
+    if isinstance(payload, SpecialPayload):
+        return do_special(
+            game, player_id,
+            card_id=payload.card_id,
+            monster_token_id=payload.monster_token_id,
+            choice=payload.choice,
+            rng=rng,
+        )
+    if isinstance(payload, LocalPayload):
+        return do_local(game, player_id, location=payload.location)
 
     raise ActionError(f"Неизвестное действие: {action}")

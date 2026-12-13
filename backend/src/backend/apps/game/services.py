@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import random
 import secrets
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django.contrib.auth.hashers import check_password, make_password
 from django.db import transaction
@@ -26,6 +26,9 @@ from django.utils import timezone
 
 from apps.game.models import Card, Expansion, Game, GameLog, Player
 from apps.game.state import build_initial_state
+
+if TYPE_CHECKING:  # только для аннотаций (избегаем циклического импорта)
+    from apps.game.actions import ActionPayload
 
 # Допустимые символы для кода комнаты (без похожих: 0/O, 1/I/L)
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -576,15 +579,21 @@ def _player_of(game: Game, user) -> Player:
 
 
 @transaction.atomic
-def perform_action(user, game: Game, action: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Выполняет действие фазы действий от имени игрока."""
+def perform_action(
+    user, game: Game, action: str, payload: ActionPayload
+) -> dict[str, Any]:
+    """Выполняет действие фазы действий от имени игрока.
+
+    payload — типизированная модель действия (валидируется Django Ninja
+    на границе API); сервис только пробрасывает её в движок.
+    """
     from apps.game import actions as actions_mod
     from apps.game.phases import PhaseError
 
     _require_in_progress(game)
     player = _player_of(game, user)
     try:
-        result = actions_mod.perform_action(game, player.id, action, payload or {})
+        result = actions_mod.perform_action(game, player.id, action, payload)
     except (actions_mod.ActionError, PhaseError) as e:
         raise LobbyError(str(e))
     game.save(update_fields=["state", "current_phase", "current_round"])

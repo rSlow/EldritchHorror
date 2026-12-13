@@ -157,13 +157,17 @@ POST /api/game/games/ABCD12/action
 ```
 
 Типы действий (`action`): `rest`, `acquire`, `trade`, `travel`,
-`special`, `local`. Payload зависит от типа:
+`special`, `local`. Payload каждого действия — pydantic-модель
+(`apps/game/actions.py`); Django Ninja валидирует JSON в нужную модель
+по полю `action` (дискриминированный union `ActionIn`). Неизвестные
+ключи и неверные типы → **HTTP 422**.
 
-- `rest`: `{enter_dreamlands?, spend_clue?}`
-- `acquire`: `{buy_card_ids?, take_loan?}`
-- `trade`: `{to_player_id, items: [{type, value}], allow_restricted?}`
-- `travel`: `{to_location, ticket?}`
-- `local`: `{location?}`
+- `rest` (`RestPayload`): `{enter_dreamlands?, spend_clue?}`
+- `acquire` (`AcquirePayload`): `{buy_card_ids?, take_loan?}`
+- `trade` (`TradePayload` + `TradeItem`): `{to_player_id, items: [{type, value}], allow_restricted?}`
+- `travel` (`TravelPayload`): `{to_location, ticket?}` (`ticket`: `train`|`ship`)
+- `special` (`SpecialPayload`): `{card_id?, monster_token_id?, choice?}`
+- `local` (`LocalPayload`): `{location?}`
 
 ### Бой
 

@@ -154,9 +154,10 @@ dict и копирует модель (изоляция мутаций, как �
 - Тесты: `test_effects.EffectContextTests` (+8); старые тесты с
   dict-контекстом работают без изменений. Всего **307 тестов**.
 - Сделано следом (13.12.2026): `pending_choice`/`pending_reaction` →
-  `state_models.PendingChoice` + `reactions.ReactionOption` (см.
-  `docs/HANDOFF.md`). Осталось: `choice`, payload действий и
-  `result`-словари — всё ещё dict.
+  `state_models.PendingChoice` + `reactions.ReactionOption`; payload
+  действий → модели (`actions.py` + дискриминированный union `ActionIn`
+  в API). Осталось: `choice` и `result`-словари, а главное — DSL
+  эффектов (см. раздел ниже).
 
 ## Рефакторинг: строковые «магические» значения → Enum
 
@@ -276,3 +277,45 @@ old_id = (world.get(old) or {}).get("id")   # имя -> id
   так что `on_reckoning` у уникальных активов работает и сейчас —
   разделение нужно для правил приобретения/лимитов, не для расплаты.
 - Миграция существующего `state` (если партии в проде) — учесть.
+
+## Рефакторинг: DSL эффектов → pydantic-модели (op-операции)
+
+**Статус:** запланировано (следующая крупная задача; до её завершения
+новую функциональность не разрабатываем).
+
+**Проблема.** Эффекты карт (`Card.effect`) и шаги `steps` — произвольные
+dict: `{"op": "restore", ...}`. Нет статической проверки полей, опечатки
+в `op`/ключах ловятся только при применении; одна и та же структура
+описывается по-разному в разметке, тестах и движке.
+
+**Решение.** `Effect` и рекурсивный дискриминированный union `Step` по
+полю `op` (pydantic):
+- базовый `BaseStep` (`extra="forbid"` после миграции разметки), по
+  модели на операцию: `RestoreStep`, `LoseStep`, `GainStep`, `CheckStep`,
+  `IfStep`, `DamageMonsterStep`, … (полный список — `effects.OPS`);
+- общие типы: `Target = Literal["self", "other", "active"] | int`;
+  ссылки `$ctx.*`/`$choice.*` — `str` в полях, где они допустимы;
+- вложенные ветки: `then`/`else`, `branches[].steps`,
+  `for_each_investigator.steps` — `list[Step]` (рекурсия);
+- `Effect` — двусторонний (`front`/`back`) или плоский (`trigger+steps`);
+- `validate_effect(effect)` → `Effect.model_validate` + список ошибок
+  (сохранить интерфейс для админки/`mark_effects`);
+- движок (`effects.apply_steps`) принимает `list[Step]`; обработчики —
+  типизированные шаги; `_HANDLERS` — по классу/enum.
+
+**Порядок (поэтапно, зелёные тесты после каждого шага):**
+1. Модели простых операций (restore/lose/gain/spend/modify_skill/
+   gain_item/discard_item/gain_condition/discard_condition/…), вход в
+   `apply_steps` — `Step.model_validate` для dict (старые данные/тесты).
+2. Ветвления и рекурсия (if/check/check_by_successes/roll_die/optional).
+3. Монстры и поле (damage_monster(s)/spawn/remove/heal/move_monster/
+   nearest_location/open_gate/start_combat).
+4. Остальные операции (for_each_investigator/discard_self/flip_self/
+   prevent_loss/grant_action/log); убрать dict-конвертацию, перевести
+   разметку и тесты на модели.
+5. `validate_effect` — на моделях; админка/`mark_effects` показывают
+   ошибки валидации моделей.
+
+**Нюансы:** разметка карт уже в JSON — модели должны принимать её как
+есть; `$ctx.x`-ссылки не ломать; `EffectTrigger` уже enum; после
+миграции включить `extra="forbid"` в `BaseStep` и `Effect`.

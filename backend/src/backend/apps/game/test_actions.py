@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 
 from django.test import TestCase
+from pydantic import ValidationError
 
 from apps.game import actions, phases
 from apps.game.models import Card, Expansion, Game, Player
@@ -126,13 +127,13 @@ class AcquireTests(ActionsTestBase):
 class TradeTests(ActionsTestBase):
     def test_trade_clues(self):
         actions.do_trade(self.game, self.players[0].id, to_player_id=self.players[1].id,
-                         items=[{"type": "clue", "value": 1}])
+                         items=[actions.TradeItem(type="clue", value=1)])
         self.assertEqual(len(self.inv(0)["inventory"]["clues"]), 1)
         self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
     def test_trade_ticket(self):
         actions.do_trade(self.game, self.players[0].id, to_player_id=self.players[1].id,
-                         items=[{"type": "ticket", "value": "train"}])
+                         items=[actions.TradeItem(type="ticket", value="train")])
         self.assertNotIn("train", self.inv(0)["inventory"]["tickets"])
         self.assertIn("train", [t["transport"] for t in self.inv(1)["inventory"]["tickets"]])
 
@@ -140,12 +141,12 @@ class TradeTests(ActionsTestBase):
         self.inv(1)["location"] = "Лондон"
         with self.assertRaises(actions.ActionError):
             actions.do_trade(self.game, self.players[0].id, to_player_id=self.players[1].id,
-                             items=[{"type": "clue", "value": 1}])
+                             items=[actions.TradeItem(type="clue", value=1)])
 
     def test_trade_restricted_blocked(self):
         with self.assertRaises(actions.ActionError):
             actions.do_trade(self.game, self.players[0].id, to_player_id=self.players[1].id,
-                             items=[{"type": "spell", "value": 1}])
+                             items=[actions.TradeItem(type="spell", value=1)])
 
 
 class TravelTests(ActionsTestBase):
@@ -301,13 +302,54 @@ class LocalMoveTests(ActionsTestBase):
 
 class PerformActionTests(ActionsTestBase):
     def test_perform_registers_action(self):
-        actions.perform_action(self.game, self.players[0].id, actions.ACTION_REST)
+        actions.perform_action(
+            self.game, self.players[0].id, actions.ACTION_REST,
+            actions.RestPayload(),
+        )
         turn = phases.get_turn_state(self.game)
         self.assertIn(actions.ACTION_REST, turn.actions_done)
 
     def test_perform_unknown_action(self):
         with self.assertRaises(actions.ActionError):
-            actions.perform_action(self.game, self.players[0].id, "fly")
+            actions.perform_action(
+                self.game, self.players[0].id, "fly", actions.RestPayload())
+
+    def test_perform_requires_matching_payload(self):
+        """Payload чужого действия → ActionError, а не «тихий» вызов."""
+        with self.assertRaises(actions.ActionError):
+            actions.perform_action(
+                self.game, self.players[0].id, actions.ACTION_REST,
+                actions.LocalPayload(),
+            )
+
+    def test_perform_trade_with_typed_payload(self):
+        res = actions.perform_action(
+            self.game, self.players[0].id, actions.ACTION_TRADE,
+            actions.TradePayload(
+                to_player_id=self.players[1].id,
+                items=[actions.TradeItem(type="clue", value=1)],
+            ),
+        )
+        self.assertEqual(res["items"], [{"type": "clue", "value": 1}])
+        self.assertEqual(len(self.inv(0)["inventory"]["clues"]), 1)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
+
+
+class PayloadModelTests(ActionsTestBase):
+    """Модели payload действий: ловят опечатки/неверные типы."""
+
+    def test_rest_rejects_unknown_key(self):
+        with self.assertRaises(ValidationError):
+            actions.RestPayload(enter_dreamland=True)
+
+    def test_ticket_value_validated(self):
+        with self.assertRaises(ValidationError):
+            actions.TradeItem(type="ticket", value="plane")
+
+    def test_trade_requires_target(self):
+        with self.assertRaises(ValidationError):
+            actions.TradePayload(items=[])
+
 
 class LocalActionTests(ActionsTestBase):
     def test_local_marks_used(self):
