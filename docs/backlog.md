@@ -301,8 +301,7 @@ union `Step` по `op` (35 операций), union `Condition` по `type` (18 
 (`apply_effect`/`apply_steps`) валидирует JSON в модели, все обработчики
 работают с атрибутами; `combat` читает `horror/damage` как модели.
 Разметка `data/effects/core.json` (20 карт) проходит валидацию.
-**Осталось:** после миграции разметки включить `extra="forbid"` в
-`StepBase`/`EffectSide`/`CardEffect`.
+**Осталось:** продолжить разметку эффектов (`extra="forbid"` уже включён).
 Сделано следом (13.12.2026): результаты Мифа/Расплаты — модели
 (`DoomResult`/`OmenResult`/`GateResult`/`SurgeResult`/`CluesResult`/
 `ResolveMythosResult`, `ReckoningResult`); `PendingChoice.cost` →
@@ -321,7 +320,8 @@ union `Step` по `op` (35 операций), union `Condition` по `type` (18 
 по `op`, вложенные `branch`/`back_log`/`results`); `log` в результатах
 и хуках — `list[EffectLogEntry]`. Фазы возвращают `TurnState`, контакты
 — `EncounterOption`/`EncounterCardInfo`/`EncounterResult`, API-схемы
-мифов и `GameStateOut.turn` — модели.
+мифов и `GameStateOut.turn` — модели. В `StepBase`/`EffectSide`/
+`CardEffect`/`ConditionBase`/`Branch` включён `extra="forbid"`.
 
 **Проблема.** Эффекты карт (`Card.effect`) и шаги `steps` — произвольные
 dict: `{"op": "restore", ...}`. Нет статической проверки полей, опечатки

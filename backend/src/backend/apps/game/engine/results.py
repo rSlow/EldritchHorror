@@ -214,6 +214,7 @@ class SurgeResult(BaseModel):
 
     symbol: str
     spawned: list[int] = Field(default_factory=list)
+    gate: GateResult | None = None
 
 
 class CluesResult(BaseModel):
@@ -232,6 +233,7 @@ class MythosCardInfo(BaseModel):
     id: int
     name: str
     kind: str = ""
+    symbols: list[str] = Field(default_factory=list)
 
 
 class ResolveMythosResult(BaseModel):
@@ -242,7 +244,7 @@ class ResolveMythosResult(BaseModel):
     card: MythosCardInfo
     omen: OmenResult
     reckoning: ReckoningResult
-    gate: GateResult | None = None
+    gates: list[GateResult] = Field(default_factory=list)
     surge: SurgeResult
     clues: CluesResult
     text: str = ""

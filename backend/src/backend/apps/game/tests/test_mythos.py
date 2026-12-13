@@ -69,12 +69,20 @@ class MythosTestBase(TestCase):
 
     _ext = 9000
 
-    def make_mythos_card(self, name="Тест", kind="Событие", effect=None):
+    def make_mythos_card(
+        self, name="Тест", kind="Событие", effect=None, symbols=None
+    ):
         type(self)._ext += 1
+        if symbols is None:
+            symbols = ["omen", "rec", "gate", "clue"]
         card = Card.objects.create(
             external_id=type(self)._ext,
             name=name, card_type="Карта Мифа",
-            data={"meta": {"Признак": kind}, "sides": [{"body_text": "текст"}]},
+            data={
+                "meta": {"Признак": kind},
+                "sides": [{"body_text": "текст"}],
+                "symbols": symbols,
+            },
             effect=effect or {},
         )
         self.state()["mythos_deck"].append({"card_id": card.id, "name": name})
@@ -130,23 +138,70 @@ class OmenTests(MythosTestBase):
         self.assertEqual(res.gates, 0)
 
     def test_advance_matching_gate_raises_doom(self):
-        # после сдвига на 1 знак станет "жёлтый"
-        self.add_gate("arkham", "жёлтый")
+        # после сдвига на 1 знак станет "синий"
+        self.add_gate("arkham", "синий")
         res = mythos.advance_omen(self.game, 1)
-        self.assertEqual(res.symbol, "жёлтый")
+        self.assertEqual(res.symbol, "синий")
         self.assertEqual(res.gates, 1)
         self.assertEqual(res.doom, 16)
 
     def test_advance_multiple_matching_gates(self):
-        self.add_gate("arkham", "жёлтый")
-        self.add_gate("london", "жёлтый")
+        self.add_gate("arkham", "синий")
+        self.add_gate("london", "синий")
         res = mythos.advance_omen(self.game, 1)
         self.assertEqual(res.doom, 17)
 
     def test_non_matching_gate_ignored(self):
-        self.add_gate("arkham", "синий")
+        self.add_gate("arkham", "красный")
         res = mythos.advance_omen(self.game, 1)
         self.assertEqual(res.doom, 15)
+
+
+class ScalingTests(MythosTestBase):
+    """Количество врат/улик/монстров зависит от числа игроков (памятки)."""
+
+    def test_real_card_symbols_loaded_by_external_id(self):
+        """Символы берутся из data/mythos_symbols.json по external_id."""
+        card = Card.objects.create(
+            external_id=3001,
+            name="Древние хранители",
+            card_type="Карта Мифа",
+            data={},
+        )
+        self.assertEqual(
+            [s.value for s in mythos.card_symbols(card)],
+            ["omen", "rec", "gate"],
+        )
+
+    def test_scaling_table(self):
+        rows = [
+            (r.max_players, r.gates, r.clues, r.monsters)
+            for r in mythos.MYTHOS_SCALING
+        ]
+        self.assertEqual(rows, [
+            (2, 1, 1, 1),
+            (4, 1, 2, 2),
+            (6, 2, 3, 2),
+            (8, 2, 4, 3),
+        ])
+
+    def test_scaling_by_investigator_count(self):
+        base = self.state()["investigators"][str(self.player.id)]
+        cases = {
+            1: (1, 1, 1),
+            3: (1, 2, 2),
+            5: (2, 3, 2),
+            7: (2, 4, 3),
+        }
+        for count, expected in cases.items():
+            self.game.state["investigators"] = {
+                str(i): dict(base) for i in range(count)
+            }
+            row = mythos.mythos_scaling(self.game)
+            self.assertEqual(
+                (row.gates, row.clues, row.monsters), expected,
+                f"для {count} сыщиков",
+            )
 
 
 class GateTests(MythosTestBase):
@@ -181,9 +236,27 @@ class SurgeTests(MythosTestBase):
         self.assertEqual(len(self.state()["monsters"]), 1)
         self.assertEqual(self.state()["monsters"][0]["location_id"], "arkham")
 
-    def test_surge_no_gates(self):
+    def test_surge_scales_by_investigators(self):
+        """5 сыщиков → 2 монстра в каждую локацию с подходящими вратами."""
+        base = self.state()["investigators"][str(self.player.id)]
+        self.game.state["investigators"] = {
+            str(i): dict(base) for i in range(5)
+        }
+        self.add_gate("arkham", "зелёный")
         res = mythos.monster_surge(self.game)
-        self.assertEqual(res.spawned, [])
+        self.assertEqual(len(res.spawned), 2)
+        self.assertEqual(len(self.state()["monsters"]), 2)
+        self.assertTrue(all(
+            m["location_id"] == "arkham" for m in self.state()["monsters"]
+        ))
+
+    def test_surge_no_gates(self):
+        # Нет подходящих врат — открываются 1 врата (с монстром).
+        res = mythos.monster_surge(self.game)
+        self.assertIsNotNone(res.gate)
+        self.assertEqual(len(res.spawned), 1)
+        self.assertEqual(len(self.state()["gates"]), 1)
+        self.assertEqual(len(self.state()["monsters"]), 1)
 
 
 class ClueTests(MythosTestBase):
@@ -209,11 +282,23 @@ class ResolveMythosTests(MythosTestBase):
         res = mythos.resolve_mythos(self.game, rng=random.Random(1))
         self.assertIsInstance(res, ResolveMythosResult)
         self.assertEqual(res.card.name, "Событие 1")
-        self.assertEqual(res.omen.symbol, "жёлтый")
-        self.assertIsNotNone(res.gate)
+        self.assertEqual(res.card.symbols, ["omen", "rec", "gate", "clue"])
+        self.assertEqual(res.omen.symbol, "синий")
+        self.assertEqual(len(res.gates), 1)
         self.assertEqual(len(self.state()["gates"]), 1)
         self.assertEqual(len(self.state()["clues_on_board"]), 1)
         self.assertEqual(self.state()["mythos_index"], 1)
+
+    def test_card_without_symbols_skips_steps(self):
+        """Карта без символов выполняет только текст, не все шаги."""
+        self.make_mythos_card("Пустая", symbols=[])
+        res = mythos.resolve_mythos(self.game, rng=random.Random(1))
+        self.assertEqual(res.card.symbols, [])
+        self.assertEqual(res.gates, [])
+        self.assertEqual(res.surge.spawned, [])
+        self.assertEqual(res.clues.placed, [])
+        self.assertEqual(self.state()["gates"], [])
+        self.assertEqual(self.state()["clues_on_board"], [])
 
     def test_event_not_registered(self):
         self.make_mythos_card("Событие", kind="Событие")
@@ -253,7 +338,7 @@ class ResolveMythosTests(MythosTestBase):
         self.add_gate("arkham", "синий")
         self.make_mythos_card("Событие")
         res = mythos.resolve_mythos(self.game, rng=random.Random(1))
-        self.assertNotEqual(res.gate.location_id, "arkham")
+        self.assertNotEqual(res.gates[0].location_id, "arkham")
 
 
 class RealMonsterTests(MythosTestBase):

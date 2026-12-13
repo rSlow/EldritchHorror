@@ -62,6 +62,24 @@ backend/data/cards/
 состояний по `code`, а не по `name`. Полный список кодов — enum
 `ConditionCode` в `apps/game/engine/state_models.py`.
 
+## Символы карт Мифа
+
+`backend/data/mythos_symbols.json` — карта `external_id → [коды]`, где коды
+соответствуют иконкам-шагам на карте:
+
+| Код | Шаг |
+|---|---|
+| `omen` | Передвиньте знамение |
+| `rec` | Расплата |
+| `gate` | Откройте врата |
+| `clue` | Выложите улики |
+| `surge` | Наплыв монстров |
+| `rum` | Слух (признак карты) |
+
+Источник — узел карточки на arkham.town
+`/html/body/main/div/div[2]/div[2]/section[1]/div[2]/div[1]` (`div.tier`
+со `span.mi <код>`). Пересобрать: `python backend/scripts/parse_mythos_symbols.py`.
+
 ## Модели
 
 ### Expansion

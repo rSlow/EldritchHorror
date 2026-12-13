@@ -10,9 +10,10 @@
    способности Древнего; здесь — только точка вызова.
 3. **Врата** — открыть новые врата (сколько указано на памятке); с
    каждыми приходит монстр. Если стопка и сброс врат пусты — +1 doom.
-4. **Наплыв монстров** — к вратам со знаком текущего знамения приходят
-   монстры.
-5. **Улики** — выложить новые улики.
+4. **Наплыв монстров** — по символу карты Мифа: в каждой локации с
+   вратами текущего знамения появляется N монстров; если подходящих
+   врат нет — открыть 1 врата.
+5. **Улики** — выложить новые улики (сколько указано на памятке).
 6. **Текст** — Событие (разово, в сброс) / Слух / Процесс (остаётся).
 
 Безысходность (doom):
@@ -26,13 +27,23 @@ broadcast (это делают сервисы).
 
 from __future__ import annotations
 
+import json
 import random
+from enum import Enum
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from apps.game.engine import effect_hooks
 from apps.game.engine.effects import EffectContext
 from apps.game.models import Card, Game
-from apps.game.engine.state import load_game_state, save_game_state
+from apps.game.engine.state import (
+    investigator_count,
+    load_game_state,
+    save_game_state,
+)
 from apps.game.engine.state_models import ClueOnBoard, GameState, Gate, Monster
 from apps.game.engine.state_models import MythosCardRef, OngoingCard
 from apps.game.engine.results import (
@@ -41,6 +52,7 @@ from apps.game.engine.results import (
     GateResult,
     MythosCardInfo,
     OmenResult,
+    ReckoningResult,
     ResolveMythosResult,
     SurgeResult,
 )
@@ -48,12 +60,91 @@ from apps.game.engine.triggers import EffectTrigger
 
 # Знаки (символы) круга знамений. Порядок — по часовой стрелке.
 # Жетон знамений двигается по кругу; у врат тоже есть знак.
-OMEN_SYMBOLS = ("зелёный", "жёлтый", "синий", "красный")
+OMEN_SYMBOLS = ("зелёный", "синий", "красный", "синий")
 
-# Сколько врат открывается за карту Мифа (по памятке базовой игры).
-GATES_PER_MYTHOS = 1
-# Сколько улик выкладывается за карту Мифа.
-CLUES_PER_MYTHOS = 1
+# data/mythos_symbols.json — card_id → [omen/rec/gate/clue/surge/rum]
+MYTHOS_SYMBOLS_PATH = (
+    Path(__file__).resolve().parents[5] / "data" / "mythos_symbols.json"
+)
+
+
+class MythosSymbol(str, Enum):
+    """Символы/шаги на карте Мифа (классы иконок на arkham.town)."""
+
+    OMEN = "omen"
+    RECKONING = "rec"
+    GATE = "gate"
+    CLUE = "clue"
+    SURGE = "surge"
+    RUMOR = "rum"
+
+
+class MythosCardPlan(BaseModel):
+    """План розыгрыша карты Мифа: какие шаги указаны на карте."""
+
+    model_config = ConfigDict(extra="allow")
+
+    symbols: list[MythosSymbol] = Field(default_factory=list)
+
+
+@lru_cache(maxsize=1)
+def _load_symbol_map() -> dict[int, tuple[str, ...]]:
+    """Читает разметку символов карт Мифа (id → коды) из data/."""
+    if not MYTHOS_SYMBOLS_PATH.exists():
+        return {}
+    raw = json.loads(MYTHOS_SYMBOLS_PATH.read_text(encoding="utf-8"))
+    result: dict[int, tuple[str, ...]] = {}
+    for key, values in raw.items():
+        result[int(key)] = tuple(str(v) for v in values)
+    return result
+
+
+def card_symbols(card: Card) -> list[MythosSymbol]:
+    """Символы карты Мифа из `card.data["symbols"]` или data-файла."""
+    raw = (card.data or {}).get("symbols")
+    if raw is None:
+        raw = _load_symbol_map().get(card.external_id, ())
+    symbols: list[MythosSymbol] = []
+    for value in raw or []:
+        try:
+            symbol = MythosSymbol(value)
+        except ValueError:
+            continue
+        if symbol not in symbols:
+            symbols.append(symbol)
+    return symbols
+
+
+class MythosScaling(BaseModel):
+    """Сколько врат/улик/монстров за фазу Мифа при данном числе игроков.
+
+    Значения — с памяток 4001–4004 (`data/cards/core/reference.json`).
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    max_players: int
+    gates: int
+    clues: int
+    monsters: int
+
+
+# Порог числа игроков → значения (памятки 1–2 / 3–4 / 5–6 / 7–8).
+MYTHOS_SCALING = (
+    MythosScaling(max_players=2, gates=1, clues=1, monsters=1),
+    MythosScaling(max_players=4, gates=1, clues=2, monsters=2),
+    MythosScaling(max_players=6, gates=2, clues=3, monsters=2),
+    MythosScaling(max_players=8, gates=2, clues=4, monsters=3),
+)
+
+
+def mythos_scaling(game: Game) -> MythosScaling:
+    """Масштабирование фазы Мифа по числу сыщиков в партии."""
+    n = investigator_count(game)
+    for row in MYTHOS_SCALING:
+        if n <= row.max_players:
+            return row
+    return MYTHOS_SCALING[-1]
 
 
 class MythosError(Exception):
@@ -287,23 +378,36 @@ def _make_monster(
 def monster_surge(
     game: Game, *, rng: random.Random | None = None
 ) -> SurgeResult:
-    """Наплыв: к каждым вратам со знаком текущего знамения приходит монстр.
+    """Наплыв: в каждую локацию с вратами текущего знака приходит N монстров.
 
-    Возвращает `SurgeResult` (symbol/spawned).
+    N — по памятке (1–2 игрока: 1; 3–6: 2; 7–8: 3). Если подходящих
+    врат нет — вместо наплыва открываются 1 врата (по правилам).
+
+    Возвращает `SurgeResult` (symbol/spawned/gate).
     """
     state = _state(game)
     symbol = omen_symbol(game)
+    scaling = mythos_scaling(game)
     gates = [g for g in state.gates if g.symbol == symbol]
 
     monsters = _load_monsters(state)
     spawned: list[int] = []
     for gate in gates:
-        token_id = _next_token_id(monsters)
-        monsters.append(_make_monster(game, token_id, gate.location_id, rng=rng))
-        spawned.append(token_id)
+        for _ in range(scaling.monsters):
+            token_id = _next_token_id(monsters)
+            monsters.append(
+                _make_monster(game, token_id, gate.location_id, rng=rng))
+            spawned.append(token_id)
+
+    if not gates:
+        # Нет подходящих врат — открываем 1 врата (с монстром).
+        gate = _open_random_gate(game, rng=rng)
+        if gate is not None and gate.monster_token_id is not None:
+            spawned.append(gate.monster_token_id)
+        return SurgeResult(symbol=symbol, spawned=spawned, gate=gate)
+
     state.monsters = _dump_monsters(monsters)
     _save_state(game, state)
-
     return SurgeResult(symbol=symbol, spawned=spawned)
 
 
@@ -313,12 +417,15 @@ def monster_surge(
 
 
 def place_clues(
-    game: Game, count: int = CLUES_PER_MYTHOS, *, rng: random.Random | None = None
+    game: Game, count: int | None = None, *, rng: random.Random | None = None
 ) -> CluesResult:
     """Выкладывает улики в случайные локации без улики.
 
+    `count` по умолчанию — значение с памятки для числа игроков.
     Возвращает `CluesResult` (placed — id локаций).
     """
+    if count is None:
+        count = mythos_scaling(game).clues
     state = _state(game)
     rng = rng or random.Random()
     clues = list(state.clues_on_board)
@@ -369,20 +476,15 @@ def resolve_mythos(
     *,
     rng: random.Random | None = None,
 ) -> ResolveMythosResult:
-    """Разыгрывает верхнюю карту Мифа (весь цикл слева направо).
+    """Разыгрывает верхнюю карту Мифа по её символам.
 
-    Шаги:
-    1. Тянет карту из колоды мифов.
-    2. Знамение: сдвиг жетона + doom за совпавшие врата.
-    3. Расплата: эффекты on_reckoning (монстры, Древний, слухи, состояния).
-    4. Врата: открыть врата (с монстром) в случайной локации без врат.
-    5. Наплыв: монстры к вратам со знаком текущего знамения.
-    6. Улики: выложить улику.
-    7. Текст: применяет эффект карты (on_mythos); Слух/Процесс остаются
-       в игре, Событие — в сброс.
+    Набор шагов зависит от карты (символы на её лице):
+    `omen` — сдвиг знамения; `rec` — Расплата; `gate` — открыть врата;
+    `surge` — наплыв монстров; `clue` — выложить улики. Текст карты
+    разыгрывается всегда (эффект `on_mythos`, если размечен).
 
     Возвращает `ResolveMythosResult` (вложенные модели omen/reckoning/
-    gate/surge/clues + card/text/log/effect_errors).
+    gates/surge/clues + card/text/log/effect_errors).
     Меняет Game.state в памяти; сохранение и broadcast — в сервисе.
     """
     rng = rng or random.Random()
@@ -394,22 +496,49 @@ def resolve_mythos(
     if card is None:
         raise MythosError(f"Карта Мифа {entry.card_id} не найдена")
 
-    # 1) Знамение
-    omen = advance_omen(game, 1)
+    symbols = card_symbols(card)
+    symbol_set = set(symbols)
+    state = _state(game)
 
-    # 2) Расплата (монстры, Древний, слухи, состояния — on_reckoning)
-    reckoning = effect_hooks.apply_reckoning(game, rng=rng)
+    # 1) Знамение — только если символ есть на карте.
+    if MythosSymbol.OMEN in symbol_set:
+        omen = advance_omen(game, 1)
+    else:
+        omen = OmenResult(
+            omen=state.omen,
+            symbol=omen_symbol(game),
+            doom=state.doom,
+        )
 
-    # 3) Врата (в случайной локации без врат)
-    gate = _open_random_gate(game, rng=rng)
+    # 2) Расплата — только по символу.
+    if MythosSymbol.RECKONING in symbol_set:
+        reckoning = effect_hooks.apply_reckoning(game, rng=rng)
+    else:
+        reckoning = ReckoningResult()
 
-    # 4) Наплыв монстров
-    surge = monster_surge(game, rng=rng)
+    scaling = mythos_scaling(game)
 
-    # 5) Улики
-    clues = place_clues(game, CLUES_PER_MYTHOS, rng=rng)
+    # 3) Врата — только по символу (сколько указано на памятке).
+    gates: list[GateResult] = []
+    if MythosSymbol.GATE in symbol_set:
+        for _ in range(scaling.gates):
+            gate = _open_random_gate(game, rng=rng)
+            if gate is not None:
+                gates.append(gate)
 
-    # 6) Текст карты (эффект on_mythos)
+    # 4) Наплыв — только по символу.
+    if MythosSymbol.SURGE in symbol_set:
+        surge = monster_surge(game, rng=rng)
+    else:
+        surge = SurgeResult(symbol=omen_symbol(game), spawned=[])
+
+    # 5) Улики — только по символу.
+    if MythosSymbol.CLUE in symbol_set:
+        clues = place_clues(game, scaling.clues, rng=rng)
+    else:
+        clues = CluesResult()
+
+    # 6) Текст карты (эффект on_mythos) — всегда.
     kind = _card_kind(card)
     ctx = EffectContext(rng=rng, mythos_kind=kind)
     res = effect_hooks.apply_card_effect(
@@ -421,10 +550,15 @@ def resolve_mythos(
         _register_ongoing(game, card, kind)
 
     return ResolveMythosResult(
-        card=MythosCardInfo(id=card.id, name=card.name, kind=kind),
+        card=MythosCardInfo(
+            id=card.id,
+            name=card.name,
+            kind=kind,
+            symbols=[s.value for s in symbols],
+        ),
         omen=omen,
         reckoning=reckoning,
-        gate=gate,
+        gates=gates,
         surge=surge,
         clues=clues,
         text=_card_text(card),
