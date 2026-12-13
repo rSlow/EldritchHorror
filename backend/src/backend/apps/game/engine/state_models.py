@@ -20,8 +20,25 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-# Навыки (совпадает с state.SKILL_NAMES)
-SKILL_NAMES = ("Знания", "Общение", "Внимание", "Сила", "Воля")
+
+class Skill(str, Enum):
+    """Базовые навыки сыщика (строковые значения — как в данных карт).
+
+    Используется в DSL (`check`, `modify_skill`, условие `skill_at_least`)
+    и в проверках монстров (`MonsterCheck`): опечатка в разметке теперь
+    ошибка валидации, а не молчаливая проверка «в 1 кубик».
+    `use_enum_values=True` у моделей оставляет в JSON прежние строки.
+    """
+
+    KNOWLEDGE = "Знания"
+    COMMUNICATION = "Общение"
+    OBSERVATION = "Внимание"
+    STRENGTH = "Сила"
+    WILL = "Воля"
+
+
+# Навыки в порядке для UI (совпадает с прежним state.SKILL_NAMES).
+SKILL_NAMES = tuple(skill.value for skill in Skill)
 
 class Choice(BaseModel):
     """Произвольный выбор игрока (ключи задаёт разметка карты).
@@ -293,9 +310,9 @@ class MonsterCheck(BaseModel):
     (`spawn_monster`).
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", use_enum_values=True)
 
-    skill: str
+    skill: Skill
     modifier: int = 0
     amount: int = 0
 
@@ -459,6 +476,8 @@ class PendingChoice(BaseModel):
     prompt: str = ""
     # kind="location": допустимые локации (стабильные id из world)
     options: list[str] = Field(default_factory=list)
+    # Локация события (для отложенных шагов: take_clue, move и т.п.)
+    location: str | None = None
     # Данные продолжения (см. docstring класса)
     resume: PendingResume | None = None
 

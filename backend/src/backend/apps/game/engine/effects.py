@@ -79,6 +79,7 @@ OPS = (
     "modify_doom",
     "place_clue",
     "discard_clue",
+    "take_clue",
     "for_each_investigator",
     "discard_self",
     "flip_self",
@@ -527,14 +528,36 @@ def _op_modify_skill(game, step: effect_models.ModifySkillStep, ctx: EffectConte
         player_id=pid, skill=skill, amount=amount)
 
 
+def _resolve_item_card(step, ctx: EffectContext) -> tuple[int | None, Any]:
+    """Определяет карту предмета: `card_id` (в т.ч. ссылка) или `external_id`.
+
+    Возвращает (id карты в БД | None, Card | None). Нужно для
+    версионируемой разметки: в файлах эффектов ссылка идёт по
+    `card_external_id` (стабильный номер карты), а `card_id` остаётся
+    для тестов/точечных случаев.
+    """
+    card_id = _resolve(getattr(step, "card_id", None), ctx)
+    card = None
+    if card_id is None:
+        external_id = getattr(step, "card_external_id", None)
+        if external_id is not None:
+            card = Card.objects.filter(external_id=external_id).first()
+            card_id = card.id if card is not None else None
+    else:
+        card = Card.objects.filter(id=int(card_id)).first()
+    return (int(card_id) if card_id is not None else None, card)
+
+
 def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
 
-    if step.card_id is None:
+    card_id, card = _resolve_item_card(step, ctx)
+    if card_id is None:
         raise EffectError("Не указан card_id предмета")
     bucket = _item_bucket(step.item_type)
-    item = CardItem(card_id=step.card_id, name=step.name)
+    name = step.name or (card.name if card is not None else "")
+    item = CardItem(card_id=card_id, name=name)
     getattr(inv.inventory, bucket).append(item)
     _save_inv(game, pid, inv)
     return log_models.GainItemLog(player_id=pid, item=item)
@@ -545,7 +568,7 @@ def _op_discard_item(game, step: effect_models.DiscardItemStep, ctx: EffectConte
     inv = _inv(game, pid)
     bucket = _item_bucket(step.item_type)
     lst = getattr(inv.inventory, bucket)
-    card_id = step.card_id
+    card_id, _ = _resolve_item_card(step, ctx)
     if card_id is not None:
         found = next((x for x in lst if x.card_id == card_id), None)
         if found:
@@ -783,9 +806,9 @@ def _op_spawn_monster(
         card_horror, card_damage = monster_checks(card)
         base_name = card.name
         base_toughness = card_toughness
-        base_epic = card.card_type == "Эпический монстр"
+        base_epic = card.card_type == Card.CardType.EPIC_MONSTER
     else:
-        base_name = step.name or "Монстр"
+        base_name = step.name or Card.CardType.MONSTER
         base_toughness = step.toughness or 1
         base_epic = step.epic
         card_horror, card_damage = None, None
@@ -1221,7 +1244,7 @@ def _op_ambush(
             toughness=parse_toughness(meta.get("Стойкость", "1"), game),
             horror=horror,
             damage=damage,
-            epic=card.card_type == "Эпический монстр",
+            epic=card.card_type == Card.CardType.EPIC_MONSTER,
             ambush=True,
         )
     elif step.name:
@@ -1317,7 +1340,7 @@ def _op_choose_location(
     steps = [bind_ctx(s.model_dump(), ctx) for s in step.steps]
     pending = reactions.build_location_pending(
         game, player_id=pid, options=options, steps=steps,
-        prompt=step.prompt,
+        prompt=step.prompt, location=base or None,
     )
     return log_models.ChooseLocationLog(
         options=options, pending=True, pending_id=pending.id)
@@ -1333,18 +1356,48 @@ def _op_modify_doom(game, step: effect_models.ModifyDoomStep, ctx: EffectContext
 
 
 def _op_place_clue(game, step: effect_models.PlaceClueStep, ctx: EffectContext):
+    """Выкладывает улику в локации (не более одной на локацию по правилам)."""
     location = resolve_location_id(
         _state(game).world, _resolve(step.location, ctx) or ctx.location
     )
-    count = step.count or 1
     state = _state(game)
     clues = list(state.clues_on_board)
-    for _ in range(count):
+    placed = 0
+    if location and not any(c.location_id == location for c in clues):
         clues.append(ClueOnBoard(location_id=location))
+        placed = 1
     state.clues_on_board = clues
     _save_state(game, state)
     return log_models.PlaceClueLog(
-        location=location, count=count)
+        location=location, count=placed)
+
+
+def _op_take_clue(game, step: effect_models.TakeClueStep, ctx: EffectContext):
+    """Берёт улику С ПОЛЯ в локации (поисковый контакт: «получите эту улику»).
+
+    Улика в локации всегда одна; жетон убирается с поля и попадает в
+    инвентарь сыщика. Если улики в локации нет — шаг ничего не делает
+    (`taken=False`), чтобы не падать на нестандартных партиях.
+    """
+    pid = _target_player_id(step, ctx)
+    state = _state(game)
+    location = resolve_location_id(
+        state.world, _resolve(step.location, ctx) or ctx.location)
+    clues = list(state.clues_on_board)
+    taken = False
+    for i, c in enumerate(clues):
+        if c.location_id == location:
+            clues.pop(i)
+            taken = True
+            break
+    if taken:
+        state.clues_on_board = clues
+        _save_state(game, state)
+        inv = _inv(game, pid)
+        inv.inventory.add_clues(1, location=location)
+        _save_inv(game, pid, inv)
+    return log_models.TakeClueLog(
+        player_id=pid, location=location, taken=taken)
 
 
 def _op_discard_clue(game, step: effect_models.DiscardClueStep, ctx: EffectContext):
@@ -1528,6 +1581,7 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
         cost=cost.model_dump(exclude_none=True) if cost else {},
         prompt=step.prompt,
         resume=ctx.resume or None,
+        location=ctx.location or None,
     )
     return log_models.OptionalLog(
         pending=True, pending_id=pending.id)
@@ -1581,6 +1635,7 @@ _HANDLERS = {
     "modify_doom": _op_modify_doom,
     "place_clue": _op_place_clue,
     "discard_clue": _op_discard_clue,
+    "take_clue": _op_take_clue,
     "for_each_investigator": _op_for_each_investigator,
     "discard_self": _op_discard_self,
     "flip_self": _op_flip_self,
@@ -1631,6 +1686,9 @@ def evaluate_condition(
     if ctype == "ctx_set":
         # Не требует сыщика: проверяем значение поля контекста.
         return bool(_resolve(f"$ctx.{condition.field}", ctx))
+    if ctype == "ctx_equals":
+        # Не требует сыщика: сравнение поля контекста (напр. зона контакта).
+        return _resolve(f"$ctx.{condition.field}", ctx) == condition.value
 
     pid = _target_player_id(condition, ctx)
     inv = _inv(game, pid)

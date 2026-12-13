@@ -242,6 +242,8 @@
 - для `kind="location"`: `options` (допустимые id локаций), `steps`,
   `prompt`;
 - для `kind="combat"`: `monster_token_id`, `prompt`;
+- `location` — локация события: отложенные шаги (`take_clue`, `move`
+  и т.п.) используют её после ответа игрока;
 - `resume` — модель `CombatResume` (бой) или `EffectLossResume` (потеря
   вне боя) — union по полю `kind`.
 
@@ -301,6 +303,33 @@
 Это **не проверка** (навык/улики не помогают) — чистый d6. Результат
 кладётся в `ctx.die`.
 
+### Контакты (`on_encounter`) — зоны
+
+Карта контакта — один эффект с `trigger: "on_encounter"`; выбранная зона
+лежит в `ctx.zone` (`"Город"`, `"Глушь"`, `"Море"` или имя локации).
+Ветвление по зоне — условие `ctx_equals`:
+
+```jsonc
+{"trigger": "on_encounter", "steps": [
+  {"op": "if",
+   "condition": {"type": "ctx_equals", "field": "zone", "value": "Город"},
+   "then": [
+     {"op": "check", "skill": "Внимание", "modifier": -1,
+      "then": [{"op": "gain", "target": "self", "clues": 1}],
+      "else": [{"op": "ambush", "card_external_id": 3606}]}
+   ]}
+]}
+```
+
+- «получите эту улику» — `{"op": "take_clue", "target": "self"}`:
+  поисковый контакт разыгрывается в локации с уликой, жетон берётся
+  **с поля** (в локации всегда не более одной улики). «И ещё 1 улику» —
+  дополнительно `{"op": "gain", "target": "self", "clues": 1}`.
+- «Ми-го/Культист нападает из засады!» — `ambush` с `card_external_id`
+  монстра (без карты — вслепую из колоды обычных монстров).
+- Опечатка в `skill`/`code` состояния — ошибка валидации (enum
+  `Skill`/`ConditionCode`), а не молчаливая проверка в 1 кубик.
+
 ## Контекст применения (`ctx`)
 
 Контекст — pydantic-модель `effects.EffectContext` (раньше был
@@ -349,8 +378,8 @@ class EffectContext(BaseModel):
 | `gain`            | `target`, `clues?`, `focus?`, `resources?`  | Получить улики/собранность/ресурсы  |
 | `spend`           | `target`, `clues?`, `focus?`, `resources?`  | Потратить (ошибка, если не хватает) |
 | `modify_skill`    | `target`, `skill`, `amount`, `duration?`    | Изменить навык (жетон/эффект)       |
-| `gain_item`       | `target`, `item_type`, `card_id?`, `name?`  | Получить предмет (актив/заклинание/…) |
-| `discard_item`    | `target`, `item_type`, `card_id?`           | Сбросить предмет                    |
+| `gain_item`       | `target`, `item_type`, `card_id?`/`card_external_id?`, `name?` | Получить предмет (карта по стабильному номеру или id) |
+| `discard_item`    | `target`, `item_type`, `card_id?`/`card_external_id?` | Сбросить предмет (`card_id` может быть ссылкой `$choice.x`; без id — верхний) |
 | `gain_condition`  | `target`, `code?`                           | Получить состояние (из колоды)      |
 | `discard_condition` | `target`, `name`                          | Сбросить состояние                  |
 | `move`            | `target`, `to_location`                     | Переместить сыщика                  |
@@ -394,8 +423,9 @@ class EffectContext(BaseModel):
 | `start_combat`    | `token_id?`, `player_id?`                   | Немедленный бой (pending kind=combat) |
 | `ambush`          | `card_external_id?`/`card_id?`, `name?`, `player_id?` | Монстр нападает из засады: бой сразу, монстр сбрасывается после контакта |
 | `modify_doom`     | `amount`                                    | Сдвинуть безысходность              |
-| `place_clue`      | `location`, `count?`                        | Выложить улику(и) на поле           |
+| `place_clue`      | `location`, `count?`                        | Выложить улику на поле (не более одной в локации) |
 | `discard_clue`    | `location?`                                 | Сбросить улику с поля               |
+| `take_clue`       | `target`, `location?`                       | Взять улику с поля в локации (в инвентарь сыщика); нет улики — `taken=False` |
 
 **Засада (`ambush`).** По правилу «Засада» нападающий монстр НЕ
 выкладывается на поле обычным образом: его `on_spawn` не разыгрывается,
@@ -451,6 +481,7 @@ class EffectContext(BaseModel):
 {"type": "doom_at_most", "amount": 5}
 {"type": "round_at_least", "amount": 3}
 {"type": "ctx_set", "field": "victim"}  // в контексте есть непустое поле
+{"type": "ctx_equals", "field": "zone", "value": "Море"}  // поле == значение
 {"type": "all", "of": [ ... ]}   // И
 {"type": "any", "of": [ ... ]}   // ИЛИ
 {"type": "not", "of": { ... }}   // НЕ

@@ -29,7 +29,12 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from apps.game.engine.state_models import MonsterCheck, OptionalCost
+from apps.game.engine.state_models import (
+    ConditionCode,
+    MonsterCheck,
+    OptionalCost,
+    Skill,
+)
 from apps.game.engine.triggers import EffectTrigger
 
 # Кто цель шага: сам сыщик, другой, активный (или явный player_id).
@@ -46,7 +51,7 @@ ItemType = Literal["asset", "spell", "artifact", "condition"]
 class ConditionBase(BaseModel):
     """База условия (`op=if`): общее поле цели."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", use_enum_values=True)
 
     target: Target = "self"
 
@@ -140,7 +145,7 @@ class SkillAtLeastCondition(ConditionBase):
     """Навык сыщика не ниже N (type=skill_at_least)."""
 
     type: Literal["skill_at_least"] = "skill_at_least"
-    skill: str
+    skill: Skill
     amount: int
 
 
@@ -190,6 +195,18 @@ class CtxSetCondition(ConditionBase):
     field: str
 
 
+class CtxEqualsCondition(ConditionBase):
+    """Поле контекста равно значению (type=ctx_equals).
+
+    Например, ветвление контакта по зоне:
+    `{"type": "ctx_equals", "field": "zone", "value": "Море"}`.
+    """
+
+    type: Literal["ctx_equals"] = "ctx_equals"
+    field: str
+    value: str
+
+
 # Условие — union по полю type (см. effects.evaluate_condition).
 CONDITION_MODELS = (
     AllCondition,
@@ -211,6 +228,7 @@ CONDITION_MODELS = (
     DoomAtMostCondition,
     RoundAtLeastCondition,
     CtxSetCondition,
+    CtxEqualsCondition,
 )
 Condition = Annotated[
     Union[CONDITION_MODELS],
@@ -230,7 +248,7 @@ class StepBase(BaseModel):
     работает дискриминированный union `Step`.
     """
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, use_enum_values=True)
 
 
 class TargetedStep(StepBase):
@@ -275,16 +293,21 @@ class ModifySkillStep(TargetedStep):
     """Изменить навык (op=modify_skill)."""
 
     op: Literal["modify_skill"] = "modify_skill"
-    skill: str
+    skill: Skill
     amount: int
 
 
 class GainItemStep(TargetedStep):
-    """Получить предмет (op=gain_item)."""
+    """Получить предмет (op=gain_item).
+
+    `card_id` — id карты в БД (или ссылка `$choice.x`), `card_external_id`
+    — стабильный номер карты для версионируемой разметки.
+    """
 
     op: Literal["gain_item"] = "gain_item"
     item_type: ItemType
-    card_id: int | None = None
+    card_id: Ref | None = None
+    card_external_id: int | None = None
     name: str = ""
 
 
@@ -293,14 +316,19 @@ class DiscardItemStep(TargetedStep):
 
     op: Literal["discard_item"] = "discard_item"
     item_type: ItemType
-    card_id: int | None = None
+    card_id: Ref | None = None
+    card_external_id: int | None = None
 
 
 class GainConditionStep(TargetedStep):
-    """Получить состояние (op=gain_condition)."""
+    """Получить состояние (op=gain_condition).
+
+    `code` — код типа состояния (`ConditionCode`), по нему тянется карта
+    из колоды; без `code` — случайное состояние.
+    """
 
     op: Literal["gain_condition"] = "gain_condition"
-    code: str | None = None
+    code: ConditionCode | None = None
     card_id: int | None = None
     name: str = ""
 
@@ -338,7 +366,7 @@ class Branch(BaseModel):
     `"investigators"` для roll_die), `steps` — что применить.
     """
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, use_enum_values=True)
 
     min: int | str | None = None
     max: int | str | None = None
@@ -349,7 +377,7 @@ class CheckStep(TargetedStep):
     """Проверка навыка с ветвлением (op=check)."""
 
     op: Literal["check"] = "check"
-    skill: str
+    skill: Skill
     modifier: int = 0
     rerolls: int = 0
     then: list["Step"] = Field(default_factory=list)
@@ -360,7 +388,7 @@ class CheckBySuccessesStep(TargetedStep):
     """Ветвление по числу успехов (op=check_by_successes)."""
 
     op: Literal["check_by_successes"] = "check_by_successes"
-    skill: str
+    skill: Skill
     modifier: int = 0
     use_ctx_successes: bool = False
     branches: list[Branch] = Field(default_factory=list)
@@ -567,6 +595,17 @@ class DiscardClueStep(StepBase):
     location: str | None = None
 
 
+class TakeClueStep(TargetedStep):
+    """Взять улику с поля в локации (op=take_clue).
+
+    Поисковый контакт разыгрывается в локации с уликой, и «получите эту
+    улику» означает забрать жетон С ПОЛЯ (не тянуть новый из банка).
+    """
+
+    op: Literal["take_clue"] = "take_clue"
+    location: str | None = None
+
+
 class ForEachInvestigatorStep(StepBase):
     """Применить шаги к каждому сыщику (op=for_each_investigator)."""
 
@@ -657,6 +696,7 @@ STEP_MODELS = (
     ModifyDoomStep,
     PlaceClueStep,
     DiscardClueStep,
+    TakeClueStep,
     ForEachInvestigatorStep,
     DiscardSelfStep,
     FlipSelfStep,
@@ -679,7 +719,7 @@ class EffectSide(BaseModel):
     используются реакциями (`on_event`); `steps` — список шагов.
     """
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, use_enum_values=True)
 
     trigger: EffectTrigger | None = None
     event: str | None = None
@@ -695,7 +735,7 @@ class CardEffect(BaseModel):
     `parse_effect`; сторону выбирает `side_of`.
     """
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, use_enum_values=True)
 
     front: EffectSide | None = None
     back: EffectSide | None = None

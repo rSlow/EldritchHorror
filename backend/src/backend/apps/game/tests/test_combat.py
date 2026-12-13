@@ -8,7 +8,7 @@ from django.test import TestCase
 
 from apps.game.engine import combat, reactions
 from apps.game import services
-from apps.game.models import Game, Player
+from apps.game.models import Card, Game, Player
 from apps.users.models import User
 
 
@@ -68,6 +68,32 @@ class ServiceFightTests(CombatTestBase):
             self.game, player_id=self.players[0].id, monster_token_id=7)
         services.fight(self.players[0].user, self.game, 7)
         self.assertIsNone(reactions.get_pending(self.game))
+
+    def test_fight_keeps_reaction_pending(self):
+        """Бой приостановлен на реакцию — сервис НЕ снимает reaction-pending."""
+        self.game.status = Game.Status.IN_PROGRESS
+        self.game.save(update_fields=["status"])
+        card = Card.objects.create(
+            external_id=987001, name="Успокоение", card_type="Актив",
+            effect={"trigger": "on_event", "event": "sanity_lost",
+                    "steps": [{"op": "prevent_loss", "amount": 5}]})
+        inv = self.inv(0)
+        inv["inventory"]["assets"].append(
+            {"card_id": card.id, "name": card.name, "side": 0})
+        self.game.save(update_fields=["state"])
+        # Ужас 9 при Воле 3 — потеря рассудка гарантирована → пауза
+        self.add_monster(
+            token_id=7, damage=None, toughness=99,
+            horror={"skill": "Воля", "modifier": 0, "amount": 9})
+        combat_pending = reactions.build_combat_pending(
+            self.game, player_id=self.players[0].id, monster_token_id=7)
+
+        services.fight(self.players[0].user, self.game, 7)
+
+        pending = reactions.get_pending(self.game)
+        self.assertIsNotNone(pending)
+        self.assertEqual(pending.kind, "reaction")
+        self.assertNotEqual(pending.id, combat_pending.id)
 
 
 class AmbushCombatTests(CombatTestBase):

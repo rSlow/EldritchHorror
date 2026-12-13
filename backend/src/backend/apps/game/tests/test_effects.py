@@ -5,10 +5,12 @@ from __future__ import annotations
 import random
 
 from django.test import TestCase
+from pydantic import ValidationError
 
 from apps.game.engine.state import monster_checks
-from apps.game.engine import effects, reactions
+from apps.game.engine import effect_models, effects, reactions
 from apps.game.models import Card, Game
+from apps.game.engine.state_models import MonsterCheck
 from apps.game.engine.triggers import EffectTrigger
 from apps.game.tests.test_helpers import make_condition_cards, condition_deck
 from apps.users.models import User
@@ -275,12 +277,54 @@ class DoomClueTests(EffectsTestBase):
         self.assertEqual(self.game.state["doom"], 13)
 
     def test_place_and_discard_clue(self):
-        place = {"steps": [{"op": "place_clue", "location": "arkham", "count": 2}]}
+        place = {"steps": [{"op": "place_clue", "location": "arkham"}]}
         effects.apply_effect(self.game, place, {"player_id": 1})
-        self.assertEqual(len(self.game.state["clues_on_board"]), 2)
+        self.assertEqual(len(self.game.state["clues_on_board"]), 1)
         disc = {"steps": [{"op": "discard_clue", "location": "arkham"}]}
         effects.apply_effect(self.game, disc, {"player_id": 1})
+        self.assertEqual(len(self.game.state["clues_on_board"]), 0)
+
+    def test_place_clue_one_per_location(self):
+        # В локации не может быть больше одной улики (жетоны уникальны)
+        place = {"steps": [
+            {"op": "place_clue", "location": "arkham", "count": 2}]}
+        effects.apply_effect(self.game, place, {"player_id": 1})
+        effects.apply_effect(self.game, place, {"player_id": 1})
         self.assertEqual(len(self.game.state["clues_on_board"]), 1)
+
+
+class TakeClueTests(EffectsTestBase):
+    """op=take_clue — «получите эту улику»: жетон берётся с поля."""
+
+    def _place(self, location="arkham"):
+        self.game.state["clues_on_board"].append({"location_id": location})
+        self.game.save(update_fields=["state"])
+
+    def test_takes_clue_from_board(self):
+        self._place("arkham")
+        eff = {"steps": [{"op": "take_clue", "target": "self"}]}
+        res = effects.apply_effect(
+            self.game, eff, {"player_id": 1, "location": "arkham"})
+        self.assertEqual(self.game.state["clues_on_board"], [])
+        clues = self.inv(1)["inventory"]["clues"]
+        self.assertEqual(len(clues), 3)          # было 2
+        self.assertEqual(clues[-1]["location_id"], "arkham")
+        self.assertTrue(res["log"][0].taken)
+
+    def test_no_clue_on_board_is_noop(self):
+        eff = {"steps": [{"op": "take_clue", "target": "self"}]}
+        res = effects.apply_effect(
+            self.game, eff, {"player_id": 1, "location": "arkham"})
+        self.assertFalse(res["log"][0].taken)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
+
+    def test_takes_clue_in_given_location(self):
+        self._place("london")
+        eff = {"steps": [{"op": "take_clue", "location": "london"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 2})
+        self.assertTrue(res["log"][0].taken)
+        self.assertEqual(self.game.state["clues_on_board"], [])
+        self.assertEqual(len(self.inv(2)["inventory"]["clues"]), 3)
 
 
 class ForEachTests(EffectsTestBase):
@@ -1198,3 +1242,127 @@ class EffectContextTests(EffectsTestBase):
         effects.apply_effect(self.game, eff, ctx)
         self.assertEqual(ctx["prevented"], 0)
         self.assertNotIn("successes", ctx)
+
+
+class EnumValidationTests(TestCase):
+    """Навыки/коды состояний в DSL — enum: опечатка ловится валидацией."""
+
+    def test_skill_accepted_as_string(self):
+        step = effect_models.parse_step(
+            {"op": "check", "skill": "Внимание"})
+        # use_enum_values — в модели остаётся обычная строка
+        self.assertEqual(step.skill, "Внимание")
+        self.assertIsInstance(step.skill, str)
+
+    def test_skill_typo_rejected(self):
+        # «Вниманее» — намеренная опечатка (нет такого навыка), не «Внимание»
+        with self.assertRaises(ValidationError):
+            effect_models.parse_step({"op": "check", "skill": "Вниманее"})
+
+    def test_validate_effect_reports_skill_typo(self):
+        errors = effects.validate_effect(
+            {"steps": [{"op": "check", "skill": "Вниманее"}]})
+        self.assertTrue(errors)
+
+    def test_condition_code_typo_rejected(self):
+        with self.assertRaises(ValidationError):
+            effect_models.parse_step(
+                {"op": "gain_condition", "code": "cursse"})
+        step = effect_models.parse_step(
+            {"op": "gain_condition", "code": "curse"})
+        self.assertEqual(step.code, "curse")
+
+    def test_monster_check_skill_is_enum(self):
+        check = MonsterCheck(skill="Воля", amount=2)
+        self.assertEqual(check.skill, "Воля")
+        with self.assertRaises(ValidationError):
+            # заведомо несуществующий навык — должен отклоняться
+            MonsterCheck(skill="Неведомый навык")
+
+
+class ContactMarkupTests(EffectsTestBase):
+    """Разметка контактов (core.json): зоны, проверки, засада, optional."""
+
+    def _rng(self, value):
+        rng = random.Random()
+        rng.randint = lambda a, b: value
+        return rng
+
+    def _load(self, ext_id):
+        import io as _io
+        import json as _json
+        data = _json.load(
+            _io.open("data/effects/core.json", encoding="utf-8"))
+        return data[str(ext_id)]
+
+    def _card(self, ext_id, name, card_type="Монстр", toughness="2"):
+        return Card.objects.create(
+            external_id=ext_id, name=name, card_type=card_type,
+            data={"meta": {"Стойкость": toughness}}, effect={})
+
+    def _place_clue(self, location="arkham"):
+        self.game.state["clues_on_board"].append({"location_id": location})
+        self.game.save(update_fields=["state"])
+
+    def _run(self, ext_id, zone, rng_value=6, location="arkham"):
+        eff = self._load(ext_id)
+        return effects.apply_effect(
+            self.game, eff,
+            {"player_id": 1, "zone": zone, "location": location,
+             "rng": self._rng(rng_value)})
+
+    def test_2019_sea_success_gains_artifact(self):
+        artifact = self._card(513, "Причудливая статуя", "Артефакт")
+        self.inv(1)["sanity"] = 5
+        self._run(2019, "Море", rng_value=6)
+        artifacts = self.inv(1)["inventory"]["artifacts"]
+        self.assertEqual(artifacts[0]["card_id"], artifact.id)
+        self.assertEqual(artifacts[0]["name"], "Причудливая статуя")
+
+    def test_2019_sea_fail_loses_sanity_and_ambushes(self):
+        deep_one = self._card(3606, "Глубоководный")
+        self.inv(1)["sanity"] = 5
+        self._run(2019, "Море", rng_value=1)
+        self.assertEqual(self.inv(1)["sanity"], 2)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "combat")
+        monster = self.game.state["monsters"][0]
+        self.assertEqual(monster["name"], "Глубоководный")
+        self.assertEqual(monster["card_id"], deep_one.id)
+
+    def test_2032_wild_fail_ambushes_named_monster(self):
+        self._card(3610, "Козлиное отродье")
+        self._run(2032, "Глушь", rng_value=1)
+        monster = self.game.state["monsters"][0]
+        self.assertEqual(monster["name"], "Козлиное отродье")
+        self.assertEqual(reactions.get_pending(self.game).kind, "combat")
+
+    def test_2032_city_optional_gives_pact_clue_artifact(self):
+        artifact = self._card(510, "Меч святого Иеронима", "Артефакт")
+        self._place_clue("arkham")
+        self._run(2032, "Город")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=True)
+        names = [c["name"] for c in self.inv(1)["inventory"]["conditions"]]
+        self.assertIn("Тёмная сделка", names)
+        # «эту улику» взяли с поля, а не из банка
+        self.assertEqual(self.game.state["clues_on_board"], [])
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
+        artifacts = self.inv(1)["inventory"]["artifacts"]
+        self.assertEqual(artifacts[0]["card_id"], artifact.id)
+
+    def test_2019_city_success_takes_clue_and_one_more(self):
+        self._place_clue("arkham")
+        self._run(2019, "Город", rng_value=6)
+        self.assertEqual(self.game.state["clues_on_board"], [])
+        # 2 имевшихся + взятая с поля + «ещё 1 улика»
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 4)
+
+    def test_core_markup_all_valid(self):
+        import io as _io
+        import json as _json
+        data = _json.load(
+            _io.open("data/effects/core.json", encoding="utf-8"))
+        bad = {k: effects.validate_effect(v) for k, v in data.items()}
+        self.assertEqual({k: v for k, v in bad.items() if v}, {})

@@ -326,6 +326,15 @@ class DiscardClueLog(LogEntryBase):
     location: str = ""
 
 
+class TakeClueLog(LogEntryBase):
+    """op=take_clue: улика взята с поля в локацию сыщика."""
+
+    op: Literal["take_clue"] = "take_clue"
+    player_id: int
+    location: str = ""
+    taken: bool = False
+
+
 class ForEachInvestigatorLog(LogEntryBase):
     """op=for_each_investigator: шаги для каждого сыщика."""
 
@@ -413,6 +422,7 @@ LOG_MODELS = (
     ModifyDoomLog,
     PlaceClueLog,
     DiscardClueLog,
+    TakeClueLog,
     ForEachInvestigatorLog,
     DiscardSelfLog,
     FlipSelfLog,

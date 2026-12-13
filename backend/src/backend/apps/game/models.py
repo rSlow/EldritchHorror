@@ -42,9 +42,13 @@ class Card(models.Model):
 
     class CardType(models.TextChoices):
         ASSET = "Актив", "Актив"
+        UNIQUE_ASSET = "Уникальный актив", "Уникальный актив"
         SPELL = "Заклинание", "Заклинание"
+        ARTIFACT = "Артефакт", "Артефакт"
         CONDITION = "Состояние", "Состояние"
         TALENT = "Талант", "Талант"
+        MONSTER = "Монстр", "Монстр"
+        EPIC_MONSTER = "Эпический монстр", "Эпический монстр"
         ENCOUNTER = "Контакт", "Контакт"
         MYTHOS = "Карта Мифа", "Карта Мифа"
         INVESTIGATOR = "Лист сыщика", "Лист сыщика"

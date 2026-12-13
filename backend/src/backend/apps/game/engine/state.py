@@ -81,6 +81,7 @@ from apps.game.engine.state_models import (
     Inventory,
     MonsterCheck,
     MythosCardRef,
+    Skill,
 )
 
 # data/monster_checks.json — external_id → {horror/damage: {skill,modifier,amount}}
@@ -88,8 +89,8 @@ MONSTER_CHECKS_PATH = (
     Path(__file__).resolve().parents[5] / "data" / "monster_checks.json"
 )
 
-# Базовые навыки сыщика (порядок важен для UI)
-SKILL_NAMES = ("Знания", "Общение", "Внимание", "Сила", "Воля")
+# Базовые навыки сыщика (порядок важен для UI) — источник: state_models.Skill
+SKILL_NAMES = tuple(skill.value for skill in Skill)
 
 
 # ---------------------------------------------------------------------------
@@ -171,7 +172,7 @@ def build_monster_deck(
     expansion_codes = set(game.expansions.values_list("code", flat=True))
     ancient_name = game.ancient.name if game.ancient else None
 
-    qs = Card.objects.filter(card_type="Монстр")
+    qs = Card.objects.filter(card_type=Card.CardType.MONSTER)
     if expansion_codes:
         qs = qs.filter(expansion__code__in=expansion_codes)
     if ancient_name:

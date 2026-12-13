@@ -655,16 +655,23 @@ def fight(user, game: Game, token_id: int) -> dict[str, Any]:
     _require_in_progress(game)
     player = _player_of(game, user)
     pending = reactions.get_pending(game)
+    combat_pending_id = None
     if pending is not None and pending.kind == "combat":
         if pending.player_id != player.id:
             raise LobbyError("Сейчас бой ждёт другого сыщика")
         if pending.monster_token_id != token_id:
             raise LobbyError("Сейчас нужно сразиться с другим монстром")
+        combat_pending_id = pending.id
     try:
         result = combat.fight_monster(game, player.id, token_id)
     except combat.CombatError as e:
         raise LobbyError(str(e))
-    if pending is not None and pending.kind == "combat":
+    # Снимаем ТОЛЬКО тот бой, который ждали. Если бой приостановлен на
+    # реакцию, в state уже другой pending — его трогать нельзя.
+    current = reactions.get_pending(game)
+    if (combat_pending_id is not None and current is not None
+            and current.id == combat_pending_id
+            and current.kind == "combat"):
         reactions.clear_pending(game)
     game.save(update_fields=["state"])
     log(game, f"{user.name}: бой с монстром {result.monster}")

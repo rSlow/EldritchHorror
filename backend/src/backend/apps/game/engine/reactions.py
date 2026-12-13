@@ -235,11 +235,13 @@ def build_optional_pending(
     cost: OptionalCost | dict[str, Any] | None = None,
     prompt: str = "",
     resume: PendingResume | dict[str, Any] | None = None,
+    location: str | None = None,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="optional") для шага «можете …».
 
     Игрок отвечает apply=True/False. При согласии применяются `steps`
-    (с предварительной оплатой `cost`), при отказе — ничего.
+    (с предварительной оплатой `cost`). `location` — локация события:
+    отложенные шаги могут её использовать (`take_clue` и т.п.).
     """
     pending = PendingChoice(
         id=uuid.uuid4().hex,
@@ -249,6 +251,7 @@ def build_optional_pending(
         cost=cost,
         prompt=prompt,
         resume=resume or None,
+        location=location,
     )
     _store_pending(game, pending)
     return pending
@@ -280,6 +283,7 @@ def build_location_pending(
     options: list[str],
     steps: list[dict[str, Any]],
     prompt: str = "",
+    location: str | None = None,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="location") — выбор локации игроком.
 
@@ -294,6 +298,7 @@ def build_location_pending(
         options=list(options),
         steps=list(steps or []),
         prompt=prompt,
+        location=location,
     )
     _store_pending(game, pending)
     return pending
@@ -437,7 +442,8 @@ def _resolve_optional(
         )
         save_investigator(game, player_id, inv)
 
-        ctx = effects.EffectContext(player_id=player_id, rng=rng)
+        ctx = effects.EffectContext(
+            player_id=player_id, location=pending.location, rng=rng)
         try:
             log = effects.apply_steps(game, pending.steps, ctx)
         except effects.EffectError as e:
@@ -470,6 +476,7 @@ def _resolve_location(
 
     ctx = effects.EffectContext(
         player_id=pending.player_id,
+        location=pending.location,
         choice={"location": chosen},
         rng=rng,
     )

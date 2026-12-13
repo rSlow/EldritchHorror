@@ -769,5 +769,181 @@
         }
       ]
     }
+  },
+  "2019": {
+    "trigger": "on_encounter",
+    "steps": [
+      {
+        "op": "if",
+        "condition": {
+          "type": "ctx_equals",
+          "field": "zone",
+          "value": "Город"
+        },
+        "then": [
+          {
+            "op": "check",
+            "skill": "Внимание",
+            "modifier": -1,
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              },
+              {
+                "op": "gain",
+                "target": "self",
+                "clues": 1
+              }
+            ],
+            "else": [
+              {
+                "op": "discard_item",
+                "target": "self",
+                "item_type": "asset",
+                "card_id": "$choice.asset_id"
+              }
+            ]
+          }
+        ],
+        "else": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "ctx_equals",
+              "field": "zone",
+              "value": "Глушь"
+            },
+            "then": [
+              {
+                "op": "check",
+                "skill": "Воля",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "gain_condition",
+                    "target": "self",
+                    "code": "hallucinations"
+                  }
+                ]
+              }
+            ],
+            "else": [
+              {
+                "op": "check",
+                "skill": "Внимание",
+                "modifier": -1,
+                "then": [
+                  {
+                    "op": "gain_item",
+                    "target": "self",
+                    "item_type": "artifact",
+                    "card_external_id": 513
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "lose",
+                    "target": "self",
+                    "sanity": 3
+                  },
+                  {
+                    "op": "ambush",
+                    "card_external_id": 3606
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "2032": {
+    "trigger": "on_encounter",
+    "steps": [
+      {
+        "op": "if",
+        "condition": {
+          "type": "ctx_equals",
+          "field": "zone",
+          "value": "Город"
+        },
+        "then": [
+          {
+            "op": "optional",
+            "prompt": "Взять состояние «Тёмная сделка»?",
+            "steps": [
+              {
+                "op": "gain_condition",
+                "target": "self",
+                "code": "dark_pact"
+              },
+              {
+                "op": "take_clue",
+                "target": "self"
+              },
+              {
+                "op": "gain_item",
+                "target": "self",
+                "item_type": "artifact",
+                "card_external_id": 510
+              }
+            ]
+          }
+        ],
+        "else": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "ctx_equals",
+              "field": "zone",
+              "value": "Глушь"
+            },
+            "then": [
+              {
+                "op": "check",
+                "skill": "Знания",
+                "modifier": -1,
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "ambush",
+                    "card_external_id": 3610
+                  }
+                ]
+              }
+            ],
+            "else": [
+              {
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "ambush"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
   }
 }
