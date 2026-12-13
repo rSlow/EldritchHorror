@@ -31,7 +31,7 @@ from apps.game.engine import combat, effect_hooks
 from apps.game.engine.effects import EffectContext
 from apps.game.models import Card, Game
 from apps.game.engine.state import EncounterDeck, load_game_state, save_game_state
-from apps.game.engine.state_models import GameState
+from apps.game.engine.state_models import GameState, WorldLocation
 from apps.game.engine.triggers import EffectTrigger
 
 
@@ -62,7 +62,7 @@ def _location(game: Game, player_id: int) -> str:
     return _inv(game, player_id).location
 
 
-def _world(game: Game) -> dict[str, dict[str, Any]]:
+def _world(game: Game) -> dict[str, WorldLocation]:
     return _state(game).world
 
 
@@ -76,24 +76,19 @@ def _has_clue(state: GameState, location: str) -> bool:
 
 def _expedition_location(state: GameState) -> str:
     """Локация жетона текущей экспедиции ('' если экспедиции нет)."""
-    exp = state.expedition or {}
-    return exp.get("location", "") if isinstance(exp, dict) else ""
+    exp = state.expedition
+    return exp.location if exp is not None else ""
 
 
 def _has_ruins(state: GameState, location: str) -> bool:
     """Есть ли в локации жетон таинственных руин."""
-    ruins = state.ruins or {}
-    if isinstance(ruins, dict):
-        return ruins.get("location") == location
-    return False
+    ruins = state.ruins
+    return ruins is not None and ruins.location == location
 
 
 def _has_rumor(state: GameState, location: str) -> bool:
     """Есть ли в локации активный слух (особый контакт)."""
-    for rumor in state.rumors or []:
-        if isinstance(rumor, dict) and rumor.get("location") == location:
-            return True
-    return False
+    return any(rumor.location == location for rumor in state.rumors)
 
 
 # ---------------------------------------------------------------------------
@@ -116,10 +111,12 @@ def pending_combat(game: Game, player_id: int) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
-def _base_decks(world: dict[str, dict[str, Any]], location: str) -> list[str]:
+def _base_decks(
+    world: dict[str, WorldLocation], location: str
+) -> list[str]:
     """Базовые колоды контактов локации (из карты мира)."""
     place = world.get(location)
-    return list(place.get("decks", [])) if place else []
+    return list(place.decks) if place else []
 
 
 def available_encounters(game: Game, player_id: int) -> list[dict[str, Any]]:

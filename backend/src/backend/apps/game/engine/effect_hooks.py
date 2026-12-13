@@ -187,7 +187,7 @@ def apply_reckoning(
     # 3) Слухи и процессы
     for key, source in (("rumors", "rumor"), ("processes", "process")):
         for entry in list(getattr(state, key)):
-            _run(entry.get("card_id"), source=source,
+            _run(entry.card_id, source=source,
                  ctx=effects.EffectContext(rng=rng))
 
     # 4) Инвентарь сыщиков: активы, уникальные активы, заклинания

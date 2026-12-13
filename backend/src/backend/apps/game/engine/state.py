@@ -69,10 +69,14 @@ from apps.game.engine import world as world_mod
 from apps.game.models import Card, Game, Player
 from apps.game.engine.state_models import (
     ClueOnBoard,
+    Deck,
     EncounterDeck,
+    Expedition,
     GameState,
     Gate,
     InvestigatorState,
+    Inventory,
+    MythosCardRef,
 )
 
 # Базовые навыки сыщика (порядок важен для UI)
@@ -111,21 +115,21 @@ def build_encounter_decks(
     game: Game,
     *,
     rng: random.Random | None = None,
-) -> dict[str, dict[str, Any]]:
+) -> dict[EncounterDeck, Deck]:
     """Собирает и перемешивает колоды контактов для партии.
 
     Берёт карты контактов включённых дополнений, для поисковых/особых —
     только карты текущего Древнего. Каждая колода перемешивается один раз
     (порядок фиксируется в state для паузы/восстановления).
 
-    Возвращает {deck_code: {"cards": [id, ...], "index": 0}}.
+    Возвращает {EncounterDeck: Deck(cards=[id, ...], index=0)}.
     Пустые колоды не включаются.
     """
     rng = rng or random.Random()
     expansion_codes = set(game.expansions.values_list("code", flat=True))
     ancient_name = game.ancient.name if game.ancient else None
 
-    decks: dict[str, dict[str, Any]] = {}
+    decks: dict[EncounterDeck, Deck] = {}
     for deck in EncounterDeck:
         ids = _deck_card_ids(
             deck.card_type,
@@ -136,7 +140,7 @@ def build_encounter_decks(
         if not ids:
             continue
         rng.shuffle(ids)
-        decks[deck.code] = {"cards": ids, "index": 0}
+        decks[deck] = Deck(cards=ids, index=0)
     return decks
 
 
@@ -144,7 +148,7 @@ def build_monster_deck(
     game: Game,
     *,
     rng: random.Random | None = None,
-) -> dict[str, Any]:
+) -> Deck:
     """Собирает и перемешивает колоду ОБЫЧНЫХ монстров для партии.
 
     Только карты типа «Монстр» (эпические сюда НЕ входят — они
@@ -152,7 +156,7 @@ def build_monster_deck(
     Фильтр по текущему Древнему (meta.Древний), если он задан: монстры
     этого Древнего + общие (без привязки).
 
-    Возвращает {"cards": [id, ...], "index": 0}.
+    Возвращает `Deck(cards=[id, ...], index=0)`.
     """
     rng = rng or random.Random()
     expansion_codes = set(game.expansions.values_list("code", flat=True))
@@ -165,14 +169,14 @@ def build_monster_deck(
         qs = qs.filter(Q(ancient=ancient_name) | Q(ancient__isnull=True) | Q(ancient=""))
     ids = list(qs.values_list("id", flat=True))
     rng.shuffle(ids)
-    return {"cards": ids, "index": 0}
+    return Deck(cards=ids, index=0)
 
 
 def build_condition_deck(
     game: Game,
     *,
     rng: random.Random | None = None,
-) -> dict[str, Any]:
+) -> Deck:
     """Собирает и перемешивает колоду состояний для партии.
 
     Состояния (Долг, Благословение, Проклятие и т.п.) — карты типа
@@ -180,7 +184,7 @@ def build_condition_deck(
     тянется из этой колоды (случайная из оставшихся), а не создаётся
     «из воздуха». Фильтр по включённым дополнениям.
 
-    Возвращает {"cards": [id, ...], "index": 0}.
+    Возвращает `Deck(cards=[id, ...], index=0)`.
     """
     rng = rng or random.Random()
     expansion_codes = set(game.expansions.values_list("code", flat=True))
@@ -190,7 +194,7 @@ def build_condition_deck(
         qs = qs.filter(expansion__code__in=expansion_codes)
     ids = list(qs.values_list("id", flat=True))
     rng.shuffle(ids)
-    return {"cards": ids, "index": 0}
+    return Deck(cards=ids, index=0)
 
 
 def draw_condition(
@@ -207,9 +211,9 @@ def draw_condition(
     При исчерпании колода перетасовывается. Возвращает Card или None.
     """
     rng = rng or random.Random()
-    state = dict(game.state or {})
-    deck = dict(state.get("condition_deck") or {})
-    cards = list(deck.get("cards", []))
+    state = load_game_state(game)
+    deck = state.condition_deck
+    cards = list(deck.cards)
     if not cards:
         return None
 
@@ -223,28 +227,25 @@ def draw_condition(
             return None
         card_id = rng.choice(candidates)
         cards.remove(card_id)
-        deck["cards"] = cards
-        state["condition_deck"] = deck
-        game.state = state
+        state.condition_deck = Deck(cards=cards, index=deck.index)
+        save_game_state(game, state)
         return Card.objects.filter(id=card_id).first()
 
-    index = int(deck.get("index", 0) or 0)
+    index = int(deck.index or 0)
     if index >= len(cards):
         rng.shuffle(cards)
         index = 0
     card_id = cards[index]
-    deck["cards"] = cards
-    deck["index"] = index + 1
-    state["condition_deck"] = deck
-    game.state = state
+    state.condition_deck = Deck(cards=cards, index=index + 1)
+    save_game_state(game, state)
     return Card.objects.filter(id=card_id).first()
 
 
-def init_investigator_state(player: Player) -> dict[str, Any]:
+def init_investigator_state(player: Player) -> InvestigatorState:
     """Создаёт начальное состояние сыщика из листа сыщика.
 
     Берёт данные из Card.investigator (health, sanity, skills, start_location)
-    и формирует структуру для Game.state["investigators"][player_id].
+    и возвращает модель `InvestigatorState` для `GameState.investigators`.
     """
     card: Card = player.investigator
     inv_data = (card.data or {}).get("investigator", {}) if card else {}
@@ -257,35 +258,26 @@ def init_investigator_state(player: Player) -> dict[str, Any]:
     start_location = inv_data.get("start_location", "") or ""
     location = _clean_location(start_location)
 
-    return {
-        "card_id": card.id if card else None,
-        "name": card.name if card else "",
-        "location": location,
-        "health": health,
-        "max_health": health,
-        "sanity": sanity,
-        "max_sanity": sanity,
-        "skills": {name: int(skills.get(name, 0) or 0) for name in SKILL_NAMES},
-        "skill_modifiers": {name: 0 for name in SKILL_NAMES},
-        "inventory": {
-            "assets": [],
-            "spells": [],
-            "artifacts": [],
-            "conditions": [],
-            "tickets": [],
-            "clues": 0,
-            "focus": 0,
-            "resources": 0,
-        },
-        "defeated": False,
-        "delayed": False,
+    return InvestigatorState(
+        card_id=card.id if card else None,
+        name=card.name if card else "",
+        location=location,
+        health=health,
+        max_health=health,
+        sanity=sanity,
+        max_sanity=sanity,
+        skills={name: int(skills.get(name, 0) or 0) for name in SKILL_NAMES},
+        skill_modifiers={name: 0 for name in SKILL_NAMES},
+        inventory=Inventory(),
+        defeated=False,
+        delayed=False,
         # Локации, чьё местное действие сыщик уже использовал в этом
         # раунде (сбрасывается в начале раунда). Ограничение — на сыщика.
-        "local_actions_used": [],
+        local_actions_used=[],
         # Использовал ли сыщик перемещение по местному пути в этом раунде
         # (без действия, раз в раунд). Сбрасывается в начале раунда.
-        "local_paths_used": False,
-    }
+        local_paths_used=False,
+    )
 
 
 def _clean_location(raw: str) -> str:
@@ -301,18 +293,19 @@ def _clean_location(raw: str) -> str:
 
 def build_initial_state(
     game: Game,
-    mythos_deck: list[dict[str, Any]],
+    mythos_deck: list[MythosCardRef],
     *,
     rng: random.Random | None = None,
-) -> dict[str, Any]:
-    """Собирает начальное Game.state при старте партии.
+) -> GameState:
+    """Собирает начальное `GameState` при старте партии.
 
     Включает колоду мифов, состояние всех сыщиков, безысходность, карту
     мира (локации включённых дополнений) и перемешанные колоды контактов.
+    В JSON (`Game.state`) сохраняется сервисом через `save_game_state`.
     """
-    investigators: dict[str, Any] = {}
+    investigators: dict[int, InvestigatorState] = {}
     for player in game.players.select_related("investigator").all():
-        investigators[str(player.id)] = init_investigator_state(player)
+        investigators[player.id] = init_investigator_state(player)
 
     # Безысходность (doom) — из листа Древнего
     doom = 0
@@ -326,27 +319,25 @@ def build_initial_state(
     # Колоды контактов (перемешаны один раз)
     encounter_decks = build_encounter_decks(game, rng=rng)
 
-    # Колода обычных монстров (перемешана один раз)
+    # Колода обычных монстров и состояний (перемешаны один раз)
     monster_deck = build_monster_deck(game, rng=rng)
-
-    # Колода состояний (перемешана один раз)
     condition_deck = build_condition_deck(game, rng=rng)
 
-    return {
-        "mythos_deck": mythos_deck,
-        "mythos_index": 0,
-        "investigators": investigators,
-        "doom": doom,
-        "rumors": [],
-        "gates": [],
-        "monsters": [],
-        "clues_on_board": [],
-        "expedition": {},
-        "world": world,
-        "encounter_decks": encounter_decks,
-        "monster_deck": monster_deck,
-        "condition_deck": condition_deck,
-    }
+    return GameState(
+        mythos_deck=list(mythos_deck),
+        mythos_index=0,
+        investigators=investigators,
+        doom=doom,
+        rumors=[],
+        gates=[],
+        monsters=[],
+        clues_on_board=[],
+        expedition=Expedition(),
+        world=world,
+        encounter_decks=encounter_decks,
+        monster_deck=monster_deck,
+        condition_deck=condition_deck,
+    )
 
 
 def get_investigator(game: Game, player_id: int) -> "InvestigatorState | None":

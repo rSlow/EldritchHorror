@@ -33,6 +33,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from apps.game.engine.state_models import WorldLocation
+
 # backend/data/world.json — относительно корня backend/
 # (этот файл: backend/src/backend/apps/game/world.py)
 WORLD_PATH = Path(__file__).resolve().parents[5] / "data" / "world.json"
@@ -51,17 +53,19 @@ def _load_raw() -> tuple[dict[str, Any], ...]:
     return tuple(data)
 
 
-def build_world(expansion_codes: list[str] | set[str] | None) -> dict[str, dict[str, Any]]:
+def build_world(
+    expansion_codes: list[str] | set[str] | None,
+) -> dict[str, WorldLocation]:
     """Собирает карту мира для набора дополнений.
 
-    Возвращает map: имя локации -> данные локации (см. docstring модуля).
-    Включаются только поля, чьё дополнение входит в expansion_codes.
-    Если expansion_codes пуст/None — включаются ВСЕ поля (для тестов/отладки).
+    Возвращает map: имя локации → `WorldLocation`. Включаются только
+    поля, чьё дополнение входит в expansion_codes. Если expansion_codes
+    пуст/None — включаются ВСЕ поля (для тестов/отладки).
     """
     codes = set(expansion_codes or [])
     include_all = not codes
 
-    world: dict[str, dict[str, Any]] = {}
+    world: dict[str, WorldLocation] = {}
     for field in _load_raw():
         exp = field.get("expansion")
         if not include_all and exp not in codes:
@@ -70,26 +74,28 @@ def build_world(expansion_codes: list[str] | set[str] | None) -> dict[str, dict[
             name = place.get("name")
             if not name:
                 continue
-            world[name] = {
-                "id": place.get("id", ""),
-                "name": name,
-                "kind": place.get("kind", ""),
-                "type": place.get("type", ""),
-                "decks": list(place.get("decks", [])),
-                "linked_cards": list(place.get("linked_cards", [])),
-                "field": field.get("field", ""),
-                "expansion": exp,
-            }
+            world[name] = WorldLocation(
+                id=place.get("id", ""),
+                name=name,
+                kind=place.get("kind", ""),
+                type=place.get("type", ""),
+                decks=list(place.get("decks", [])),
+                linked_cards=list(place.get("linked_cards", [])),
+                field=field.get("field", ""),
+                expansion=exp or "",
+            )
     return world
 
 
-def location_type(world: dict[str, dict[str, Any]], location: str) -> str:
+def location_type(world: dict[str, WorldLocation], location: str) -> str:
     """Тип локации: 'city' | 'wild' | 'sea' | '' (если неизвестна)."""
     place = world.get(location)
-    return place.get("type", "") if place else ""
+    return place.type if place else ""
 
 
-def location_decks(world: dict[str, dict[str, Any]], location: str) -> list[str]:
+def location_decks(
+    world: dict[str, WorldLocation], location: str
+) -> list[str]:
     """Базовые колоды контактов локации (пусто, если локация неизвестна)."""
     place = world.get(location)
-    return list(place.get("decks", [])) if place else []
+    return list(place.decks) if place else []

@@ -874,7 +874,7 @@ def _op_nearest_location(
             return any(g.location == loc for g in state.gates)
         if kind == "expedition":
             exp = state.expedition
-            return bool(exp) and exp.get("location") == loc
+            return exp is not None and exp.location == loc
         return False
 
     # BFS от стартовой локации

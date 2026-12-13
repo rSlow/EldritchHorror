@@ -495,6 +495,66 @@ class PendingChoice(BaseModel):
     resume: PendingResume | None = None
 
 
+class WorldLocation(BaseModel):
+    """Локация карты мира (значение `GameState.world` по имени).
+
+    Ключ карты — имя локации (lookup по хэшу), значение — эта модель.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str = ""
+    name: str = ""
+    kind: str = ""          # city | wild | space | mark
+    type: str = ""          # city | wild | sea | ""
+    decks: list[str] = Field(default_factory=list)
+    linked_cards: list[int] = Field(default_factory=list)
+    field: str = ""
+    expansion: str = ""
+
+
+class Expedition(BaseModel):
+    """Жетон текущей экспедиции (`GameState.expedition`): где лежит."""
+
+    model_config = ConfigDict(extra="allow")
+
+    location: str = ""
+
+
+class Ruins(BaseModel):
+    """Жетон таинственных руин (`GameState.ruins`): где лежит."""
+
+    model_config = ConfigDict(extra="allow")
+
+    location: str = ""
+
+
+class OngoingCard(BaseModel):
+    """Активная карта Мифа — слух или процесс.
+
+    Хранится в `GameState.rumors` / `GameState.processes`.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    card_id: int
+    name: str = ""
+    kind: str = ""
+    location: str = ""
+
+
+class MythosCardRef(BaseModel):
+    """Ссылка на карту в колоде мифов (`GameState.mythos_deck`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    card_id: int
+    name: str = ""
+    color: str | None = None
+    difficulty: str | None = None
+    stage: str | None = None
+
+
 class GameState(BaseModel):
     """Корневая модель состояния партии.
 
@@ -509,8 +569,8 @@ class GameState(BaseModel):
     monsters: list[Monster] = Field(default_factory=list)
     gates: list[Gate] = Field(default_factory=list)
     clues_on_board: list[ClueOnBoard] = Field(default_factory=list)
-    rumors: list[dict[str, Any]] = Field(default_factory=list)
-    processes: list[dict[str, Any]] = Field(default_factory=list)
+    rumors: list[OngoingCard] = Field(default_factory=list)
+    processes: list[OngoingCard] = Field(default_factory=list)
 
     # Трек безысходности и знак
     doom: int = 0
@@ -523,17 +583,17 @@ class GameState(BaseModel):
     special_actions_used: list[int] = Field(default_factory=list)
 
     # Колоды
-    # mythos_deck — список карт-словарей {"card_id", "name", ...} (не Deck)
-    mythos_deck: list[dict[str, Any]] = Field(default_factory=list)
+    # mythos_deck — ссылки на карты в порядке колоды (этапы I → II → III)
+    mythos_deck: list[MythosCardRef] = Field(default_factory=list)
     mythos_index: int = 0
     monster_deck: Deck = Field(default_factory=Deck)
     condition_deck: Deck = Field(default_factory=Deck)
     encounter_decks: dict[EncounterDeck, Deck] = Field(default_factory=dict)
 
     # Мир и экспедиция
-    world: dict[str, dict[str, Any]] = Field(default_factory=dict)
-    expedition: dict[str, Any] | None = None
-    ruins: dict[str, Any] | None = None
+    world: dict[str, WorldLocation] = Field(default_factory=dict)
+    expedition: Expedition | None = None
+    ruins: Ruins | None = None
 
     # Отложенные выборы/реакции
     pending_choice: PendingChoice | None = None

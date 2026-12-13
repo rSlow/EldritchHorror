@@ -28,7 +28,12 @@ from apps.game.engine import phases
 from apps.game.engine.dice import roll_check
 from apps.game.models import Card, Game
 from apps.game.engine.state import effective_skill, load_game_state, save_game_state
-from apps.game.engine.state_models import CardItem, InvestigatorState, Monster
+from apps.game.engine.state_models import (
+    CardItem,
+    InvestigatorState,
+    Monster,
+    WorldLocation,
+)
 from apps.game.engine.triggers import EffectTrigger
 
 # Идентификаторы действий (совпадают с тем, что пишется в actions_done)
@@ -417,8 +422,16 @@ _KNOWN_CITIES = frozenset({
 })
 
 
+def _location_id(
+    world: dict[str, WorldLocation], name: str
+) -> str | None:
+    """id локации по имени (None, если локации нет в карте мира)."""
+    place = world.get(name)
+    return place.id if place else None
+
+
 def _is_city(game: Game, location: str) -> bool:
-    """Проверка «это город?» по карте мира (state["world"]).
+    """Проверка «это город?» по карте мира.
 
     Тип локации берётся из поля `type` карты мира (`world.py`), а не из
     зашитого списка названий: так работают все города всех дополнений.
@@ -426,7 +439,7 @@ def _is_city(game: Game, location: str) -> bool:
     """
     world = load_game_state(game).world
     if location in world:
-        return (world[location] or {}).get("type") == "city"
+        return world[location].type == "city"
     return location in _KNOWN_CITIES
 
 
@@ -579,8 +592,8 @@ def do_travel(
 
     # Граф путей хранится по id локаций; в state — имена. Переводим.
     world = load_game_state(game).world
-    old_id = (world.get(old) or {}).get("id")
-    to_id = (world.get(to_location) or {}).get("id")
+    old_id = _location_id(world, old)
+    to_id = _location_id(world, to_location)
     if not old_id or not to_id:
         raise ActionError("Неизвестная локация")
 
@@ -647,8 +660,8 @@ def do_local_move(
         raise ActionError("Вы уже в этой локации")
 
     world = load_game_state(game).world
-    old_id = (world.get(old) or {}).get("id")
-    to_id = (world.get(to_location) or {}).get("id")
+    old_id = _location_id(world, old)
+    to_id = _location_id(world, to_location)
     if not old_id or not to_id:
         raise ActionError("Неизвестная локация")
 

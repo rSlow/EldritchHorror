@@ -34,6 +34,7 @@ from apps.game.engine.effects import EffectContext
 from apps.game.models import Card, Game
 from apps.game.engine.state import load_game_state, save_game_state
 from apps.game.engine.state_models import ClueOnBoard, GameState, Gate, Monster
+from apps.game.engine.state_models import MythosCardRef, OngoingCard
 from apps.game.engine.triggers import EffectTrigger
 
 # Знаки (символы) круга знамений. Порядок — по часовой стрелке.
@@ -329,12 +330,12 @@ def place_clues(
 # ---------------------------------------------------------------------------
 
 
-def _draw_mythos_card(game: Game) -> dict[str, Any]:
-    """Тянет верхнюю карту колоды мифов (state["mythos_deck"]).
+def _draw_mythos_card(game: Game) -> MythosCardRef | None:
+    """Тянет верхнюю карту колоды мифов (`GameState.mythos_deck`).
 
-    Колода — список словарей {"card_id", "name", ...}. При исчерпании
-    возвращает None (колода мифов не перетасовывается — по правилам
-    партия к этому моменту обычно заканчивается).
+    Колода — список `MythosCardRef`. При исчерпании возвращает None
+    (колода мифов не перетасовывается — по правилам партия к этому
+    моменту обычно заканчивается).
     """
     state = _state(game)
     deck = state.mythos_deck
@@ -379,9 +380,9 @@ def resolve_mythos(
     if entry is None:
         raise MythosError("Колода мифов исчерпана")
 
-    card = Card.objects.filter(id=entry.get("card_id")).first()
+    card = Card.objects.filter(id=entry.card_id).first()
     if card is None:
-        raise MythosError(f"Карта Мифа {entry.get('card_id')} не найдена")
+        raise MythosError(f"Карта Мифа {entry.card_id} не найдена")
 
     # 1) Знамение
     omen = advance_omen(game, 1)
@@ -443,7 +444,7 @@ def _register_ongoing(game: Game, card: Card, kind: str) -> None:
     здесь без разбора, локация пустая). Процесс — в state["processes"].
     """
     state = _state(game)
-    entry = {"card_id": card.id, "name": card.name, "kind": kind}
+    entry = OngoingCard(card_id=card.id, name=card.name, kind=kind)
     if kind == "Процесс — слух":
         state.rumors.append(entry)
     else:

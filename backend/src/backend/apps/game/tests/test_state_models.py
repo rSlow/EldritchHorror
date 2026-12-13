@@ -67,3 +67,22 @@ class CollectionKeyTests(TestCase):
         self.assertEqual(monster.horror.skill, "Воля")
         self.assertEqual(monster.horror.amount, 2)
         self.assertEqual(monster.damage.modifier, -1)
+
+    def test_world_and_board_entities_parsed(self):
+        """world/expedition/ruins/rumors/mythos_deck — модели, не dict."""
+        state = GameState.model_validate({
+            "world": {"Аркхэм": {"id": "arkham", "type": "city",
+                                 "decks": ["america"]}},
+            "expedition": {"location": "Рим"},
+            "ruins": {"location": "Гималаи"},
+            "rumors": [{"card_id": 5, "name": "Слух",
+                        "location": "Лондон"}],
+            "mythos_deck": [{"card_id": 7, "name": "Миф",
+                             "stage": "stage_1"}],
+        })
+        self.assertEqual(state.world["Аркхэм"].type, "city")
+        self.assertEqual(state.world["Аркхэм"].decks, ["america"])
+        self.assertEqual(state.expedition.location, "Рим")
+        self.assertEqual(state.ruins.location, "Гималаи")
+        self.assertEqual(state.rumors[0].card_id, 5)
+        self.assertEqual(state.mythos_deck[0].stage, "stage_1")

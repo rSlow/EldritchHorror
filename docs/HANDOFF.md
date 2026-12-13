@@ -329,6 +329,18 @@
   `mythos`/`reactions` передают константы вместо строк.
   `test_effects.EffectTriggerEnumTests` (+5). Всего **297 тестов**.
 
+- Готово (GameState-сущности): `world` → `dict[str, WorldLocation]`,
+  `expedition` → `Expedition`, `ruins` → `Ruins`, `rumors`/`processes`
+  → `list[OngoingCard]`, `mythos_deck` → `list[MythosCardRef]`.
+  Билдеры возвращают модели (`build_world`, `build_encounter_decks` →
+  `dict[EncounterDeck, Deck]`, `build_monster_deck`/`build_condition_deck`
+  → `Deck`, `init_investigator_state` → `InvestigatorState`,
+  `build_initial_state` → `GameState`, `build_mythos_deck` →
+  `list[MythosCardRef]`); `start_game` сохраняет через
+  `save_game_state`; `draw_condition` работает с `Deck`. Читатели
+  (`encounters`/`effects`/`effect_hooks`/`actions`) — на атрибутах.
+  `test_state_models` (+1). Всего **334 теста**.
+
 - Готово (result-модели и pending): `PendingChoice.cost` →
   `OptionalCost`, `resume` → union `CombatResume`/`EffectLossResume`
   (по `kind`); результаты реакций/продолжения боя — `ReactionResolveResult`,
@@ -458,11 +470,14 @@
 
 ## Следующий шаг
 
-**Следующий шаг — оставшиеся result-словари и `choice`** (см.
-`docs/backlog.md`, раздел «DSL эффектов → pydantic-модели», блок
-«Осталось»): `fight_monster` (результат боя), результаты действий,
-записи лога эффектов, `choice`. Затем включить `extra="forbid"` в
-моделях DSL после миграции разметки.
+**Следующий шаг — локации по `location_id`** (см. `docs/backlog.md`,
+«Локации: хранить по id»; теперь state на моделях, можно делать): ключ
+`GameState.world` — `id`-slug, в state везде `location_id`, имена —
+только на границе UI/API, разметка эффектов — на id (или резолв
+имя→id при импорте). Поиск по имени локации убираем полностью.
+
+После этого — оставшиеся result-словари и `choice` (см. backlog),
+затем `extra="forbid"` в моделях DSL после миграции разметки.
 
 После этого — продолжить разметку эффектов:
 - остальные карты core с `[Расплата]` (сложные: 3611 Пёс Тиндалоса,

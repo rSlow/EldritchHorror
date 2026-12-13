@@ -14,6 +14,7 @@ from apps.game.engine.state import (
     build_encounter_decks,
     build_initial_state,
     build_monster_deck,
+    load_game_state,
 )
 from apps.users.models import User
 
@@ -139,7 +140,7 @@ class AvailableEncounterTests(EncounterTestBase):
         self.assertIn("ruins", self.kinds())
 
     def test_rumor_adds_special(self):
-        self.game.state["rumors"] = [{"location": "Аркхэм"}]
+        self.game.state["rumors"] = [{"card_id": 1, "location": "Аркхэм"}]
         self.game.save(update_fields=["state"])
         self.assertIn("special", self.kinds())
 
@@ -149,7 +150,7 @@ class AvailableEncounterTests(EncounterTestBase):
         self.game.state["clues_on_board"].append({"location": "Аркхэм"})
         self.game.state["expedition"] = {"location": "Аркхэм"}
         self.game.state["ruins"] = {"location": "Аркхэм"}
-        self.game.state["rumors"] = [{"location": "Аркхэм"}]
+        self.game.state["rumors"] = [{"card_id": 1, "location": "Аркхэм"}]
         self.game.save(update_fields=["state"])
         kinds = self.kinds()
         for expected in ("america", "expedition", "otherworld", "search",
@@ -202,22 +203,22 @@ class BuildEncounterDecksTests(TestCase):
         general = self._card(1, "Общий контакт", self.core)
         self._card(2, "Контакт в Америке", self.core)
         decks = build_encounter_decks(self.game, rng=random.Random(1))
-        self.assertIn("general", decks)
-        self.assertIn("america", decks)
-        self.assertEqual(decks["general"]["cards"], [general.id])
-        self.assertEqual(decks["general"]["index"], 0)
+        self.assertIn(EncounterDeck.GENERAL, decks)
+        self.assertIn(EncounterDeck.AMERICA, decks)
+        self.assertEqual(decks[EncounterDeck.GENERAL].cards, [general.id])
+        self.assertEqual(decks[EncounterDeck.GENERAL].index, 0)
 
     def test_excluded_expansion_not_included(self):
         self._card(1, "Общий контакт", self.core)
         self._card(2, "Контакт в Египте", self.utp)  # utp не включён
         decks = build_encounter_decks(self.game, rng=random.Random(1))
-        self.assertIn("general", decks)
-        self.assertNotIn("egypt", decks)
+        self.assertIn(EncounterDeck.GENERAL, decks)
+        self.assertNotIn(EncounterDeck.EGYPT, decks)
 
     def test_empty_decks_omitted(self):
         self._card(1, "Общий контакт", self.core)
         decks = build_encounter_decks(self.game, rng=random.Random(1))
-        self.assertNotIn("america", decks)
+        self.assertNotIn(EncounterDeck.AMERICA, decks)
 
     def test_search_filtered_by_ancient(self):
         ancient = Card.objects.create(
@@ -229,7 +230,7 @@ class BuildEncounterDecksTests(TestCase):
         ktulhu = self._card(1, "Поисковый контакт", self.core, ancient="Ктулху")
         self._card(2, "Поисковый контакт", self.core, ancient="Хастур")
         decks = build_encounter_decks(self.game, rng=random.Random(1))
-        self.assertEqual(decks["search"]["cards"], [ktulhu.id])
+        self.assertEqual(decks[EncounterDeck.SEARCH].cards, [ktulhu.id])
 
     def test_special_filtered_by_ancient(self):
         ancient = Card.objects.create(
@@ -241,14 +242,14 @@ class BuildEncounterDecksTests(TestCase):
         hastur = self._card(1, "Особый контакт", self.core, ancient="Хастур")
         self._card(2, "Особый контакт", self.core, ancient="Ктулху")
         decks = build_encounter_decks(self.game, rng=random.Random(1))
-        self.assertEqual(decks["special"]["cards"], [hastur.id])
+        self.assertEqual(decks[EncounterDeck.SPECIAL].cards, [hastur.id])
 
     def test_deck_shuffled(self):
         ids = [self._card(i, "Общий контакт", self.core).id for i in range(1, 21)]
         decks = build_encounter_decks(self.game, rng=random.Random(42))
-        self.assertEqual(sorted(decks["general"]["cards"]), sorted(ids))
+        self.assertEqual(sorted(decks[EncounterDeck.GENERAL].cards), sorted(ids))
         # Перемешано (с вероятностью ~1 порядок не совпадёт с исходным)
-        self.assertNotEqual(decks["general"]["cards"], ids)
+        self.assertNotEqual(decks[EncounterDeck.GENERAL].cards, ids)
 
     def test_ancient_filtered_decks_constant(self):
         self.assertEqual(
@@ -261,14 +262,14 @@ class BuildEncounterDecksTests(TestCase):
         regular = self._card(1, "Монстр", self.core)
         self._card(2, "Эпический монстр", self.core)
         deck = build_monster_deck(self.game, rng=random.Random(1))
-        self.assertEqual(deck["cards"], [regular.id])
-        self.assertEqual(deck["index"], 0)
+        self.assertEqual(deck.cards, [regular.id])
+        self.assertEqual(deck.index, 0)
 
     def test_monster_deck_excludes_disabled_expansion(self):
         self._card(1, "Монстр", self.core)
         self._card(2, "Монстр", self.utp)  # utp не включён
         deck = build_monster_deck(self.game, rng=random.Random(1))
-        self.assertEqual(len(deck["cards"]), 1)
+        self.assertEqual(len(deck.cards), 1)
 
     def test_monster_deck_filtered_by_ancient(self):
         ancient = Card.objects.create(
@@ -281,7 +282,7 @@ class BuildEncounterDecksTests(TestCase):
         self._card(2, "Монстр", self.core, ancient="Хастур")
         common = self._card(3, "Монстр", self.core, ancient="")
         deck = build_monster_deck(self.game, rng=random.Random(1))
-        self.assertEqual(sorted(deck["cards"]), sorted([own.id, common.id]))
+        self.assertEqual(sorted(deck.cards), sorted([own.id, common.id]))
 
 
 class BuildInitialStateTests(TestCase):
@@ -296,23 +297,22 @@ class BuildInitialStateTests(TestCase):
 
     def test_state_has_world_and_decks(self):
         state = build_initial_state(self.game, [], rng=random.Random(1))
-        self.assertIn("world", state)
-        self.assertIn("encounter_decks", state)
         # Базовая игра: основное поле содержит Аркхэм
-        self.assertIn("Аркхэм", state["world"])
-        self.assertEqual(state["world"]["Аркхэм"]["type"], "city")
+        self.assertIn("Аркхэм", state.world)
+        self.assertEqual(state.world["Аркхэм"].type, "city")
+        self.assertIsInstance(state.encounter_decks, dict)
 
     def test_world_excludes_disabled_expansions(self):
         state = build_initial_state(self.game, [], rng=random.Random(1))
         # Египет (utp) не включён — его локаций нет
-        self.assertNotIn("Александрия", state["world"])
+        self.assertNotIn("Александрия", state.world)
         # Антарктида (mom) не включена
-        self.assertNotIn("Плато Ленг", state["world"])
+        self.assertNotIn("Плато Ленг", state.world)
 
     def test_world_includes_enabled_expansion(self):
         self.game.expansions.add(Expansion.objects.create(code="utp", name="Под пирамидами"))
         state = build_initial_state(self.game, [], rng=random.Random(1))
-        self.assertIn("Александрия", state["world"])
+        self.assertIn("Александрия", state.world)
 
 
 class ResolveEncounterTests(EncounterTestBase):
@@ -339,8 +339,8 @@ class ResolveEncounterTests(EncounterTestBase):
         self._set_deck("america", [c1.id, c2.id])
         res = encounters.resolve_encounter(self.game, self.player.id, "america")
         self.assertEqual(res["card"]["id"], c1.id)
-        deck = self.game.state["encounter_decks"]["america"]
-        self.assertEqual(deck["index"], 1)
+        deck = load_game_state(self.game).encounter_decks[EncounterDeck.AMERICA]
+        self.assertEqual(deck.index, 1)
 
     def test_draw_second_card(self):
         c1 = self._make_contact(9001)

@@ -25,7 +25,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.game.models import Card, Expansion, Game, GameLog, Player
-from apps.game.engine.state import build_initial_state
+from apps.game.engine.state import build_initial_state, save_game_state
+from apps.game.engine.state_models import MythosCardRef
 
 if TYPE_CHECKING:  # только для аннотаций (избегаем циклического импорта)
     from apps.game.engine.actions import ActionPayload
@@ -348,7 +349,7 @@ def set_mythos_config(host, game: Game, config: dict[str, Any]) -> Game:
     return game
 
 
-def build_mythos_deck(game: Game) -> list[dict[str, Any]]:
+def build_mythos_deck(game: Game) -> list[MythosCardRef]:
     """Собирает колоду мифов по конфигурации.
 
     Механика (по правилам):
@@ -373,11 +374,11 @@ def build_mythos_deck(game: Game) -> list[dict[str, Any]]:
     if game.expansions.exists():
         mythos_qs = mythos_qs.filter(expansion__in=game.expansions.all())
 
-    deck: list[dict[str, Any]] = []
+    deck: list[MythosCardRef] = []
     for stage_key in ("stage_1", "stage_2", "stage_3"):
         if stage_key not in required:
             continue
-        stage_cards: list[dict[str, Any]] = []
+        stage_cards: list[MythosCardRef] = []
         for color, need in required[stage_key].items():
             color_cfg = config.get(stage_key, {}).get(color, {})
             for difficulty in MYTHOS_DIFFICULTIES:
@@ -398,13 +399,13 @@ def build_mythos_deck(game: Game) -> list[dict[str, Any]]:
                 chosen = random.sample(pool, count)
                 for card in chosen:
                     stage_cards.append(
-                        {
-                            "card_id": card.id,
-                            "name": card.name,
-                            "color": color,
-                            "difficulty": difficulty,
-                            "stage": stage_key,
-                        }
+                        MythosCardRef(
+                            card_id=card.id,
+                            name=card.name,
+                            color=color,
+                            difficulty=difficulty,
+                            stage=stage_key,
+                        )
                     )
         random.shuffle(stage_cards)  # перемешиваем внутри этапа
         deck.extend(stage_cards)
@@ -464,7 +465,7 @@ def start_game(host, game: Game) -> Game:
     game.started_at = timezone.now()
     game.current_round = 1
     game.current_phase = "action"
-    game.state = build_initial_state(game, mythos_deck)
+    save_game_state(game, build_initial_state(game, mythos_deck))
     game.save()
     log(game, "Игра началась")
     broadcast_game_update(game, {"action": "game_started"})
