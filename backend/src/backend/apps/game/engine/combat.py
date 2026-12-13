@@ -183,6 +183,7 @@ def fight_monster(
     inv = _inv(game, player_id)
     if not any(m.token_id == token_id for m in _monsters(game)):
         result.monster_defeated = True
+        _finalize_ambush(game, token_id)
         _save_inv(game, player_id, inv)
         return result
     monster = _find_monster(game, token_id)
@@ -218,6 +219,7 @@ def fight_monster(
         if inv.sanity <= 0:
             inv.defeated = True
             result.investigator_defeated = True
+            _finalize_ambush(game, token_id)
             _save_inv(game, player_id, inv)
             return result
 
@@ -268,6 +270,7 @@ def fight_monster(
         _remove_monster(game, token_id)
     else:
         _update_monster(game, monster)
+    _finalize_ambush(game, token_id)
 
     _save_inv(game, player_id, inv)
     return result
@@ -307,6 +310,7 @@ def resume_after_reaction(
         if inv.sanity <= 0:
             inv.defeated = True
             result.investigator_defeated = True
+            _finalize_ambush(game, token_id)
             _save_inv(game, player_id, inv)
             return result
         # После ужаса — проверка ущерба (если у монстра есть damage)
@@ -331,6 +335,7 @@ def resume_after_reaction(
         _remove_monster(game, token_id)
     else:
         _update_monster(game, monster)
+    _finalize_ambush(game, token_id)
 
     _save_inv(game, player_id, inv)
     return result
@@ -369,6 +374,7 @@ def _continue_damage_phase(
         _remove_monster(game, monster.token_id)
     else:
         _update_monster(game, monster)
+    _finalize_ambush(game, monster.token_id)
 
     _save_inv(game, player_id, inv)
     return result
@@ -386,6 +392,19 @@ def _update_monster(game: Game, monster: Monster) -> None:
 def _remove_monster(game: Game, token_id: int) -> None:
     monsters = [m for m in _monsters(game) if m.token_id != token_id]
     _save_monsters(game, monsters)
+
+
+def _finalize_ambush(game: Game, token_id: int) -> None:
+    """Сбрасывает монстра, напавшего из засады, по окончании боя.
+
+    По правилу «Засада» такой монстр не остаётся на поле, даже если
+    сыщик его не победил (см. `Monster.ambush`, `effects._op_ambush`).
+    Вызывается на всех путях ЗАВЕРШЕНИЯ боевого контакта (кроме паузы
+    на реакцию — там контакт ещё не закончен).
+    """
+    monsters = _monsters(game)
+    if any(m.token_id == token_id and m.ambush for m in monsters):
+        _save_monsters(game, [m for m in monsters if m.token_id != token_id])
 
 
 # ---------------------------------------------------------------------------

@@ -319,6 +319,9 @@ class Monster(BaseModel):
     damage: MonsterCheck | None = None
     epic: bool = False
     abilities: list[Any] = Field(default_factory=list)
+    # Монстр напал из засады (op=ambush): в обычном бою он НЕ остаётся
+    # на поле — сбрасывается по окончании боевого контакта (см. combat).
+    ambush: bool = False
 
 
 class Gate(BaseModel):

@@ -33,7 +33,9 @@ from apps.game.engine.state_models import MonsterCheck, OptionalCost
 from apps.game.engine.triggers import EffectTrigger
 
 # Кто цель шага: сам сыщик, другой, активный (или явный player_id).
-Target = Literal["self", "other", "active"] | int
+# Допускается ссылка `$ctx.x` / `$choice.x` (например, ближайший сыщик,
+# найденный шагом `nearest_location` с `store_player_as`).
+Target = Literal["self", "other", "active"] | int | str
 # Число/идентификатор или ссылка "$ctx.x" / "$choice.x" из разметки.
 Ref = int | str
 
@@ -177,6 +179,17 @@ class RoundAtLeastCondition(ConditionBase):
     amount: int
 
 
+class CtxSetCondition(ConditionBase):
+    """В контексте шага есть непустое значение поля (type=ctx_set).
+
+    Нужно для «мягких» шагов: например, `nearest_location` может ничего
+    не найти (`store_player_as` пуст) — тогда зависимые шаги пропускаем.
+    """
+
+    type: Literal["ctx_set"] = "ctx_set"
+    field: str
+
+
 # Условие — union по полю type (см. effects.evaluate_condition).
 CONDITION_MODELS = (
     AllCondition,
@@ -197,6 +210,7 @@ CONDITION_MODELS = (
     MonstersInLocationCondition,
     DoomAtMostCondition,
     RoundAtLeastCondition,
+    CtxSetCondition,
 )
 Condition = Annotated[
     Union[CONDITION_MODELS],
@@ -391,6 +405,9 @@ class SpawnMonsterStep(StepBase):
     location: str | None = None
     count: int = 1
     card_id: int | None = None
+    # Версионируемая разметка ссылается на карту по `external_id`
+    # (id БД зависит от окружения); `card_id` оставлен для тестов.
+    card_external_id: int | None = None
     name: str = ""
     toughness: int = 1
     epic: bool = False
@@ -416,7 +433,12 @@ class MoveMonsterStep(StepBase):
 
 
 class NearestLocationStep(StepBase):
-    """Ближайшая локация с объектом (op=nearest_location)."""
+    """Ближайшая локация с объектом (op=nearest_location).
+
+    `store_player_as` — для `target_kind="investigator"`: положить в
+    контекст id сыщика из найденной локации (если сыщиков несколько —
+    с наименьшим player_id, детерминированно).
+    """
 
     op: Literal["nearest_location"] = "nearest_location"
     target_kind: Literal[
@@ -425,14 +447,66 @@ class NearestLocationStep(StepBase):
     from_location: str | None = Field(default=None, alias="from")
     exclude: str | None = None
     store_as: str = "nearest_location"
+    store_player_as: str | None = None
+
+
+class MoveTowardStep(StepBase):
+    """Приблизить сыщика/монстра к цели на N локаций (op=move_toward).
+
+    Идёт по кратчайшему пути (BFS) к целевой локации/существу не более
+    чем на `distance` шагов (может дойти до цели).
+
+    Параметры:
+        target_kind      — что двигаем: investigator | monster;
+        player_id?       — сыщик (по умолчанию ctx.player_id);
+        token_id?        — монстр (по умолчанию ctx.monster_token_id);
+        toward_player_id? / toward_token_id? / toward_location? — цель;
+        distance?        — сколько локаций пройти (по умолчанию 1).
+    """
+
+    op: Literal["move_toward"] = "move_toward"
+    target_kind: Literal["investigator", "monster"] = "monster"
+    player_id: Ref | None = None
+    token_id: Ref | None = None
+    toward_player_id: Ref | None = None
+    toward_token_id: Ref | None = None
+    toward_location: str | None = None
+    distance: int = 1
+
+
+class AmbushStep(StepBase):
+    """Монстр нападает из засады на сыщика (op=ambush).
+
+    Монстр НЕ выкладывается на поле по обычным правилам: он создаётся
+    «для боя» и сбрасывается по окончании боевого контакта, даже если не
+    побеждён (Monster.ambush).
+
+    Параметры:
+        card_external_id? — named-монстр по `external_id` карты;
+        card_id?          — id карты в БД (тесты);
+        name?             — имя монстра без карты;
+        player_id?        — сыщик-цель (по умолчанию ctx.player_id).
+    """
+
+    op: Literal["ambush"] = "ambush"
+    card_external_id: int | None = None
+    card_id: int | None = None
+    name: str = ""
+    player_id: Ref | None = None
 
 
 class OpenGateStep(StepBase):
-    """Открыть врата (op=open_gate)."""
+    """Открыть врата (op=open_gate).
+
+    `location` не указана — врата открываются в локации контекста; если
+    `random_location` — в случайной локации без врат (по правилу жетон
+    врат определяет локацию).
+    """
 
     op: Literal["open_gate"] = "open_gate"
     location: str | None = None
     symbol: int | str | None = None
+    random_location: bool = False
 
 
 class StartCombatStep(StepBase):
@@ -546,9 +620,11 @@ STEP_MODELS = (
     SpawnMonsterStep,
     HealMonsterStep,
     MoveMonsterStep,
+    MoveTowardStep,
     NearestLocationStep,
     OpenGateStep,
     StartCombatStep,
+    AmbushStep,
     ModifyDoomStep,
     PlaceClueStep,
     DiscardClueStep,

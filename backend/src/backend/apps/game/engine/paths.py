@@ -83,3 +83,40 @@ def are_neighbors(a: str, b: str) -> bool:
 def local_neighbors(location_id: str) -> list[str]:
     """Локации, связанные местным путём (перемещение без действия)."""
     return [e["to"] for e in neighbors(location_id) if e["type"] == PATH_LOCAL]
+
+
+def shortest_path(a: str, b: str) -> list[str] | None:
+    """Кратчайший путь между локациями (BFS по графу), включая обе.
+
+    Нужен для эффектов вида «передвиньте на N локаций в сторону …»:
+    берём маршрут `a → b` и идём по нему на нужное число шагов.
+
+    Параметры:
+        a — стартовая локация (id);
+        b — целевая локация (id).
+
+    Возвращает список id от `a` до `b` (для `a == b` — `[a]`) или
+    None, если пути нет / локации нет в графе.
+    """
+    if a == b:
+        return [a]
+    graph = build_graph()
+    prev: dict[str, str] = {}
+    visited = {a}
+    queue = [a]
+    while queue:
+        loc = queue.pop(0)
+        for edge in graph.get(loc, []):
+            nxt = edge["to"]
+            if nxt in visited:
+                continue
+            visited.add(nxt)
+            prev[nxt] = loc
+            if nxt == b:
+                path = [b]
+                while path[-1] != a:
+                    path.append(prev[path[-1]])
+                path.reverse()
+                return path
+            queue.append(nxt)
+    return None

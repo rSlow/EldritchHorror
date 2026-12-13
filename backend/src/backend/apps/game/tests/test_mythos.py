@@ -6,7 +6,7 @@ import random
 
 from django.test import TestCase
 
-from apps.game.engine import mythos
+from apps.game.engine import mythos, reactions
 from apps.game.engine.results import (
     DoomResult,
     GateResult,
@@ -594,3 +594,97 @@ class ReckoningMarkupTests(MythosTestBase):
         rng.randint = lambda a, b: 2
         mythos.resolve_mythos(self.game, rng=rng)
         self.assertEqual(self.state()["doom"], before + 1)
+
+    def make_ext_card(
+        self, external_id, name, card_type="Монстр", toughness="2"
+    ):
+        """Создаёт карту-монстра с нужным external_id (для spawn/ambush)."""
+        return Card.objects.create(
+            external_id=external_id, name=name, card_type=card_type,
+            data={"meta": {"Стойкость": toughness}}, effect={},
+        )
+
+    def _resolve_rec(self, rng=None):
+        """Разыгрывает карту Мифа только с символом Расплаты."""
+        self.make_mythos_card("Событие", symbols=["rec"])
+        mythos.resolve_mythos(self.game, rng=rng or random.Random(1))
+
+    def test_3611_hound_moves_to_victim_and_combats(self):
+        card = self.make_card("Пёс Тиндалоса", "Монстр", self._load_effect(3611))
+        self._monster(card, location="london")
+        self._resolve_rec()
+        self.assertEqual(self.state()["monsters"][0]["location_id"], "arkham")
+        pending = reactions.get_pending(self.game)
+        self.assertIsNotNone(pending)
+        self.assertEqual(pending.kind, "combat")
+        self.assertEqual(pending.player_id, self.player.id)
+
+    def test_3614_migo_moves_to_clue_and_discards_it(self):
+        card = self.make_card("Ми-го", "Монстр", self._load_effect(3614))
+        self._monster(card, location="london")
+        self.state()["clues_on_board"] = [{"location_id": "arkham"}]
+        self.game.save(update_fields=["state"])
+        self._resolve_rec()
+        self.assertEqual(self.state()["monsters"][0]["location_id"], "arkham")
+        self.assertEqual(self.state()["clues_on_board"], [])
+
+    def test_3617_serpent_people_moves_victim(self):
+        card = self.make_card(
+            "Змеиный народ", "Монстр", self._load_effect(3617))
+        self._monster(card, location="rome")
+        rng = random.Random(1)
+        rng.randint = lambda a, b: 1
+        self._resolve_rec(rng)
+        inv = self.state()["investigators"][str(self.player.id)]
+        self.assertEqual(inv["location_id"], "london")
+
+    def test_3627_warlock_curses_victim(self):
+        card = self.make_card("Колдун", "Монстр", self._load_effect(3627))
+        self._monster(card, location="london")
+        rng = random.Random(1)
+        rng.randint = lambda a, b: 1
+        self._resolve_rec(rng)
+        inv = self.state()["investigators"][str(self.player.id)]
+        names = [c.get("name") for c in inv["inventory"]["conditions"]]
+        self.assertIn("Проклятие", names)
+
+    def test_3903_cthylla_deep_one_ambush(self):
+        self.make_ext_card(3606, "Глубоководный")
+        card = self.make_card(
+            "Ктилла", "Эпический монстр", self._load_effect(3903))
+        self._monster(card, location="london")
+        self._resolve_rec()
+        monsters = self.state()["monsters"]
+        self.assertEqual(len(monsters), 2)
+        ambusher = monsters[1]
+        self.assertEqual(ambusher["name"], "Глубоководный")
+        self.assertTrue(ambusher["ambush"])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "combat")
+        self.assertEqual(pending.monster_token_id, ambusher["token_id"])
+
+    def test_3905_dunwich_horror_low_roll_opens_gate(self):
+        card = self.make_card(
+            "Данвичский ужас", "Эпический монстр", self._load_effect(3905))
+        self._monster(card)
+        rng = random.Random(1)
+        rng.randint = lambda a, b: 1
+        self._resolve_rec(rng)
+        self.assertEqual(len(self.state()["gates"]), 1)
+
+    def test_3907_nug_spawns_ghoul(self):
+        self.make_ext_card(3608, "Упырь", toughness="1")
+        card = self.make_card("Нуг", "Эпический монстр", self._load_effect(3907))
+        self._monster(card)
+        self._resolve_rec()
+        names = [m["name"] for m in self.state()["monsters"]]
+        self.assertIn("Упырь", names)
+
+    def test_3622_zombie_spawns_horde_and_discards_self(self):
+        self.make_ext_card(
+            3904, "Орда зомби", card_type="Эпический монстр", toughness="5")
+        card = self.make_card("Зомби", "Монстр", self._load_effect(3622))
+        self._monster(card)
+        self._resolve_rec()
+        names = [m["name"] for m in self.state()["monsters"]]
+        self.assertEqual(names, ["Орда зомби"])

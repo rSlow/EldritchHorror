@@ -356,15 +356,32 @@ class EffectContext(BaseModel):
 |-------------------|---------------------------------------------|-------------------------------------|
 | `damage_monster`  | `token_id?` (или из ctx), `amount`          | Урон монстру (работает и для эпических) |
 | `remove_monster`  | `token_id?`                                 | Убрать монстра эффектом (эпического нельзя) |
-| `spawn_monster`   | `location`, `name?`, `count?`               | Выложить монстра(ов)                |
+| `spawn_monster`   | `location`, `card_external_id?`/`card_id?`, `name?`, `count?` | Выложить монстра(ов); карта по `external_id` — версионируемая разметка |
 | `heal_monster`    | `token_id?`, `amount?`, `full?`             | Восстановить здоровье монстра (снять раны; `full` — полностью) |
 | `move_monster`    | `token_id?`, `to_location`                  | Переместить монстра                 |
-| `nearest_location`| `target_kind`, `from?`, `exclude?`, `store_as?` | Ближайшая локация с объектом (BFS): investigator/monster/clue/gate/expedition; результат в поле `ctx` с именем `store_as` |
-| `open_gate`       | `location?`, `symbol?`                      | Открыть врата (с монстром)          |
+| `move_toward`     | `target_kind`, `player_id?`/`token_id?`, `toward_player_id?`/`toward_token_id?`/`toward_location?`, `distance?` | Двинуть сыщика/монстра на N локаций к цели по кратчайшему пути (BFS) |
+| `nearest_location`| `target_kind`, `from?`, `exclude?`, `store_as?`, `store_player_as?` | Ближайшая локация с объектом (BFS): investigator/monster/clue/gate/expedition; результат в поле `ctx` с именем `store_as`; `store_player_as` — id сыщика из найденной локации (наименьший player_id) |
+| `open_gate`       | `location?`, `symbol?`, `random_location?`  | Открыть врата (с монстром); `random_location` — в случайной локации без врат |
 | `start_combat`    | `token_id?`, `player_id?`                   | Немедленный бой (pending kind=combat) |
+| `ambush`          | `card_external_id?`/`card_id?`, `name?`, `player_id?` | Монстр нападает из засады: бой сразу, монстр сбрасывается после контакта |
 | `modify_doom`     | `amount`                                    | Сдвинуть безысходность              |
 | `place_clue`      | `location`, `count?`                        | Выложить улику(и) на поле           |
 | `discard_clue`    | `location?`                                 | Сбросить улику с поля               |
+
+**Засада (`ambush`).** По правилу «Засада» нападающий монстр НЕ
+выкладывается на поле обычным образом: его `on_spawn` не разыгрывается,
+бой начинается сразу (`pending kind=combat`), а по окончании боевого
+контакта монстр сбрасывается, даже если не побеждён (`Monster.ambush`,
+сброс — в `combat._finalize_ambush`). Монстр берётся по карте
+(`card_external_id`) или вслепую из колоды обычных монстров. Если в
+партии уже есть ожидающий выбор (`pending_choice`), вторая засада не
+ставится: монстр не создаётся (один pending на партию — см. backlog).
+
+**Случайная локация (`random_location`).** По правилам локацию определяет
+жетон улики из банка (если жетонов нет — выбирает ведущий). Банк жетонов
+улик/врат пока не смоделирован, поэтому `random_location` — упрощение:
+равномерно случайная локация без врат (`mythos._open_random_gate`).
+Точное правило — в `docs/backlog.md`.
 
 ### Служебные
 
@@ -403,10 +420,15 @@ class EffectContext(BaseModel):
 {"type": "monsters_in_location", "location?": "Аркхэм"}
 {"type": "doom_at_most", "amount": 5}
 {"type": "round_at_least", "amount": 3}
+{"type": "ctx_set", "field": "victim"}  // в контексте есть непустое поле
 {"type": "all", "of": [ ... ]}   // И
 {"type": "any", "of": [ ... ]}   // ИЛИ
 {"type": "not", "of": { ... }}   // НЕ
 ```
+
+`target` в шагах/условиях — `self` / `other` / `active`, явный `player_id`
+или ссылка `$ctx.x` / `$choice.x` (например, `"$ctx.victim"` — ближайший
+сыщик, найденный `nearest_location` с `store_player_as`).
 
 ## Примеры разметки
 

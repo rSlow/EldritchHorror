@@ -767,6 +767,13 @@ class NewConditionTests(EffectsTestBase):
         effects.apply_effect(self.game, eff, {"player_id": 1})
         self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
+    def test_ctx_set(self):
+        cond = {"type": "ctx_set", "field": "found"}
+        self.assertFalse(
+            effects.evaluate_condition(self.game, cond, {"player_id": 1}))
+        self.assertTrue(effects.evaluate_condition(
+            self.game, cond, {"player_id": 1, "found": "arkham"}))
+
 
 class GrantActionTests(EffectsTestBase):
     """op=grant_action — заглушка (Этап 3), не падает и помечает deferred."""
@@ -841,6 +848,149 @@ class NearestLocationTests(EffectsTestBase):
         eff = {"steps": [{"op": "nearest_location", "target_kind": "bogus"}]}
         with self.assertRaises(effects.EffectError):
             effects.apply_effect(self.game, eff, {"player_id": 1})
+
+
+class NearestVictimTests(EffectsTestBase):
+    """nearest_location: store_player_as и цель-ссылка $ctx.victim."""
+
+    def test_store_player_as(self):
+        eff = {"steps": [{
+            "op": "nearest_location", "target_kind": "investigator",
+            "from": "arkham", "store_player_as": "victim",
+        }]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0].player_id, 1)
+
+    def test_target_by_ctx_reference(self):
+        eff = {"steps": [
+            {"op": "nearest_location", "target_kind": "investigator",
+             "from": "london", "store_player_as": "victim"},
+            {"op": "gain_condition", "code": "curse",
+             "target": "$ctx.victim"},
+        ]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        names = [c.get("name") for c in self.inv(2)["inventory"]["conditions"]]
+        self.assertIn("Проклятие", names)
+        self.assertEqual(self.inv(1)["inventory"]["conditions"], [])
+
+
+class MoveTowardTests(EffectsTestBase):
+    """op=move_toward — движение по кратчайшему пути к цели."""
+
+    def _add_monster(self, token_id, location):
+        self.game.state["monsters"].append({
+            "token_id": token_id, "name": "Гуль", "location_id": location,
+            "toughness": 2, "current_health": 0,
+            "horror": None, "damage": None, "epic": False, "abilities": [],
+        })
+        self.game.save(update_fields=["state"])
+
+    def test_monster_moves_one_step_toward_player(self):
+        self._add_monster(7, "rome")
+        eff = {"steps": [{
+            "op": "move_toward", "target_kind": "monster",
+            "token_id": 7, "toward_player_id": 1, "distance": 1,
+        }]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(
+            self.game.state["monsters"][0]["location_id"], "london")
+        self.assertTrue(res["log"][0].moved)
+
+    def test_monster_moves_two_steps(self):
+        self._add_monster(7, "pyramids")
+        eff = {"steps": [{
+            "op": "move_toward", "target_kind": "monster",
+            "token_id": 7, "toward_player_id": 1, "distance": 2,
+        }]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(
+            self.game.state["monsters"][0]["location_id"], "london")
+
+    def test_investigator_moves_toward_monster(self):
+        self._add_monster(7, "rome")
+        eff = {"steps": [{
+            "op": "move_toward", "target_kind": "investigator",
+            "player_id": 2, "toward_token_id": 7, "distance": 1,
+        }]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(2)["location_id"], "rome")
+
+    def test_without_target_does_nothing(self):
+        self._add_monster(7, "rome")
+        eff = {"steps": [{
+            "op": "move_toward", "target_kind": "monster",
+            "token_id": 7, "distance": 1,
+        }]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertFalse(res["log"][0].moved)
+        self.assertEqual(
+            self.game.state["monsters"][0]["location_id"], "rome")
+
+    def test_missing_monster_raises(self):
+        eff = {"steps": [{
+            "op": "move_toward", "target_kind": "monster", "token_id": 99,
+        }]}
+        with self.assertRaises(effects.EffectError):
+            effects.apply_effect(self.game, eff, {"player_id": 1})
+
+
+class AmbushTests(EffectsTestBase):
+    """op=ambush — монстр нападает из засады (бой без выкладывания)."""
+
+    def _monster_card(self, external_id, name="Глубоководный"):
+        return Card.objects.create(
+            external_id=external_id, name=name, card_type="Монстр",
+            data={"meta": {"Стойкость": "2"}}, effect={})
+
+    def test_ambush_by_external_id(self):
+        self._monster_card(3606)
+        eff = {"steps": [{
+            "op": "ambush", "card_external_id": 3606, "player_id": 1,
+        }]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        pending = reactions.get_pending(self.game)
+        self.assertIsNotNone(pending)
+        self.assertEqual(pending.kind, "combat")
+        self.assertEqual(pending.player_id, 1)
+        monster = self.game.state["monsters"][0]
+        self.assertEqual(monster["name"], "Глубоководный")
+        self.assertTrue(monster["ambush"])
+        self.assertEqual(monster["location_id"], "arkham")
+        self.assertEqual(res["log"][0].op, "ambush")
+
+    def test_ambush_without_card_draws_blind(self):
+        eff = {"steps": [{"op": "ambush", "player_id": 2}]}
+        effects.apply_effect(self.game, eff, {"player_id": 2})
+        monster = self.game.state["monsters"][0]
+        self.assertTrue(monster["ambush"])
+        self.assertEqual(monster["location_id"], "london")
+
+    def test_ambush_blind_draw_advances_deck(self):
+        cards = [
+            Card.objects.create(
+                external_id=3610 + i, name=f"Монстр {i}",
+                card_type="Монстр", data={"meta": {"Стойкость": "2"}},
+                effect={})
+            for i in range(2)
+        ]
+        self.game.state["monster_deck"] = {
+            "cards": [c.id for c in cards], "index": 0}
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "ambush", "player_id": 1}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.game.state["monster_deck"]["index"], 1)
+        self.assertEqual(
+            self.game.state["monsters"][0]["card_id"], cards[0].id)
+
+    def test_ambush_skipped_when_pending_exists(self):
+        pending = reactions.build_combat_pending(
+            self.game, player_id=1, monster_token_id=99)
+        eff = {"steps": [{
+            "op": "ambush", "card_external_id": 3606, "player_id": 1,
+        }]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.game.state["monsters"], [])
+        self.assertEqual(res["log"][0].pending_id, pending.id)
 
 
 class RollDieBoundTests(EffectsTestBase):

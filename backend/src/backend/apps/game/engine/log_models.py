@@ -238,6 +238,19 @@ class MoveMonsterLog(LogEntryBase):
     to_location: str = Field(alias="to")
 
 
+class MoveTowardLog(LogEntryBase):
+    """op=move_toward: приближение сыщика/монстра к цели."""
+
+    op: Literal["move_toward"] = "move_toward"
+    target_kind: str = "monster"
+    player_id: int | None = None
+    token_id: int | None = None
+    from_location: str = Field(default="", alias="from")
+    to_location: str = Field(default="", alias="to")
+    distance: int = 0
+    moved: bool = False
+
+
 class NearestLocationLog(LogEntryBase):
     """op=nearest_location: поиск ближайшей локации."""
 
@@ -245,6 +258,7 @@ class NearestLocationLog(LogEntryBase):
     target_kind: str
     location: str | None = None
     found: bool = False
+    player_id: int | None = None
 
 
 class OpenGateLog(LogEntryBase):
@@ -264,6 +278,18 @@ class StartCombatLog(LogEntryBase):
     token_id: int | None = None
     player_id: int | None = None
     deferred: bool = True
+    pending_id: str | None = None
+
+
+class AmbushLog(LogEntryBase):
+    """op=ambush: монстр напал из засады на сыщика."""
+
+    op: Literal["ambush"] = "ambush"
+    player_id: int
+    token_id: int | None = None
+    card_id: int | None = None
+    name: str = ""
+    location: str = ""
     pending_id: str | None = None
 
 
@@ -368,9 +394,11 @@ LOG_MODELS = (
     SpawnMonsterLog,
     HealMonsterLog,
     MoveMonsterLog,
+    MoveTowardLog,
     NearestLocationLog,
     OpenGateLog,
     StartCombatLog,
+    AmbushLog,
     ModifyDoomLog,
     PlaceClueLog,
     DiscardClueLog,

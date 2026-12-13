@@ -70,6 +70,22 @@ class ServiceFightTests(CombatTestBase):
         self.assertIsNone(reactions.get_pending(self.game))
 
 
+class AmbushCombatTests(CombatTestBase):
+    """Засада (Monster.ambush): сброс монстра после боевого контакта."""
+
+    def test_ambusher_discarded_even_if_not_defeated(self):
+        self.add_monster(
+            token_id=7, horror=None, damage=None, toughness=99, ambush=True)
+        res = combat.fight_monster(self.game, self.players[0].id, 7)
+        self.assertFalse(res.monster_defeated)
+        self.assertEqual(self.game.state["monsters"], [])
+
+    def test_regular_monster_stays_after_fight(self):
+        self.add_monster(token_id=7, horror=None, damage=None, toughness=99)
+        combat.fight_monster(self.game, self.players[0].id, 7)
+        self.assertEqual(len(self.game.state["monsters"]), 1)
+
+
 class OrderTests(CombatTestBase):
     def test_normal_before_epic(self):
         self.add_monster(token_id=1, epic=True)

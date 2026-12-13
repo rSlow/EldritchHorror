@@ -70,9 +70,11 @@ OPS = (
     "spawn_monster",
     "heal_monster",
     "move_monster",
+    "move_toward",
     "nearest_location",
     "open_gate",
     "start_combat",
+    "ambush",
     "modify_doom",
     "place_clue",
     "discard_clue",
@@ -266,12 +268,18 @@ def _target_player_id(step: Any, ctx: EffectContext) -> int:
     """Определяет player_id цели шага/условия по полю target.
 
     Принимает модель (StepBase/ConditionBase) или dict (совместимость).
+    `target` может быть ссылкой `$ctx.x` / `$choice.x` (например,
+    ближайший сыщик, найденный `nearest_location`).
     """
     target = (
         step.get("target", "self")
         if isinstance(step, dict)
         else getattr(step, "target", "self")
     )
+    if isinstance(target, str) and target.startswith("$"):
+        target = _resolve(target, ctx)
+        if target is None:
+            raise EffectError("Ссылка цели не разрешилась")
     if target == "self":
         pid = ctx.player_id
     elif target == "other":
@@ -746,6 +754,8 @@ def _op_spawn_monster(
     card = None
     if card_id is not None:
         card = Card.objects.filter(id=card_id).first()
+    elif step.card_external_id is not None:
+        card = Card.objects.filter(external_id=step.card_external_id).first()
 
     if card is not None:
         meta = (card.data or {}).get("meta", {}) or {}
@@ -935,8 +945,20 @@ def _op_nearest_location(
                     queue.append(nxt)
 
     setattr(ctx, store_as, found)
+    victim: int | None = None
+    if step.store_player_as:
+        if found and kind == "investigator":
+            here = [
+                int(pid)
+                for pid, inv in state.investigators.items()
+                if inv.location_id == found and not inv.defeated
+            ]
+            victim = min(here) if here else None
+        setattr(ctx, step.store_player_as, victim)
     return log_models.NearestLocationLog(
-        target_kind=kind, location=found, found=found is not None)
+        target_kind=kind, location=found, found=found is not None,
+        player_id=victim,
+    )
 
 
 def _op_open_gate(
@@ -945,13 +967,22 @@ def _op_open_gate(
     """Открывает врата в локации (с монстром, по правилам).
 
     Параметры:
-        location? — локация (по умолчанию ctx.location);
-        symbol?   — знак врат (по умолчанию текущее знамение).
+        location?        — локация (по умолчанию ctx.location);
+        symbol?          — знак врат (по умолчанию текущее знамение);
+        random_location? — открыть в случайной локации без врат
+                           (когда локация не указана на карте).
     """
     from apps.game.engine import mythos
 
+    explicit = _resolve(step.location, ctx)
+    if step.random_location and not explicit:
+        res = mythos._open_random_gate(game, rng=ctx.rng)
+        if res is None:
+            return log_models.OpenGateLog(
+                location_id="", doom=_state(game).doom)
+        return log_models.OpenGateLog(**res.model_dump())
     location = resolve_location_id(
-        _state(game).world, _resolve(step.location, ctx) or ctx.location
+        _state(game).world, explicit or ctx.location
     )
     if not location:
         raise EffectError("Не указана локация для врат")
@@ -1001,6 +1032,214 @@ def _op_start_combat(
         token_id=int(token_id),
         player_id=int(pid),
         pending_id=pending.id,
+    )
+
+
+def _op_move_toward(
+    game, step: effect_models.MoveTowardStep, ctx: EffectContext
+):
+    """Приближает сыщика или монстра к цели на N локаций.
+
+    Цель задаётся одной из ссылок: `toward_player_id` (локация сыщика),
+    `toward_token_id` (локация монстра) или `toward_location`. Идём по
+    кратчайшему пути (BFS, `paths.shortest_path`) не более `distance`
+    шагов; если цель недостижима/не найдена — шаг ничего не делает
+    (в логе `moved=False`), чтобы «ближайший сыщик» мог отсутствовать.
+
+    Параметры:
+        target_kind      — investigator | monster (кого двигаем);
+        player_id?       — сыщик (по умолчанию ctx.player_id);
+        token_id?        — монстр (по умолчанию ctx.monster_token_id);
+        toward_*         — цель (сыщик / монстр / локация);
+        distance?        — сколько локаций пройти (по умолчанию 1).
+    """
+    from apps.game.engine import paths
+
+    state = _state(game)
+    kind = step.target_kind
+    distance = max(0, int(step.distance))
+
+    # 1. Что двигаем: сыщика или монстра — и откуда
+    pid: int | None = None
+    token_id: int | None = None
+    from_location = ""
+    if kind == "investigator":
+        raw_pid = _resolve(step.player_id, ctx)
+        if raw_pid is None:
+            raw_pid = ctx.player_id
+        if raw_pid is None:
+            raise EffectError("Не указан сыщик для перемещения")
+        pid = int(raw_pid)
+        from_location = _inv(game, pid).location_id
+    else:
+        raw_token = _resolve(step.token_id, ctx)
+        if raw_token is None:
+            raw_token = ctx.monster_token_id
+        if raw_token is None:
+            raise EffectError("Не указан монстр для перемещения")
+        token_id = int(raw_token)
+        for m in state.monsters:
+            if m.token_id == token_id:
+                from_location = m.location_id
+                break
+        if not from_location:
+            raise EffectError("Монстр не найден на поле")
+
+    # 2. Куда: локация цели
+    toward = _resolve(step.toward_location, ctx)
+    toward_location = (
+        resolve_location_id(state.world, toward) if toward else ""
+    )
+    if not toward_location:
+        raw_toward_pid = _resolve(step.toward_player_id, ctx)
+        if raw_toward_pid is not None:
+            from apps.game.engine.state import get_investigator
+
+            other = get_investigator(game, int(raw_toward_pid))
+            toward_location = other.location_id if other else ""
+    if not toward_location:
+        raw_toward_token = _resolve(step.toward_token_id, ctx)
+        if raw_toward_token is not None:
+            for m in state.monsters:
+                if m.token_id == int(raw_toward_token):
+                    toward_location = m.location_id
+                    break
+
+    # 3. Идём по кратчайшему пути
+    to_location = from_location
+    if toward_location and distance > 0:
+        path = paths.shortest_path(from_location, toward_location)
+        if path:
+            to_location = path[min(distance, len(path) - 1)]
+    moved = to_location != from_location
+
+    if moved:
+        if kind == "investigator":
+            inv = _inv(game, int(pid))
+            inv.location_id = to_location
+            _save_inv(game, int(pid), inv)
+        else:
+            monsters = list(state.monsters)
+            for m in monsters:
+                if m.token_id == token_id:
+                    m.location_id = to_location
+                    break
+            state.monsters = monsters
+            _save_state(game, state)
+
+    return log_models.MoveTowardLog(
+        target_kind=kind,
+        player_id=pid,
+        token_id=token_id,
+        from_location=from_location,
+        to_location=to_location,
+        distance=distance,
+        moved=moved,
+    )
+
+
+def _op_ambush(
+    game, step: effect_models.AmbushStep, ctx: EffectContext
+):
+    """Монстр нападает из засады на сыщика (немедленный бой).
+
+    По правилу «Засада» монстр НЕ выкладывается на поле обычным образом:
+    он создаётся для боя, его `on_spawn` не разыгрывается, а по окончании
+    боевого контакта он сбрасывается, даже если не побеждён (`ambush=True`,
+    см. `combat._finalize_ambush`).
+
+    Монстр берётся по `card_external_id`/`card_id` карты; без карты —
+    вслепую из колоды обычных монстров (`mythos._make_monster`).
+
+    Ставит `pending_choice` (kind="combat") для сыщика-цели.
+    """
+    from apps.game.engine import mythos, reactions
+    from apps.game.engine.state import (
+        get_investigator,
+        monster_checks,
+        parse_toughness,
+    )
+
+    raw_pid = _resolve(step.player_id, ctx)
+    if raw_pid is None:
+        raw_pid = ctx.player_id
+    if raw_pid is None:
+        raise EffectError("Не указан сыщик для засады")
+    victim_id = int(raw_pid)
+    inv = get_investigator(game, victim_id)
+    if inv is None:
+        raise EffectError("Сыщик не найден в партии")
+    location = inv.location_id
+
+    # Один pending на партию: если уже ждём ответа (напр. вторая засада в
+    # той же Расплате), монстра не создаём — иначе он останется на поле
+    # без боя. Пишем лог и выходим.
+    existing = reactions.get_pending(game)
+    if existing is not None:
+        return log_models.AmbushLog(
+            player_id=victim_id, token_id=None, name=step.name,
+            location=location, pending_id=existing.id,
+        )
+
+    state = _state(game)
+    monsters = list(state.monsters)
+    token_id = max([m.token_id for m in monsters], default=0) + 1
+
+    card = None
+    if step.card_id is not None:
+        card = Card.objects.filter(id=step.card_id).first()
+    elif step.card_external_id is not None:
+        card = Card.objects.filter(external_id=step.card_external_id).first()
+
+    if card is not None:
+        meta = (card.data or {}).get("meta", {}) or {}
+        horror, damage = monster_checks(card)
+        monster = Monster(
+            token_id=token_id,
+            card_id=card.id,
+            name=card.name,
+            location_id=location,
+            toughness=parse_toughness(meta.get("Стойкость", "1"), game),
+            horror=horror,
+            damage=damage,
+            epic=card.card_type == "Эпический монстр",
+            ambush=True,
+        )
+    elif step.name:
+        monster = Monster(
+            token_id=token_id, name=step.name, location_id=location,
+            ambush=True,
+        )
+    else:
+        monster = mythos._make_monster(
+            game, token_id, location, rng=ctx.rng)
+        monster.ambush = True
+
+    # Перечитываем state: `_make_monster` мог сдвинуть колоду монстров
+    # и сохранить её (нельзя затирать устаревшим снимком).
+    state = _state(game)
+    monsters = list(state.monsters)
+    monsters.append(monster)
+    state.monsters = monsters
+    _save_state(game, state)
+
+    pending_id = None
+    if reactions.get_pending(game) is None:
+        pending = reactions.build_combat_pending(
+            game,
+            player_id=victim_id,
+            monster_token_id=token_id,
+            prompt=f"{monster.name} нападает из засады",
+        )
+        pending_id = pending.id
+
+    return log_models.AmbushLog(
+        player_id=victim_id,
+        token_id=token_id,
+        card_id=monster.card_id,
+        name=monster.name,
+        location=location,
+        pending_id=pending_id,
     )
 
 
@@ -1253,9 +1492,11 @@ _HANDLERS = {
     "spawn_monster": _op_spawn_monster,
     "heal_monster": _op_heal_monster,
     "move_monster": _op_move_monster,
+    "move_toward": _op_move_toward,
     "nearest_location": _op_nearest_location,
     "open_gate": _op_open_gate,
     "start_combat": _op_start_combat,
+    "ambush": _op_ambush,
     "modify_doom": _op_modify_doom,
     "place_clue": _op_place_clue,
     "discard_clue": _op_discard_clue,
@@ -1306,6 +1547,9 @@ def evaluate_condition(
         return any(evaluate_condition(game, c, ctx) for c in condition.of)
     if ctype == "not":
         return not evaluate_condition(game, condition.of, ctx)
+    if ctype == "ctx_set":
+        # Не требует сыщика: проверяем значение поля контекста.
+        return bool(_resolve(f"$ctx.{condition.field}", ctx))
 
     pid = _target_player_id(condition, ctx)
     inv = _inv(game, pid)

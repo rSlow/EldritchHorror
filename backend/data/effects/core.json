@@ -487,5 +487,224 @@
         }
       ]
     }
+  },
+  "3611": {
+    "back": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "nearest_location",
+          "target_kind": "investigator",
+          "from": "$ctx.location",
+          "store_as": "victim_location",
+          "store_player_as": "victim"
+        },
+        {
+          "op": "if",
+          "condition": {
+            "type": "ctx_set",
+            "field": "victim_location"
+          },
+          "then": [
+            {
+              "op": "move_monster",
+              "token_id": "$ctx.monster_token_id",
+              "to_location": "$ctx.victim_location"
+            },
+            {
+              "op": "start_combat",
+              "token_id": "$ctx.monster_token_id",
+              "player_id": "$ctx.victim"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3614": {
+    "back": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "nearest_location",
+          "target_kind": "clue",
+          "from": "$ctx.location",
+          "store_as": "clue_location"
+        },
+        {
+          "op": "if",
+          "condition": {
+            "type": "ctx_set",
+            "field": "clue_location"
+          },
+          "then": [
+            {
+              "op": "move_monster",
+              "token_id": "$ctx.monster_token_id",
+              "to_location": "$ctx.clue_location"
+            },
+            {
+              "op": "discard_clue",
+              "location": "$ctx.clue_location"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3617": {
+    "back": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "nearest_location",
+          "target_kind": "investigator",
+          "from": "$ctx.location",
+          "store_player_as": "victim"
+        },
+        {
+          "op": "roll_die",
+          "branches": [
+            {
+              "min": 1,
+              "max": 2,
+              "steps": [
+                {
+                  "op": "if",
+                  "condition": {
+                    "type": "ctx_set",
+                    "field": "victim"
+                  },
+                  "then": [
+                    {
+                      "op": "move_toward",
+                      "target_kind": "investigator",
+                      "player_id": "$ctx.victim",
+                      "toward_location": "$ctx.location",
+                      "distance": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3622": {
+    "back": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "spawn_monster",
+          "location": "$ctx.location",
+          "card_external_id": 3904
+        },
+        {
+          "op": "remove_monster",
+          "token_id": "$ctx.monster_token_id"
+        }
+      ]
+    }
+  },
+  "3627": {
+    "back": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "nearest_location",
+          "target_kind": "investigator",
+          "from": "$ctx.location",
+          "store_player_as": "victim"
+        },
+        {
+          "op": "roll_die",
+          "branches": [
+            {
+              "min": 1,
+              "max": 2,
+              "steps": [
+                {
+                  "op": "if",
+                  "condition": {
+                    "type": "ctx_set",
+                    "field": "victim"
+                  },
+                  "then": [
+                    {
+                      "op": "gain_condition",
+                      "code": "curse",
+                      "target": "$ctx.victim"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3903": {
+    "back": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "nearest_location",
+          "target_kind": "investigator",
+          "from": "$ctx.location",
+          "store_player_as": "victim"
+        },
+        {
+          "op": "if",
+          "condition": {
+            "type": "ctx_set",
+            "field": "victim"
+          },
+          "then": [
+            {
+              "op": "ambush",
+              "card_external_id": 3606,
+              "player_id": "$ctx.victim"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3905": {
+    "back": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "roll_die",
+          "branches": [
+            {
+              "min": 1,
+              "max": "half_investigators",
+              "steps": [
+                {
+                  "op": "open_gate",
+                  "random_location": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3907": {
+    "back": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "spawn_monster",
+          "location": "$ctx.location",
+          "card_external_id": 3608
+        }
+      ]
+    }
   }
 }
