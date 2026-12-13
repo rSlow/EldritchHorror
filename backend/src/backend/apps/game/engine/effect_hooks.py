@@ -21,7 +21,9 @@ from typing import Any
 
 from apps.game.engine import effect_models, effects
 from apps.game.engine.results import (
+    CardEffectRun,
     EffectRunError,
+    InventoryTriggerResult,
     ReckoningEntry,
     ReckoningResult,
 )
@@ -52,7 +54,7 @@ def apply_card_effect(
     side: int = 0,
     ctx: effects.EffectContext | dict[str, Any] | None = None,
     loss_guard: Any = None,
-) -> dict[str, Any]:
+) -> CardEffectRun:
     """Применяет эффект конкретной карты.
 
     - `trigger` — если задан, эффект применяется только когда trigger
@@ -65,10 +67,10 @@ def apply_card_effect(
     """
     effect = card.effect or {}
     if not effect:
-        return {"applied": False, "log": [], "error": None}
+        return CardEffectRun()
 
     if trigger is not None and _trigger_of(effect, side) != trigger:
-        return {"applied": False, "log": [], "error": None}
+        return CardEffectRun()
 
     full_ctx = effects.EffectContext.from_any(ctx)
     if full_ctx.player_id is None:
@@ -80,8 +82,8 @@ def apply_card_effect(
     try:
         result = effects.apply_effect(game, effect, full_ctx, side=side)
     except effects.EffectError as e:
-        return {"applied": False, "log": [], "error": str(e)}
-    return {"applied": result["applied"], "log": result["log"], "error": None}
+        return CardEffectRun(error=str(e))
+    return CardEffectRun(applied=result["applied"], log=result["log"])
 
 
 def apply_inventory_trigger(
@@ -91,7 +93,7 @@ def apply_inventory_trigger(
     *,
     ctx: effects.EffectContext | dict[str, Any] | None = None,
     loss_guard: Any = None,
-) -> dict[str, Any]:
+) -> InventoryTriggerResult:
     """Применяет эффекты всех карт инвентаря сыщика с данным триггером.
 
     Например, `trigger="on_rest"` — пассивные эффекты состояний/активов,
@@ -104,11 +106,11 @@ def apply_inventory_trigger(
 
     inv = get_investigator(game, player_id)
     if inv is None:
-        return {"applied": [], "log": [], "errors": []}
+        return InventoryTriggerResult()
 
     applied: list[int] = []
     log: list[dict[str, Any]] = []
-    errors: list[dict[str, Any]] = []
+    errors: list[EffectRunError] = []
 
     for bucket in INVENTORY_BUCKETS:
         for item in list(getattr(inv.inventory, bucket)):
@@ -125,13 +127,15 @@ def apply_inventory_trigger(
                 game, card, player_id=player_id, trigger=trigger,
                 side=side, ctx=ctx, loss_guard=loss_guard,
             )
-            if res["error"]:
-                errors.append({"card_id": card_id, "error": res["error"]})
-            elif res["applied"]:
+            if res.error:
+                errors.append(EffectRunError(
+                    card_id=card_id, error=res.error))
+            elif res.applied:
                 applied.append(card_id)
-                log.extend(res["log"])
+                log.extend(res.log)
 
-    return {"applied": applied, "log": log, "errors": errors}
+    return InventoryTriggerResult(
+        applied=applied, log=log, errors=errors)
 
 
 def apply_reckoning(
@@ -168,13 +172,13 @@ def apply_reckoning(
             game, card, player_id=0, trigger=EffectTrigger.ON_RECKONING,
             side=0, ctx=ctx,
         )
-        if res["error"]:
+        if res.error:
             errors.append(EffectRunError(
-                source=source, card_id=card_id, error=res["error"]))
-        elif res["applied"]:
+                source=source, card_id=card_id, error=res.error))
+        elif res.applied:
             applied.append(ReckoningEntry(
                 source=source, card_id=card_id, name=card.name))
-            log.extend(res["log"])
+            log.extend(res.log)
 
     # 1) Монстры на поле (по card_id)
     for m in list(state.monsters):
@@ -202,10 +206,10 @@ def apply_reckoning(
             game, int(pid), EffectTrigger.ON_RECKONING,
             ctx=effects.EffectContext(rng=rng),
         )
-        for cid in res["applied"]:
+        for cid in res.applied:
             applied.append(ReckoningEntry(
                 source="inventory", card_id=cid, player_id=int(pid)))
-        log.extend(res["log"])
-        errors.extend(EffectRunError(**err) for err in res["errors"])
+        log.extend(res.log)
+        errors.extend(res.errors)
 
     return ReckoningResult(applied=applied, log=log, errors=errors)

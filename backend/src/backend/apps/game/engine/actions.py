@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from apps.game.engine import phases
 from apps.game.engine.dice import roll_check
 from apps.game.models import Card, Game
+from apps.game.engine.results import CardEffectRun, InventoryTriggerResult
 from apps.game.engine.state import (
     effective_skill,
     load_game_state,
@@ -35,6 +36,7 @@ from apps.game.engine.state import (
 )
 from apps.game.engine.state_models import (
     CardItem,
+    Choice,
     InvestigatorState,
     Monster,
     WorldLocation,
@@ -171,7 +173,7 @@ class SpecialPayload(ActionPayload):
 
     card_id: int | None = None
     monster_token_id: int | None = None
-    choice: dict[str, Any] | None = None
+    choice: Choice | None = None
 
 
 class LocalPayload(ActionPayload):
@@ -189,6 +191,115 @@ ACTION_PAYLOADS: dict[str, type[ActionPayload]] = {
     ACTION_SPECIAL: SpecialPayload,
     ACTION_LOCAL: LocalPayload,
 }
+
+
+# ---------------------------------------------------------------------------
+# Результаты действий (модели вместо result-словарей)
+# ---------------------------------------------------------------------------
+
+
+class CheckSummary(BaseModel):
+    """Краткий результат проверки навыка в действии."""
+
+    model_config = ConfigDict(extra="allow")
+
+    successes: int = 0
+    rolls: list[int] = Field(default_factory=list)
+    passed: bool | None = None
+
+
+class PurchasedItem(BaseModel):
+    """Купленный актив (для результата приобретения)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    card_id: int
+    name: str = ""
+    cost: int = 0
+
+
+class RestResult(BaseModel):
+    """Результат действия «Отдых»."""
+
+    model_config = ConfigDict(extra="allow")
+
+    action: Literal["rest"] = "rest"
+    health_restored: int = 0
+    sanity_restored: int = 0
+    dreamlands: str | None = None
+    dreamlands_check: CheckSummary | None = None
+    effects: InventoryTriggerResult | None = None
+
+
+class AcquireResult(BaseModel):
+    """Результат действия «Приобретение активов»."""
+
+    model_config = ConfigDict(extra="allow")
+
+    action: Literal["acquire"] = "acquire"
+    check: CheckSummary
+    money: int = 0
+    loan_taken: bool = False
+    purchased: list[PurchasedItem] = Field(default_factory=list)
+    spent: int = 0
+    effects: list[CardEffectRun] = Field(default_factory=list)
+
+
+class TradeResult(BaseModel):
+    """Результат действия «Обмен»."""
+
+    model_config = ConfigDict(extra="allow")
+
+    action: Literal["trade"] = "trade"
+    to_player_id: int
+    items: list[TradeItem] = Field(default_factory=list)
+
+
+class TravelResult(BaseModel):
+    """Результат действия «Путешествие» (локации — id)."""
+
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    action: Literal["travel"] = "travel"
+    from_location: str = Field(alias="from")
+    to_location: str = Field(alias="to")
+    path_type: str = ""
+    ticket_used: str | None = None
+
+
+class LocalMoveResult(BaseModel):
+    """Результат перемещения по местному пути (без действия)."""
+
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    action: Literal["local_move"] = "local_move"
+    from_location: str = Field(alias="from")
+    to_location: str = Field(alias="to")
+    path_type: str = ""
+
+
+class SpecialResult(BaseModel):
+    """Результат «Особого действия»."""
+
+    model_config = ConfigDict(extra="allow")
+
+    action: Literal["special"] = "special"
+    card_id: int | None = None
+    side: int | None = None
+    applied: bool = False
+    log: list[dict[str, Any]] = Field(default_factory=list)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class LocalActionResult(BaseModel):
+    """Результат «Местного действия» локации."""
+
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    action: Literal["local"] = "local"
+    location_id: str = Field(alias="location")
+    payload: dict[str, Any] = Field(default_factory=dict)
+    applied: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -219,9 +330,9 @@ def _clamp(value: int, low: int, high: int) -> int:
     return max(low, min(high, value))
 
 
-def _effect_discards_self(res: dict[str, Any]) -> bool:
+def _effect_discards_self(res: CardEffectRun) -> bool:
     """Проверяет, содержит ли лог применения эффекта шаг discard_self."""
-    return any(entry.get("op") == "discard_self" for entry in res.get("log", []))
+    return any(entry.get("op") == "discard_self" for entry in res.log)
 
 
 def _remove_from_inventory(game: Game, player_id: int, card_id: int) -> None:
@@ -261,14 +372,14 @@ def do_rest(
     Возвращает результат (для лога/UI).
     """
     inv = _inv(game, player_id)
-    result: dict[str, Any] = {"action": ACTION_REST}
+    result = RestResult()
 
     # Восстановление: +1 здоровье и +1 рассудок, не выше максимума
     before_h, before_s = inv.health, inv.sanity
     inv.health = _clamp(inv.health + 1, 0, inv.max_health)
     inv.sanity = _clamp(inv.sanity + 1, 0, inv.max_sanity)
-    result["health_restored"] = inv.health - before_h
-    result["sanity_restored"] = inv.sanity - before_s
+    result.health_restored = inv.health - before_h
+    result.sanity_restored = inv.sanity - before_s
 
     # Вход в Мир грёз (локация «Зачарованный лес» по id)
     dreamlands_id = resolve_location_id(
@@ -280,7 +391,7 @@ def do_rest(
                 raise ActionError("Нет улики для входа в Мир грёз")
             inv.inventory.spend_clues(1)
             inv.location_id = dreamlands_id
-            result["dreamlands"] = "clue"
+            result.dreamlands = "clue"
         else:
             check = roll_check(
                 effective_skill(inv, "Воля"),
@@ -288,15 +399,15 @@ def do_rest(
                 skill="Воля",
                 rng=rng,
             )
-            result["dreamlands_check"] = {
-                "successes": check.successes,
-                "passed": check.passed,
-            }
+            result.dreamlands_check = CheckSummary(
+                successes=check.successes,
+                passed=check.passed,
+            )
             if check.passed:
                 inv.location_id = dreamlands_id
-                result["dreamlands"] = "check_passed"
+                result.dreamlands = "check_passed"
             else:
-                result["dreamlands"] = "check_failed"
+                result.dreamlands = "check_failed"
 
     _save_inv(game, player_id, inv)
 
@@ -310,8 +421,8 @@ def do_rest(
         ctx=EffectContext(location=inv.location_id),
         loss_guard=reactions.make_loss_guard(game),
     )
-    if rest_effects["applied"] or rest_effects["errors"]:
-        result["effects"] = rest_effects
+    if rest_effects.applied or rest_effects.errors:
+        result.effects = rest_effects
 
     return result
 
@@ -361,7 +472,7 @@ def do_acquire(
         loan_taken = True
 
     # Покупка активов из резерва
-    purchased: list[dict[str, Any]] = []
+    purchased: list[PurchasedItem] = []
     spent = 0
     for card_id in buy_card_ids:
         card = Card.objects.filter(id=card_id, card_type="Актив").first()
@@ -371,7 +482,8 @@ def do_acquire(
         if spent + price > money:
             raise ActionError("Недостаточно средств для покупки")
         spent += price
-        purchased.append({"card_id": card.id, "name": card.name, "cost": price})
+        purchased.append(PurchasedItem(
+            card_id=card.id, name=card.name, cost=price))
         inv.inventory.assets.append(
             CardItem(card_id=card.id, name=card.name, side=0)
         )
@@ -394,9 +506,9 @@ def do_acquire(
     from apps.game.engine.effects import EffectContext
 
     loss_guard = reactions.make_loss_guard(game)
-    acquire_effects: list[dict[str, Any]] = []
+    acquire_effects: list[CardEffectRun] = []
     for item in purchased:
-        card = Card.objects.filter(id=item["card_id"]).first()
+        card = Card.objects.filter(id=item.card_id).first()
         if not card:
             continue
         res = effect_hooks.apply_card_effect(
@@ -404,21 +516,22 @@ def do_acquire(
             side=0, ctx=EffectContext(location=location),
             loss_guard=loss_guard,
         )
-        if res["applied"] or res["error"]:
-            acquire_effects.append({"card_id": card.id, **res})
+        if res.applied or res.error:
+            acquire_effects.append(CardEffectRun(
+                card_id=card.id, applied=res.applied,
+                log=res.log, error=res.error))
         # discard_self: убираем карту-услугу из инвентаря
         if _effect_discards_self(res):
             _remove_from_inventory(game, player_id, card.id)
 
-    return {
-        "action": ACTION_ACQUIRE,
-        "check": {"successes": check.successes, "rolls": check.rolls},
-        "money": money,
-        "loan_taken": loan_taken,
-        "purchased": purchased,
-        "spent": spent,
-        "effects": acquire_effects,
-    }
+    return AcquireResult(
+        check=CheckSummary(successes=check.successes, rolls=check.rolls),
+        money=money,
+        loan_taken=loan_taken,
+        purchased=purchased,
+        spent=spent,
+        effects=acquire_effects,
+    )
 
 
 # Запасной список городов: используется, только если локации нет в карте
@@ -507,11 +620,7 @@ def do_trade(
 
     _save_inv(game, player_id, from_inv)
     _save_inv(game, to_player_id, to_inv)
-    return {
-        "action": ACTION_TRADE,
-        "to_player_id": to_player_id,
-        "items": [item.model_dump() for item in items],
-    }
+    return TradeResult(to_player_id=to_player_id, items=items)
 
 
 def _transfer_item(
@@ -637,13 +746,12 @@ def do_travel(
 
     inv.location_id = to_id
     _save_inv(game, player_id, inv)
-    return {
-        "action": ACTION_TRAVEL,
-        "from": old,
-        "to": to_id,
-        "path_type": ptype,
-        "ticket_used": ticket,
-    }
+    return TravelResult(
+        from_location=old,
+        to_location=to_id,
+        path_type=ptype,
+        ticket_used=ticket,
+    )
 
 
 def do_local_move(
@@ -692,12 +800,11 @@ def do_local_move(
     inv.location_id = to_id
     inv.local_paths_used = True
     _save_inv(game, player_id, inv)
-    return {
-        "action": "local_move",
-        "from": old,
-        "to": to_id,
-        "path_type": ptype,
-    }
+    return LocalMoveResult(
+        from_location=old,
+        to_location=to_id,
+        path_type=ptype,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -711,7 +818,7 @@ def do_special(
     *,
     card_id: int | None = None,
     monster_token_id: int | None = None,
-    choice: dict[str, Any] | None = None,
+    choice: Choice | None = None,
     rng=None,
     **payload,
 ) -> dict[str, Any]:
@@ -740,7 +847,7 @@ def do_special(
     inv = _inv(game, player_id)
 
     if card_id is None:
-        return {"action": ACTION_SPECIAL, "payload": payload, "applied": False}
+        return SpecialResult(payload=payload)
 
     # Карта должна быть в инвентаре сыщика
     item = _find_inventory_item(inv, card_id)
@@ -781,8 +888,8 @@ def do_special(
         game, card, player_id=player_id, trigger=EffectTrigger.ON_PLAY,
         side=side, ctx=ctx, loss_guard=loss_guard,
     )
-    if res["error"]:
-        raise ActionError(res["error"])
+    if res.error:
+        raise ActionError(res.error)
 
     # discard_self: убираем карту из инвентаря (например, услуга/сброс)
     if _effect_discards_self(res):
@@ -796,13 +903,13 @@ def do_special(
     state.special_actions_used = used
     save_game_state(game, state)
 
-    return {
-        "action": ACTION_SPECIAL,
-        "card_id": card_id,
-        "side": side,
-        "applied": res["applied"],
-        "log": res["log"],
-    }
+    return SpecialResult(
+        card_id=card_id,
+        side=side,
+        applied=res.applied,
+        log=res.log,
+        payload=payload,
+    )
 
 
 def _find_inventory_item(inv: InvestigatorState, card_id: int):
@@ -854,12 +961,10 @@ def do_local(
     inv.local_actions_used.append(target)
     _save_inv(game, player_id, inv)
 
-    return {
-        "action": ACTION_LOCAL,
-        "location": target,
-        "payload": payload,
-        "applied": False,  # эффект — Этап B
-    }
+    return LocalActionResult(
+        location_id=target,
+        payload=payload,
+    )
 
 
 # ---------------------------------------------------------------------------

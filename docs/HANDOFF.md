@@ -491,11 +491,25 @@
 
 ## Следующий шаг
 
-**Следующий шаг — оставшиеся result-словари и `choice`** (см.
+**Следующий шаг — записи лога эффектов, фазы и контакты** (см.
 `docs/backlog.md`, раздел «DSL эффектов → pydantic-модели», блок
-«Осталось»): `fight_monster` (результат боя), результаты действий,
-записи лога эффектов, `choice` (результаты Мифа/Расплаты уже модели).
-Затем включить `extra="forbid"` в моделях DSL после миграции разметки.
+«Осталось»).
+
+Сделано (13.12.2026): результаты боя (`FightResult`,
+`HorrorCheckResult`/`DamageCheckResult`, `MonsterDamageResult`,
+`MonsterRemoveResult`) и действий (`RestResult`, `AcquireResult`,
+`TradeResult`, `TravelResult`, `LocalMoveResult`, `SpecialResult`,
+`LocalActionResult`, `CheckSummary`, `PurchasedItem`), а также
+`CardEffectRun`/`InventoryTriggerResult` из `effect_hooks`.
+`choice` обёрнут в модель `Choice(extra="allow")` (ключи задаёт
+разметка); `zone` оставлен строкой — это ключ зоны карты
+(Город/Глушь/Море или имя локации), не структура.
+
+Осталось: записи лога эффектов (`log: list[dict]` в `effects`/`reactions`/
+`actions`/`ReckoningResult`) → модели; фазы (`phases.*`) и контакты
+(`encounters.resolve_encounter`); API/services (`MythosConfigOut.config`,
+`requirements`, `GameStateOut.state`). После миграции разметки —
+`extra="forbid"` в `StepBase`/`EffectSide`/`CardEffect`.
 
 После этого — продолжить разметку эффектов:
 - остальные карты core с `[Расплата]` (сложные: 3611 Пёс Тиндалоса,

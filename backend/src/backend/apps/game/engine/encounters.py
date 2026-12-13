@@ -31,7 +31,7 @@ from apps.game.engine import combat, effect_hooks
 from apps.game.engine.effects import EffectContext
 from apps.game.models import Card, Game
 from apps.game.engine.state import EncounterDeck, load_game_state, save_game_state
-from apps.game.engine.state_models import GameState, WorldLocation
+from apps.game.engine.state_models import Choice, GameState, WorldLocation
 from apps.game.engine.triggers import EffectTrigger
 
 
@@ -223,7 +223,7 @@ def resolve_encounter(
     kind: str,
     *,
     zone: str | None = None,
-    choice: dict[str, Any] | None = None,
+    choice: Choice | None = None,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
     """Разыгрывает контакт указанного вида (код колоды) для сыщика.
@@ -272,8 +272,8 @@ def resolve_encounter(
         },
         "text": _card_text(card, zone),
         "zone": zone,
-        "log": res["log"],
-        "effect_errors": [res["error"]] if res["error"] else [],
+        "log": res.log,
+        "effect_errors": [res.error] if res.error else [],
     }
 
 

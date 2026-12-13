@@ -35,7 +35,15 @@ from pydantic import ValidationError
 
 from apps.game.engine.dice import roll_check
 from apps.game.models import Game
-from apps.game.engine.results import CombatCheckResult, CombatResumeResult
+from apps.game.engine.results import (
+    CombatCheckResult,
+    CombatResumeResult,
+    DamageCheckResult,
+    FightResult,
+    HorrorCheckResult,
+    MonsterDamageResult,
+    MonsterRemoveResult,
+)
 from apps.game.engine.state import effective_skill
 from apps.game.engine.state_models import (
     CombatResume,
@@ -142,7 +150,7 @@ def fight_monster(
     token_id: int,
     *,
     rng=None,
-) -> dict[str, Any]:
+) -> FightResult:
     """Проводит бой сыщика с одним монстром.
 
     Порядок:
@@ -159,14 +167,7 @@ def fight_monster(
     if monster.location_id != inv.location_id:
         raise CombatError("Монстр не в вашей локации")
 
-    result: dict[str, Any] = {
-        "token_id": token_id,
-        "monster": monster.name,
-        "horror": None,
-        "damage": None,
-        "monster_defeated": False,
-        "investigator_defeated": False,
-    }
+    result = FightResult(token_id=token_id, monster=monster.name)
 
     # 0. Пассивные эффекты инвентаря в бою (on_combat): модификаторы
     # ужаса/ущерба, доп. урон и т.п. Применяются до проверок.
@@ -177,13 +178,13 @@ def fight_monster(
         game, player_id, EffectTrigger.ON_COMBAT,
         ctx=EffectContext(monster_token_id=token_id, location=inv.location_id),
     )
-    if combat_effects["applied"] or combat_effects["errors"]:
-        result["effects"] = combat_effects
+    if combat_effects.applied or combat_effects.errors:
+        result.effects = combat_effects
     # Эффект мог победить монстра, нанести ему урон или выбить сыщика —
     # перечитываем состояние (модель monster — копия, а не ссылка).
     inv = _inv(game, player_id)
     if not any(m.token_id == token_id for m in _monsters(game)):
-        result["monster_defeated"] = True
+        result.monster_defeated = True
         _save_inv(game, player_id, inv)
         return result
     monster = _find_monster(game, token_id)
@@ -198,11 +199,11 @@ def fight_monster(
             rng=rng,
         )
         loss = check.shortfall(horror.amount)
-        result["horror"] = {
-            "skill": horror.skill,
-            "successes": check.successes,
-            "sanity_lost": loss,
-        }
+        result.horror = HorrorCheckResult(
+            skill=horror.skill,
+            successes=check.successes,
+            sanity_lost=loss,
+        )
         if loss:
             # Реакция «защитить от потери рассудка»? Тогда пауза.
             pending = _maybe_pause_for_reaction(
@@ -213,12 +214,12 @@ def fight_monster(
             )
             if pending is not None:
                 _save_inv(game, player_id, inv)
-                result["pending_reaction"] = pending.model_dump()
+                result.pending_reaction = pending
                 return result
             inv.sanity = max(0, inv.sanity - loss)
         if inv.sanity <= 0:
             inv.defeated = True
-            result["investigator_defeated"] = True
+            result.investigator_defeated = True
             _save_inv(game, player_id, inv)
             return result
 
@@ -232,12 +233,12 @@ def fight_monster(
             rng=rng,
         )
         loss = check.shortfall(damage.amount)
-        result["damage"] = {
-            "skill": damage.skill,
-            "successes": check.successes,
-            "health_lost": loss,
-            "wounds_dealt": check.successes,
-        }
+        result.damage = DamageCheckResult(
+            skill=damage.skill,
+            successes=check.successes,
+            health_lost=loss,
+            wounds_dealt=check.successes,
+        )
         if loss:
             # Реакция «защитить от потери здоровья»? Тогда пауза.
             # Раны монстру уже начислены (успехи), но потерю здоровья
@@ -252,7 +253,7 @@ def fight_monster(
             if pending is not None:
                 _update_monster(game, monster)
                 _save_inv(game, player_id, inv)
-                result["pending_reaction"] = pending.model_dump()
+                result.pending_reaction = pending
                 return result
             inv.health = max(0, inv.health - loss)
         else:
@@ -261,11 +262,11 @@ def fight_monster(
 
         if inv.health <= 0:
             inv.defeated = True
-            result["investigator_defeated"] = True
+            result.investigator_defeated = True
 
     # 3. Победа над монстром
     if int(monster.current_health) >= int(monster.toughness):
-        result["monster_defeated"] = True
+        result.monster_defeated = True
         _remove_monster(game, token_id)
     else:
         _update_monster(game, monster)
@@ -409,7 +410,9 @@ def _remove_monster(game: Game, token_id: int) -> None:
 # ---------------------------------------------------------------------------
 
 
-def remove_monster_by_effect(game: Game, token_id: int) -> dict[str, Any]:
+def remove_monster_by_effect(
+    game: Game, token_id: int
+) -> MonsterRemoveResult:
     """Убирает монстра с поля эффектом («сбросьте/замените монстра»).
 
     Эпического монстра так убрать НЕЛЬЗЯ (только уроном). Урон
@@ -419,10 +422,12 @@ def remove_monster_by_effect(game: Game, token_id: int) -> dict[str, Any]:
     if monster.epic:
         raise CombatError("Эпического монстра нельзя убрать эффектом (только уроном)")
     _remove_monster(game, token_id)
-    return {"token_id": token_id, "removed": True}
+    return MonsterRemoveResult(token_id=token_id)
 
 
-def damage_monster(game: Game, token_id: int, amount: int) -> dict[str, Any]:
+def damage_monster(
+    game: Game, token_id: int, amount: int
+) -> MonsterDamageResult:
     """Наносит монстру урон (уменьшение здоровья). Работает и для эпических."""
     if amount <= 0:
         raise CombatError("Урон должен быть положительным")
@@ -433,4 +438,5 @@ def damage_monster(game: Game, token_id: int, amount: int) -> dict[str, Any]:
         _remove_monster(game, token_id)
     else:
         _update_monster(game, monster)
-    return {"token_id": token_id, "damage": amount, "defeated": defeated}
+    return MonsterDamageResult(
+        token_id=token_id, damage=amount, defeated=defeated)

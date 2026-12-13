@@ -63,8 +63,8 @@ class RestTests(ActionsTestBase):
         inv = self.inv(0)
         self.assertEqual(inv["health"], 4)
         self.assertEqual(inv["sanity"], 4)
-        self.assertEqual(res["health_restored"], 1)
-        self.assertEqual(res["sanity_restored"], 1)
+        self.assertEqual(res.health_restored, 1)
+        self.assertEqual(res.sanity_restored, 1)
 
     def test_rest_caps_at_max(self):
         inv = self.inv(0)
@@ -96,7 +96,7 @@ class AcquireTests(ActionsTestBase):
         res = actions.do_acquire(
             self.game, self.players[0].id, rng=random.Random(1)
         )
-        self.assertEqual(res["action"], actions.ACTION_ACQUIRE)
+        self.assertEqual(res.action, actions.ACTION_ACQUIRE)
 
     def test_acquire_world_type_overrides_fallback_cities(self):
         """Карта мира важнее запасного списка: «Аркхэм»-глушь — не город."""
@@ -115,7 +115,7 @@ class AcquireTests(ActionsTestBase):
 
     def test_acquire_loan_adds_condition(self):
         res = actions.do_acquire(self.game, self.players[0].id, take_loan=True, rng=random.Random(1))
-        self.assertTrue(res["loan_taken"])
+        self.assertTrue(res.loan_taken)
         self.assertIn("Долг", [c["name"] for c in self.inv(0)["inventory"]["conditions"]])
 
     def test_acquire_loan_twice_blocked(self):
@@ -176,8 +176,8 @@ class TravelTests(ActionsTestBase):
             self.game, self.players[0].id, to_location="london", ticket="ship")
         self.assertEqual(self.inv(0)["location_id"], "london")
         self.assertNotIn("ship", self.inv(0)["inventory"]["tickets"])
-        self.assertEqual(res["ticket_used"], "ship")
-        self.assertEqual(res["path_type"], "ship")
+        self.assertEqual(res.ticket_used, "ship")
+        self.assertEqual(res.path_type, "ship")
 
     def test_travel_without_ticket_on_path(self):
         # Клетка 4 связана с Клеткой 5 тропой — без билета можно.
@@ -238,7 +238,7 @@ class LocalMoveTests(ActionsTestBase):
         res = actions.do_local_move(
             self.game, self.players[0].id, to_location="pyramids")
         self.assertEqual(self.inv(0)["location_id"], "pyramids")
-        self.assertEqual(res["path_type"], "local")
+        self.assertEqual(res.path_type, "local")
         self.assertTrue(self.inv(0)["local_paths_used"])
 
     def test_local_move_once_per_round(self):
@@ -330,7 +330,8 @@ class PerformActionTests(ActionsTestBase):
                 items=[actions.TradeItem(type="clue", value=1)],
             ),
         )
-        self.assertEqual(res["items"], [{"type": "clue", "value": 1}])
+        self.assertEqual([(i.type, i.value) for i in res.items],
+                         [("clue", 1)])
         self.assertEqual(len(self.inv(0)["inventory"]["clues"]), 1)
         self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
 
@@ -354,7 +355,7 @@ class PayloadModelTests(ActionsTestBase):
 class LocalActionTests(ActionsTestBase):
     def test_local_marks_used(self):
         res = actions.do_local(self.game, self.players[0].id)
-        self.assertEqual(res["location"], "arkham")
+        self.assertEqual(res.location_id, "arkham")
         self.assertIn("arkham", self.inv(0)["local_actions_used"])
 
     def test_local_twice_same_round_blocked(self):
@@ -371,7 +372,7 @@ class LocalActionTests(ActionsTestBase):
         phases.next_round(self.game)
         # После нового раунда можно снова
         res = actions.do_local(self.game, self.players[0].id)
-        self.assertEqual(res["location"], "arkham")
+        self.assertEqual(res.location_id, "arkham")
 
 
 class SpecialActionTests(ActionsTestBase):
@@ -428,7 +429,7 @@ class SpecialActionTests(ActionsTestBase):
         phases.next_round(self.game)
         # В новом раунде компонент снова доступен
         res = actions.do_special(self.game, self.players[0].id, card_id=card.id)
-        self.assertTrue(res["applied"])
+        self.assertTrue(res.applied)
 
     def test_special_reset_clears_list(self):
         card = self._card(self._effect())

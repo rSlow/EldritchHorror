@@ -302,8 +302,8 @@ union `Step` по `op` (35 операций), union `Condition` по `type` (18 
 работают с атрибутами; `combat` читает `horror/damage` как модели.
 Разметка `data/effects/core.json` (20 карт) проходит валидацию.
 **Осталось:** (1) после миграции разметки включить `extra="forbid"` в
-`StepBase`/`EffectSide`/`CardEffect`; (2) `choice` и оставшиеся
-result-словари (`fight_monster`, действия, записи лога эффектов).
+`StepBase`/`EffectSide`/`CardEffect`; (2) записи лога эффектов, фазы и
+контакты.
 Сделано следом (13.12.2026): результаты Мифа/Расплаты — модели
 (`DoomResult`/`OmenResult`/`GateResult`/`SurgeResult`/`CluesResult`/
 `ResolveMythosResult`, `ReckoningResult`); `PendingChoice.cost` →
@@ -312,6 +312,13 @@ result-словари (`fight_monster`, действия, записи лога 
 `CombatResumeResult`, `CombatCheckResult`, `EffectLossResult`
 (`engine/results.py`); хуки/реакции читают метаданные через `SideMeta`
 (`read_side_meta`), `effects._side_effect` удалён.
+Также сделаны результаты боя (`FightResult`, `HorrorCheckResult`/
+`DamageCheckResult`, `MonsterDamageResult`, `MonsterRemoveResult`) и
+действий (`RestResult`, `AcquireResult`, `TradeResult`, `TravelResult`,
+`LocalMoveResult`, `SpecialResult`, `LocalActionResult`), результаты
+`effect_hooks` (`CardEffectRun`/`InventoryTriggerResult`), модель
+`Choice` (произвольные ключи выбора; `zone` остаётся строковым ключом
+зоны карты).
 
 **Проблема.** Эффекты карт (`Card.effect`) и шаги `steps` — произвольные
 dict: `{"op": "restore", ...}`. Нет статической проверки полей, опечатки

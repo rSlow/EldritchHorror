@@ -34,6 +34,17 @@ SKILL_NAMES = ("Знания", "Общение", "Внимание", "Сила",
 LOCATION_ALIAS = AliasChoices("location_id", "location")
 
 
+class Choice(BaseModel):
+    """Произвольный выбор игрока (ключи задаёт разметка карты).
+
+    Например `{"location": "arkham", "token_id": 7}` — карта ссылается
+    на них как `$choice.location` / `$choice.token_id`. Это lookup-мешок,
+    а не фиксированная сущность, поэтому модель с `extra="allow"`.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+
 class EncounterDeck(str, Enum):
     """Колоды контактов: код колоды (как в world.json/state) + тип карт.
 

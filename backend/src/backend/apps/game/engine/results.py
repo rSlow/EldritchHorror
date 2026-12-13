@@ -102,6 +102,26 @@ class EffectRunError(BaseModel):
     error: str = ""
 
 
+class CardEffectRun(BaseModel):
+    """Результат применения эффекта одной карты (`effect_hooks`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    applied: bool = False
+    log: list[dict[str, Any]] = Field(default_factory=list)
+    error: str | None = None
+
+
+class InventoryTriggerResult(BaseModel):
+    """Результат применения триггеров инвентаря (`effect_hooks`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    applied: list[int] = Field(default_factory=list)
+    log: list[dict[str, Any]] = Field(default_factory=list)
+    errors: list[EffectRunError] = Field(default_factory=list)
+
+
 class ReckoningEntry(BaseModel):
     """Источник, чей on_reckoning-эффект применился (Расплата)."""
 
@@ -196,3 +216,58 @@ class ResolveMythosResult(BaseModel):
     text: str = ""
     log: list[dict[str, Any]] = Field(default_factory=list)
     effect_errors: list[str] = Field(default_factory=list)
+
+
+class HorrorCheckResult(BaseModel):
+    """Результат проверки ужаса в бою."""
+
+    model_config = ConfigDict(extra="allow")
+
+    skill: str
+    successes: int
+    sanity_lost: int
+
+
+class DamageCheckResult(BaseModel):
+    """Результат проверки ущерба в бою."""
+
+    model_config = ConfigDict(extra="allow")
+
+    skill: str
+    successes: int
+    health_lost: int
+    wounds_dealt: int
+
+
+class FightResult(BaseModel):
+    """Результат боя с одним монстром (`combat.fight_monster`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    token_id: int
+    monster: str = ""
+    horror: HorrorCheckResult | None = None
+    damage: DamageCheckResult | None = None
+    monster_defeated: bool = False
+    investigator_defeated: bool = False
+    effects: InventoryTriggerResult | None = None
+    pending_reaction: PendingChoice | None = None
+
+
+class MonsterDamageResult(BaseModel):
+    """Результат урона монстру (`combat.damage_monster`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    token_id: int
+    damage: int
+    defeated: bool = False
+
+
+class MonsterRemoveResult(BaseModel):
+    """Результат удаления монстра эффектом (`remove_monster_by_effect`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    token_id: int
+    removed: bool = True

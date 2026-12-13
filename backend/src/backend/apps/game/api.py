@@ -21,6 +21,7 @@ from ninja_jwt.authentication import JWTAuth
 from pydantic import Field
 
 from apps.game.engine import actions
+from apps.game.engine.state_models import Choice
 from apps.game import services
 from apps.game.models import Card, Expansion, Game, Player
 from apps.game.services import LobbyError
@@ -463,8 +464,10 @@ class ReactionIn(Schema):
 
 class EncounterIn(Schema):
     kind: str
+    # Зона контакта — ключ из данных карты (Город/Глушь/Море или имя
+    # локации); не произвольная структура.
     zone: str | None = None
-    choice: dict[str, Any] = {}
+    choice: Choice = Field(default_factory=Choice)
 
 
 class GameStateOut(Schema):

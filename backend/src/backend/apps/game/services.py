@@ -26,7 +26,7 @@ from django.utils import timezone
 
 from apps.game.models import Card, Expansion, Game, GameLog, Player
 from apps.game.engine.state import build_initial_state, save_game_state
-from apps.game.engine.state_models import MythosCardRef
+from apps.game.engine.state_models import Choice, MythosCardRef
 
 if TYPE_CHECKING:  # только для аннотаций (избегаем циклического импорта)
     from apps.game.engine.actions import ActionPayload
@@ -601,8 +601,9 @@ def perform_action(
         raise LobbyError(str(e))
     game.save(update_fields=["state", "current_phase", "current_round"])
     log(game, f"{user.name}: действие {action}")
-    broadcast_game_update(game, {"action": "action_performed", "result": result})
-    return result
+    data = result.model_dump(by_alias=True)
+    broadcast_game_update(game, {"action": "action_performed", "result": data})
+    return data
 
 
 def local_move(user, game: Game, to_location: str) -> dict[str, Any]:
@@ -618,9 +619,11 @@ def local_move(user, game: Game, to_location: str) -> dict[str, Any]:
     except actions_mod.ActionError as e:
         raise LobbyError(str(e))
     game.save(update_fields=["state"])
-    log(game, f"{user.name}: местный путь {result['from']} -> {result['to']}")
-    broadcast_game_update(game, {"action": "local_move", "result": result})
-    return result
+    log(game, f"{user.name}: местный путь "
+              f"{result.from_location} -> {result.to_location}")
+    data = result.model_dump(by_alias=True)
+    broadcast_game_update(game, {"action": "local_move", "result": data})
+    return data
 
 
 @transaction.atomic
@@ -656,9 +659,10 @@ def fight(user, game: Game, token_id: int) -> dict[str, Any]:
     except combat.CombatError as e:
         raise LobbyError(str(e))
     game.save(update_fields=["state"])
-    log(game, f"{user.name}: бой с монстром {result.get('monster')}")
-    broadcast_game_update(game, {"action": "combat", "result": result})
-    return result
+    log(game, f"{user.name}: бой с монстром {result.monster}")
+    data = result.model_dump()
+    broadcast_game_update(game, {"action": "combat", "result": data})
+    return data
 
 
 @transaction.atomic
@@ -668,7 +672,7 @@ def resolve_encounter(
     kind: str,
     *,
     zone: str | None = None,
-    choice: dict[str, Any] | None = None,
+    choice: Choice | None = None,
 ) -> dict[str, Any]:
     """Разыгрывает контакт в фазе контактов от имени игрока.
 

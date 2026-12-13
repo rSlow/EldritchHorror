@@ -79,7 +79,7 @@ class FightTests(CombatTestBase):
         # Без ужаса, Сила 3, стойкость 1 — с сидом 1 есть успех
         self.add_monster(token_id=1, toughness=1, horror=None)
         res = combat.fight_monster(self.game, self.players[0].id, 1, rng=random.Random(1))
-        self.assertTrue(res["monster_defeated"])
+        self.assertTrue(res.monster_defeated)
         self.assertEqual(combat.monsters_in_location(self.game, "arkham"), [])
 
     def test_fight_horror_loss(self):
@@ -87,16 +87,16 @@ class FightTests(CombatTestBase):
         self.add_monster(token_id=1, horror={"skill": "Воля", "modifier": 0, "amount": 5},
                          damage=None, toughness=99)
         res = combat.fight_monster(self.game, self.players[0].id, 1, rng=random.Random(2))
-        self.assertGreater(res["horror"]["sanity_lost"], 0)
+        self.assertGreater(res.horror.sanity_lost, 0)
         self.assertLess(self.inv(0)["sanity"], 5)
 
     def test_fight_no_checks(self):
         # Без ужаса и ущерба — ничего не происходит
         self.add_monster(token_id=1, horror=None, damage=None, toughness=99)
         res = combat.fight_monster(self.game, self.players[0].id, 1, rng=random.Random(3))
-        self.assertIsNone(res["horror"])
-        self.assertIsNone(res["damage"])
-        self.assertFalse(res["monster_defeated"])
+        self.assertIsNone(res.horror)
+        self.assertIsNone(res.damage)
+        self.assertFalse(res.monster_defeated)
 
 
 class EffectTests(CombatTestBase):
@@ -113,6 +113,6 @@ class EffectTests(CombatTestBase):
     def test_damage_epic_works(self):
         self.add_monster(token_id=1, epic=True, toughness=3)
         res = combat.damage_monster(self.game, 1, 2)
-        self.assertFalse(res["defeated"])
+        self.assertFalse(res.defeated)
         res = combat.damage_monster(self.game, 1, 1)
-        self.assertTrue(res["defeated"])
+        self.assertTrue(res.defeated)

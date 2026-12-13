@@ -428,8 +428,8 @@ def resolve_mythos(
         surge=surge,
         clues=clues,
         text=_card_text(card),
-        log=res["log"],
-        effect_errors=[res["error"]] if res["error"] else [],
+        log=res.log,
+        effect_errors=[res.error] if res.error else [],
     )
 
 

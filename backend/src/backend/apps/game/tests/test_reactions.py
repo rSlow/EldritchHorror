@@ -107,7 +107,7 @@ class CombatPauseTests(ReactionTestBase):
 
         res = combat.fight_monster(self.game, 1, 7, rng=self.FixedRng(1))
         # Бой приостановлен, потеря НЕ применена
-        self.assertIn("pending_reaction", res)
+        self.assertIsNotNone(res.pending_reaction)
         self.assertEqual(self.inv()["health"], 3)
         pending = reactions.get_pending(self.game)
         self.assertIsNotNone(pending)
@@ -118,7 +118,7 @@ class CombatPauseTests(ReactionTestBase):
         self._add_monster(7, "arkham",
                           damage={"skill": "Сила", "modifier": 0, "amount": 2})
         res = combat.fight_monster(self.game, 1, 7, rng=self.FixedRng(1))
-        self.assertNotIn("pending_reaction", res)
+        self.assertIsNone(res.pending_reaction)
         self.assertEqual(self.inv()["health"], 1)  # 3 - 2
         self.assertIsNone(reactions.get_pending(self.game))
 

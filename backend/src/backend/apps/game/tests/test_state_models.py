@@ -18,6 +18,7 @@ from apps.game.engine.state import (
     save_investigator,
 )
 from apps.game.engine.state_models import (
+    Choice,
     Deck,
     EncounterDeck,
     GameState,
@@ -128,6 +129,12 @@ class CollectionKeyTests(TestCase):
         """Старый ключ `location` читается (алиас), но поле — location_id."""
         inv = InvestigatorState.model_validate({"location": "arkham"})
         self.assertEqual(inv.location_id, "arkham")
+
+    def test_choice_accepts_arbitrary_keys(self):
+        """`Choice` — модель с extra-полями (ключи задаёт разметка карты)."""
+        choice = Choice.model_validate({"location": "arkham", "token_id": 7})
+        self.assertEqual(choice.location, "arkham")
+        self.assertEqual(choice.token_id, 7)
 
     def test_save_writes_location_id_key(self):
         """save_investigator пишет JSON-ключ `location_id`, не `location`."""

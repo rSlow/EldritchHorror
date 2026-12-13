@@ -33,7 +33,14 @@ from apps.game.engine.state import (
     resolve_location_id,
     save_game_state,
 )
-from apps.game.engine.state_models import CardItem, ClueOnBoard, GameState, InvestigatorState, Monster
+from apps.game.engine.state_models import (
+    CardItem,
+    Choice,
+    ClueOnBoard,
+    GameState,
+    InvestigatorState,
+    Monster,
+)
 from apps.game.engine.triggers import EffectTrigger
 
 # Известные триггеры (строковые значения — для валидации DSL и совместимости
@@ -111,7 +118,7 @@ class EffectContext(BaseModel):
     monster_token_id: int | None = None
     location: str = ""
     zone: str | None = None
-    choice: dict[str, Any] | None = None
+    choice: Choice | None = None
     rng: Any = None
     successes: int | None = None
     prevented: int = 0
@@ -229,13 +236,13 @@ def _resolve(value: Any, ctx: EffectContext) -> Any:
     if root == "ctx":
         cur: Any = ctx
     elif root == "choice":
-        cur = ctx.choice or {}
+        cur = ctx.choice or Choice()
     elif root == "self":
         cur = ctx.self or {}
     else:
         return None
     for key in path[1:]:
-        if isinstance(cur, EffectContext):
+        if isinstance(cur, (EffectContext, Choice)):
             cur = getattr(cur, key, None)
         elif isinstance(cur, dict):
             cur = cur.get(key)
@@ -681,7 +688,7 @@ def _op_damage_monster(
         raise EffectError("Не указан монстр для урона")
     amount = step.amount
     result = combat.damage_monster(game, int(token_id), amount)
-    return {"op": "damage_monster", **result}
+    return {"op": "damage_monster", **result.model_dump()}
 
 
 def _op_damage_monsters_in_location(
@@ -697,7 +704,9 @@ def _op_damage_monsters_in_location(
     for token_id in hit:
         # Монстр мог быть побеждён предыдущим уроном — проверяем наличие
         if any(x.token_id == token_id for x in _state(game).monsters):
-            results.append(combat.damage_monster(game, token_id, amount))
+            results.append(
+                combat.damage_monster(game, token_id, amount).model_dump()
+            )
     return {"op": "damage_monsters_in_location", "location": location, "results": results}
 
 
@@ -710,7 +719,7 @@ def _op_remove_monster(
     if token_id is None:
         raise EffectError("Не указан монстр для удаления")
     result = combat.remove_monster_by_effect(game, int(token_id))
-    return {"op": "remove_monster", **result}
+    return {"op": "remove_monster", **result.model_dump()}
 
 
 def _op_spawn_monster(
