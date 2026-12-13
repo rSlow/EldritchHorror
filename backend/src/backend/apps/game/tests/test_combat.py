@@ -223,6 +223,8 @@ class DefeatEffectsTests(CombatTestBase):
         card = self._monster_card(3613, "Маньяк")
         axe = Card.objects.create(
             external_id=225, name="Топор", card_type="Актив", effect={})
+        self.game.state["asset_deck"] = {
+            "cards": [axe.id], "discard": []}
         self._add_monster_with_card(7, card)
         res = combat.fight_monster(self.game, self.players[0].id, 7)
         self.assertTrue(res.defeat_effects.applied)

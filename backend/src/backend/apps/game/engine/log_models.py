@@ -106,12 +106,19 @@ class ModifySkillLog(LogEntryBase):
 
 
 class GainItemLog(LogEntryBase):
-    """op=gain_item: получение карты-предмета (или пропуск — `skipped`)."""
+    """op=gain_item: получение карты-предмета (или пропуск — `skipped`).
+
+    `owner_player_id` заполняется, если явную карту взять нельзя: она уже
+    у сыщика (в т.ч. у другого/победившего) — индикация для UI.
+    """
 
     op: Literal["gain_item"] = "gain_item"
     player_id: int
     item: CardItem | None = None
     skipped: str = ""
+    card_id: int | None = None
+    card_name: str = ""
+    owner_player_id: int | None = None
 
 
 class DiscardItemLog(LogEntryBase):

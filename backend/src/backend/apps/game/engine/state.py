@@ -343,9 +343,30 @@ def _card_matches(
     return True
 
 
+# Корзины инвентаря, в которых лежат КАРТЫ (для поиска владельца/деталей).
+INVENTORY_CARD_BUCKETS = (
+    "assets", "uniques", "spells", "artifacts", "conditions",
+)
+
+
 def _remove_card_from_deck(deck: Deck, card_id: int) -> bool:
     """Убирает карту из неоткрытых или сброса. True — найдена."""
     return deck.take_by_id(card_id)
+
+
+def find_card_owner(game: Game, card_id: int) -> int | None:
+    """player_id сыщика, у которого на руках эта карта. None — ни у кого.
+
+    Нужно для правила «Получение определённой карты»: если все экземпляры
+    у других сыщиков (в т.ч. побеждённых), карту взять нельзя.
+    """
+    state = load_game_state(game)
+    for pid, inv in state.investigators.items():
+        for bucket in INVENTORY_CARD_BUCKETS:
+            if any(item.card_id == card_id
+                   for item in getattr(inv.inventory, bucket)):
+                return int(pid)
+    return None
 
 
 def take_card_from_decks(
@@ -358,9 +379,10 @@ def take_card_from_decks(
     """Забирает КОНКРЕТНУЮ карту из колоды/сброса/резерва активов.
 
     Нужно для `gain_item` по `card_id`/`card_external_id`: иначе карта
-    попадёт в инвентарь, оставаясь в колоде (дубль). Если карта ушла из
-    резерва активов, место сразу добирается (правила резерва), кроме
-    случая `refill_reserve=False` (например, внутри «Приобретения»).
+    попадёт в инвентарь, оставаясь в колоде (дубль). После поиска карты
+    колода тасуется (правило «Получение определённой карты»). Если карта
+    ушла из резерва активов, место сразу добирается (правила резерва),
+    кроме случая `refill_reserve=False` (например, «Приобретение»).
     Возвращает True, если карта где-то была найдена и убрана.
     """
     rng = rng or random.Random()
@@ -373,14 +395,45 @@ def take_card_from_decks(
         removed = True
     item_type = CARD_TYPE_ITEMS.get(card.card_type or "")
     attr = ITEM_DECK_ATTRS.get(item_type or "")
-    if attr:
-        deck = getattr(state, attr)
-        if _remove_card_from_deck(deck, card.id):
-            removed = True
+    deck = getattr(state, attr) if attr else None
+    if deck is not None and _remove_card_from_deck(deck, card.id):
+        removed = True
+        # Правило: после поиска карты колода тасуется.
+        rng.shuffle(deck.cards)
     save_game_state(game, state)
     if reserve_touched and refill_reserve:
         refill_asset_reserve(game, rng=rng)
     return removed
+
+
+def take_card_copy_by_name(
+    game: Game, card: Card, *, rng: random.Random | None = None
+) -> Card | None:
+    """Берёт ДРУГУЮ копию карты по имени: резерв → колода → сброс.
+
+    Нужно, когда конкретный экземпляр недоступен (например, у другого
+    сыщика), но в колодах есть другая копия той же карты. Резерв — только
+    для обычных активов; после найденной карты колода тасуется, резерв
+    добирается. Возвращает Card или None.
+    """
+    rng = rng or random.Random()
+    item_type = CARD_TYPE_ITEMS.get(card.card_type or "")
+    if item_type == "asset":
+        state = load_game_state(game)
+        for card_id in list(state.asset_reserve):
+            candidate = Card.objects.filter(id=card_id).first()
+            if (candidate is not None and candidate.id != card.id
+                    and candidate.name.strip() == card.name.strip()):
+                state.asset_reserve.remove(card_id)
+                save_game_state(game, state)
+                refill_asset_reserve(game, rng=rng)
+                return candidate
+    attr = ITEM_DECK_ATTRS.get(item_type or "")
+    if attr:
+        twin = draw_deck_by_name(game, attr, card.name, rng=rng)
+        if twin is not None and twin.id != card.id:
+            return twin
+    return None
 
 
 def _draw_filtered(

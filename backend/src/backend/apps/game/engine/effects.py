@@ -577,17 +577,43 @@ def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
 
     from apps.game.engine.state import (
         draw_item,
+        find_card_owner,
         return_card_to_deck,
+        take_card_copy_by_name,
         take_card_from_decks,
     )
 
     card = None
+    explicit = step.card_id is not None or step.card_external_id is not None
     card_id, explicit_card = _resolve_item_card(step, ctx)
-    if card_id is not None:
+    if explicit:
         card = explicit_card
-        if card is not None:
-            # Убираем из колоды/сброса/резерва: иначе карта будет дублем.
-            take_card_from_decks(game, card, rng=ctx.rng)
+        if card is None:
+            return log_models.GainItemLog(
+                player_id=pid, skipped="карта не найдена",
+                card_name=step.name or "")
+        # Правило «Получение определённой карты»: забираем из резерва,
+        # затем колоды, затем сброса. Если конкретный экземпляр недоступен
+        # (у другого сыщика), ищем другую копию по имени.
+        taken = take_card_from_decks(game, card, rng=ctx.rng)
+        if not taken:
+            twin = take_card_copy_by_name(game, card, rng=ctx.rng)
+            if twin is not None:
+                card = twin
+                card_id = twin.id
+                taken = True
+        if not taken:
+            owner = find_card_owner(game, card.id)
+            if owner == pid:
+                reason = "карта уже у сыщика"
+            elif owner is not None:
+                reason = "карта у другого сыщика"
+            else:
+                reason = "карта не найдена в колодах"
+            return log_models.GainItemLog(
+                player_id=pid, skipped=reason,
+                card_id=card.id, card_name=card.name,
+                owner_player_id=owner)
     else:
         from apps.game.engine.state import ITEM_DECK_ATTRS, load_game_state
 
@@ -632,7 +658,8 @@ def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
         step.item_type, card_id=card_id, name=name, subtype=subtype or "")
     getattr(inv.inventory, bucket).append(item)
     _save_inv(game, pid, inv)
-    return log_models.GainItemLog(player_id=pid, item=item)
+    return log_models.GainItemLog(
+        player_id=pid, item=item, card_id=card_id, card_name=name)
 
 
 def _item_subtype(item) -> str:
@@ -679,23 +706,37 @@ def _op_discard_item(game, step: effect_models.DiscardItemStep, ctx: EffectConte
     inv = _inv(game, pid)
     bucket = _item_bucket(step.item_type)
     lst = getattr(inv.inventory, bucket)
+    card_ref = step.card_id
+    is_ref = isinstance(card_ref, str) and card_ref.startswith("$")
+    # Фиксированный id/external_id — строго; ссылка $choice.* может не
+    # разрешиться (выбор не передан) → детерминированный запасной вариант.
+    explicit = ((card_ref is not None and not is_ref)
+                or step.card_external_id is not None)
     card_id, card = _resolve_item_card(step, ctx)
     removed = None
-    if card_id is not None:
+    if explicit and card_id is not None:
         found = next((x for x in lst if x.card_id == card_id), None)
         if found:
             lst.remove(found)
             removed = found
-    elif step.subtype:
-        # «Сбросьте 1 актива-союзника / заклинание-Ореол»: последний
-        # подходящий по признаку.
-        for item in reversed(lst):
-            if _item_matches(item, step.subtype):
-                lst.remove(item)
-                removed = item
-                break
-    elif lst:
-        removed = lst.pop()
+        # Явная карта не найдена/не у сыщика — ничего не сбрасываем.
+    elif not explicit:
+        if card_id is not None:
+            found = next((x for x in lst if x.card_id == card_id), None)
+            if found:
+                lst.remove(found)
+                removed = found
+        elif step.subtype:
+            # «Сбросьте 1 актива-союзника / заклинание-Ореол»: последний
+            # подходящий по признаку.
+            for item in reversed(lst):
+                if _item_matches(item, step.subtype):
+                    lst.remove(item)
+                    removed = item
+                    break
+        elif lst:
+            # Без id/подтипа (или выбор не передан) — последний предмет.
+            removed = lst.pop()
     _save_inv(game, pid, inv)
     if removed is not None:
         # Карта уходит в сброс/замешивается в колоду по правилам

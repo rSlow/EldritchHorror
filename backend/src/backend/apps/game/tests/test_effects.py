@@ -132,12 +132,17 @@ class SkillItemTests(EffectsTestBase):
         self.assertEqual(self.inv(1)["skill_modifiers"]["Знания"], 1)
 
     def test_gain_and_discard_item(self):
+        card = Card.objects.create(
+            external_id=9001, name="Нож", card_type="Актив", effect={})
+        self.game.state["asset_deck"] = {
+            "cards": [card.id], "discard": []}
+        self.game.save(update_fields=["state"])
         gain = {"steps": [{"op": "gain_item", "target": "self", "item_type": "asset",
-                           "card_id": 10, "name": "Нож"}]}
+                           "card_id": card.id, "name": "Нож"}]}
         effects.apply_effect(self.game, gain, {"player_id": 1})
         self.assertEqual(len(self.inv(1)["inventory"]["assets"]), 1)
         disc = {"steps": [{"op": "discard_item", "target": "self", "item_type": "asset",
-                           "card_id": 10}]}
+                           "card_id": card.id}]}
         effects.apply_effect(self.game, disc, {"player_id": 1})
         self.assertEqual(len(self.inv(1)["inventory"]["assets"]), 0)
 
@@ -543,6 +548,108 @@ class ItemDeckGainTests(EffectsTestBase):
         self.assertEqual(deck.cards, [])
         self.assertEqual(
             self.inv(1)["inventory"]["assets"][0]["card_id"], axe.id)
+
+    def test_gain_item_explicit_card_from_discard(self):
+        artifact = self._item_card(90032, "Статуя", "Артефакт")
+        self._set_deck("artifact_deck", discard=[artifact.id])
+        eff = {"steps": [{"op": "gain_item", "target": "self",
+                          "item_type": "artifact",
+                          "card_external_id": 90032}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(
+            self.inv(1)["inventory"]["artifacts"][0]["card_id"], artifact.id)
+        deck = state_module.load_game_state(self.game).artifact_deck
+        self.assertNotIn(artifact.id, deck.discard)
+        self.assertNotIn(artifact.id, deck.cards)
+
+    def test_gain_item_explicit_held_by_other_skipped(self):
+        artifact = self._item_card(90033, "Рубин", "Артефакт")
+        self.inv(2)["inventory"]["artifacts"].append(
+            {"card_id": artifact.id, "name": artifact.name, "side": 0})
+        self.game.save(update_fields=["state"])
+        self._set_deck("artifact_deck")
+        eff = {"steps": [{"op": "gain_item", "target": "self",
+                          "item_type": "artifact",
+                          "card_external_id": 90033}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        # Второй сыщик держит карту — новый экземпляр не появляется
+        self.assertEqual(self.inv(1)["inventory"]["artifacts"], [])
+        self.assertEqual(
+            self.inv(2)["inventory"]["artifacts"][0]["card_id"], artifact.id)
+        log = res["log"][0]
+        self.assertTrue(log.skipped)
+        self.assertEqual(log.owner_player_id, 2)
+        self.assertEqual(log.card_name, "Рубин")
+
+    def test_gain_item_explicit_already_owned_skipped(self):
+        artifact = self._item_card(90039, "Кубок", "Артефакт")
+        self.inv(1)["inventory"]["artifacts"].append(
+            {"card_id": artifact.id, "name": artifact.name, "side": 0})
+        self.game.save(update_fields=["state"])
+        self._set_deck("artifact_deck")
+        eff = {"steps": [{"op": "gain_item", "target": "self",
+                          "item_type": "artifact",
+                          "card_external_id": 90039}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(
+            len(self.inv(1)["inventory"]["artifacts"]), 1)
+        log = res["log"][0]
+        self.assertTrue(log.skipped)
+        self.assertEqual(log.owner_player_id, 1)
+
+    def test_gain_item_explicit_uses_other_copy(self):
+        exact = self._item_card(90034, "Ключ", "Артефакт")
+        copy = self._item_card(90035, "Ключ", "Артефакт")
+        self.inv(2)["inventory"]["artifacts"].append(
+            {"card_id": exact.id, "name": exact.name, "side": 0})
+        self.game.save(update_fields=["state"])
+        self._set_deck("artifact_deck", cards=[copy.id])
+        eff = {"steps": [{"op": "gain_item", "target": "self",
+                          "item_type": "artifact",
+                          "card_external_id": 90034}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        # Взяли другую копию по имени, чужую не тронули
+        self.assertEqual(
+            self.inv(1)["inventory"]["artifacts"][0]["card_id"], copy.id)
+        self.assertEqual(
+            self.inv(2)["inventory"]["artifacts"][0]["card_id"], exact.id)
+        deck = state_module.load_game_state(self.game).artifact_deck
+        self.assertEqual(deck.cards, [])
+
+    def test_gain_item_explicit_not_in_decks_skipped(self):
+        self._item_card(90036, "Призрак", "Артефакт")
+        self._set_deck("artifact_deck")
+        eff = {"steps": [{"op": "gain_item", "target": "self",
+                          "item_type": "artifact",
+                          "card_external_id": 90036}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["inventory"]["artifacts"], [])
+        self.assertTrue(res["log"][0].skipped)
+
+    def test_gain_item_explicit_missing_db_card_does_not_draw(self):
+        """Явный external_id без карты в БД — не случайный добор."""
+        filler = self._item_card(90037, "Статуя", "Артефакт")
+        self._set_deck("artifact_deck", cards=[filler.id])
+        eff = {"steps": [{"op": "gain_item", "target": "self",
+                          "item_type": "artifact",
+                          "card_external_id": 999999}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["inventory"]["artifacts"], [])
+        self.assertTrue(res["log"][0].skipped)
+        deck = state_module.load_game_state(self.game).artifact_deck
+        self.assertEqual(deck.cards, [filler.id])
+
+    def test_discard_item_explicit_missing_does_not_discard_last(self):
+        keeper = self._item_card(90038, "Статуя", "Артефакт")
+        self.inv(1)["inventory"]["artifacts"].append(
+            {"card_id": keeper.id, "name": keeper.name, "side": 0})
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "discard_item", "target": "self",
+                          "item_type": "artifact",
+                          "card_external_id": 999998}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(
+            self.inv(1)["inventory"]["artifacts"][0]["card_id"], keeper.id)
 
     def test_gain_item_duplicate_spell_redraws(self):
         copy1 = self._item_card(90025, "Око", "Заклинание")
@@ -1745,9 +1852,25 @@ class ContactMarkupTests(EffectsTestBase):
         return data[str(ext_id)]
 
     def _card(self, ext_id, name, card_type="Монстр", toughness="2"):
-        return Card.objects.create(
+        card = Card.objects.create(
             external_id=ext_id, name=name, card_type=card_type,
             data={"meta": {"Стойкость": toughness}}, effect={})
+        # Явный gain_item ищет карту в колоде/сбросе/резерве — кладём её
+        # в соответствующую колоду (как в реальной партии).
+        deck_attrs = {
+            "Артефакт": "artifact_deck",
+            "Заклинание": "spell_deck",
+            "Актив": "asset_deck",
+            "Уникальный актив": "unique_deck",
+        }
+        attr = deck_attrs.get(card_type)
+        if attr:
+            deck = self.game.state.setdefault(
+                attr, {"cards": [], "discard": []})
+            deck.setdefault("cards", []).append(card.id)
+            deck.setdefault("discard", [])
+            self.game.save(update_fields=["state"])
+        return card
 
     def _place_clue(self, location="arkham"):
         self.game.state["clues_on_board"].append({"location_id": location})
