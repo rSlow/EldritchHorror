@@ -606,6 +606,18 @@ class ItemDeckGainTests(EffectsTestBase):
         names = [c["name"] for c in self.inv(1)["inventory"]["conditions"]]
         self.assertEqual(names, ["Дар"])
 
+    def test_discard_condition_subtype_falls_back_to_card(self):
+        """У предмета нет subtype — берём признак из карты в БД."""
+        card = self._item_card(90031, "Дар", "Состояние", subtype="Дар")
+        self.inv(1)["inventory"]["conditions"] = [
+            {"card_id": card.id, "name": "Дар", "side": 0},
+        ]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "discard_condition", "target": "self",
+                          "subtype": "Дар"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["inventory"]["conditions"], [])
+
 
 class NearestTypeTests(EffectsTestBase):
     """nearest_location по типу локации (city/wild/sea) и равенство."""
@@ -1658,6 +1670,63 @@ class EnumValidationTests(TestCase):
         with self.assertRaises(ValidationError):
             # заведомо несуществующий навык — должен отклоняться
             MonsterCheck(skill="Неведомый навык")
+
+    def test_item_subtype_is_enum(self):
+        step = effect_models.parse_step(
+            {"op": "gain_item", "item_type": "asset", "subtype": "Союзник"})
+        self.assertEqual(step.subtype, "Союзник")
+        self.assertIsInstance(step.subtype, str)
+        # Опечатка и неверный регистр — ошибка валидации
+        with self.assertRaises(ValidationError):
+            effect_models.parse_step(
+                {"op": "gain_item", "item_type": "asset",
+                 "subtype": "Союзникк"})
+        with self.assertRaises(ValidationError):
+            effect_models.parse_step(
+                {"op": "gain_item", "item_type": "asset",
+                 "subtype": "союзник"})
+
+    def test_spell_kind_is_enum(self):
+        step = effect_models.parse_step(
+            {"op": "gain_item", "item_type": "spell",
+             "spell_kind": "Ореол"})
+        self.assertEqual(step.spell_kind, "Ореол")
+        with self.assertRaises(ValidationError):
+            effect_models.parse_step(
+                {"op": "gain_item", "item_type": "spell",
+                 "spell_kind": "Аура"})
+
+    def test_condition_category_is_enum(self):
+        step = effect_models.parse_step(
+            {"op": "gain_condition", "subtype": "Дар"})
+        self.assertEqual(step.subtype, "Дар")
+        discard = effect_models.parse_step(
+            {"op": "discard_condition", "subtype": "Соглашение"})
+        self.assertEqual(discard.subtype, "Соглашение")
+        with self.assertRaises(ValidationError):
+            effect_models.parse_step(
+                {"op": "gain_condition", "subtype": "Дары"})
+        with self.assertRaises(ValidationError):
+            effect_models.parse_step(
+                {"op": "discard_condition", "subtype": "соглашение"})
+
+    def test_optional_cost_subtype_enum(self):
+        good = {
+            "steps": [{
+                "op": "optional",
+                "cost": {"item_type": "asset", "subtype": "Союзник"},
+                "steps": [],
+            }]
+        }
+        self.assertEqual(effects.validate_effect(good), [])
+        bad = {
+            "steps": [{
+                "op": "optional",
+                "cost": {"item_type": "asset", "subtype": "Соратник"},
+                "steps": [],
+            }]
+        }
+        self.assertTrue(effects.validate_effect(bad))
 
 
 class ContactMarkupTests(EffectsTestBase):

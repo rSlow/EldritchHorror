@@ -29,33 +29,86 @@
 
 from __future__ import annotations
 
+from enum import Enum
+from typing import Union
+
 from pydantic import BaseModel, ConfigDict, Field
 
+
+class ItemCategory(str, Enum):
+    """Категория предмета (первая часть «Признака» карты-актива)."""
+
+    ALLY = "Союзник"
+    THING = "Вещь"
+    TRINKET = "Безделушка"
+    SERVICE = "Услуга"
+    TASK = "Задача"
+    ITEM = "Предмет"
+
+
+class ConditionCategory(str, Enum):
+    """Категория состояния (`meta.Признак` карт «Состояние»)."""
+
+    TALENT = "Талант"
+    BANE = "Напасть"
+    MADNESS = "Безумие"
+    OBSTACLE = "Препятствие"
+    GIFT = "Дар"
+    INJURY = "Травма"
+    AGREEMENT = "Соглашение"
+    ILLNESS = "Болезнь"
+    PURSUIT = "Погоня"
+    INFLUENCE = "Воздействие"
+    RESTRICTION = "Ограничение"
+    BARGAIN = "Сделка"
+
+
+class SpellKind(str, Enum):
+    """Вид заклинания (для заклинаний признак — это вид, не категория)."""
+
+    AURA = "Ореол"
+    CHARM = "Чары"
+    RITUAL = "Ритуал"
+
+
+class ItemSubtype(str, Enum):
+    """Нормализованные подтипы предметов (после `parse_traits`)."""
+
+    MAGICAL = "волшебный"
+    TEAM = "командный"
+    RELIC = "реликвия"
+    BOOK = "книга"
+    WEAPON = "оружие"
+    ELIXIR = "эликсир"
+    TAROT = "таро"
+    CHARACTER = "персонаж"
+    COMMON = "обычный"
+
+
+# Значение поля `subtype` в DSL: категория предмета/состояния, вид
+# заклинания или нормализованный подтип. Значения — русские (как в данных
+# карт), union ловит опечатки при валидации разметки.
+TraitTag = Union[ItemCategory, ConditionCategory, SpellKind, ItemSubtype]
+
 # Категории предметов (первая часть признака)
-ITEM_CATEGORIES = (
-    "Союзник", "Вещь", "Безделушка", "Услуга", "Задача", "Предмет",
-)
+ITEM_CATEGORIES = tuple(category.value for category in ItemCategory)
 # Виды заклинаний (признак заклинания — это его вид, не категория предмета)
-SPELL_KINDS = ("Ореол", "Чары", "Ритуал")
+SPELL_KINDS = tuple(kind.value for kind in SpellKind)
 
 # Категории состояний (meta.Признак карт «Состояние»)
-CONDITION_CATEGORIES = (
-    "Талант", "Напасть", "Безумие", "Препятствие", "Дар", "Травма",
-    "Соглашение", "Болезнь", "Погоня", "Воздействие", "Ограничение",
-    "Сделка",
-)
+CONDITION_CATEGORIES = tuple(category.value for category in ConditionCategory)
 
 # Нормализация подтипов: префикс в нижнем регистре → каноническое имя
 _SUBTYPE_PREFIXES = (
-    ("волшебн", "волшебный"),
-    ("командн", "командный"),
-    ("реликви", "реликвия"),
-    ("книг", "книга"),
-    ("оружи", "оружие"),
-    ("эликсир", "эликсир"),
-    ("таро", "таро"),
-    ("персонаж", "персонаж"),
-    ("обычн", "обычный"),
+    ("волшебн", ItemSubtype.MAGICAL.value),
+    ("командн", ItemSubtype.TEAM.value),
+    ("реликви", ItemSubtype.RELIC.value),
+    ("книг", ItemSubtype.BOOK.value),
+    ("оружи", ItemSubtype.WEAPON.value),
+    ("эликсир", ItemSubtype.ELIXIR.value),
+    ("таро", ItemSubtype.TAROT.value),
+    ("персонаж", ItemSubtype.CHARACTER.value),
+    ("обычн", ItemSubtype.COMMON.value),
 )
 
 
@@ -85,44 +138,44 @@ class ItemTraits(BaseModel):
     @property
     def ally(self) -> bool:
         """Карта — союзник (Союзник/Союзник — Персонаж)."""
-        return self.category == "Союзник"
+        return self.category == ItemCategory.ALLY.value
 
     @property
     def magical(self) -> bool:
-        return "волшебный" in self.subtypes
+        return ItemSubtype.MAGICAL.value in self.subtypes
 
     @property
     def team(self) -> bool:
-        return "командный" in self.subtypes
+        return ItemSubtype.TEAM.value in self.subtypes
 
     @property
     def relic(self) -> bool:
-        return "реликвия" in self.subtypes
+        return ItemSubtype.RELIC.value in self.subtypes
 
     @property
     def weapon(self) -> bool:
-        return "оружие" in self.subtypes
+        return ItemSubtype.WEAPON.value in self.subtypes
 
     @property
     def book(self) -> bool:
-        return "книга" in self.subtypes
+        return ItemSubtype.BOOK.value in self.subtypes
 
     @property
     def elixir(self) -> bool:
-        return "эликсир" in self.subtypes
+        return ItemSubtype.ELIXIR.value in self.subtypes
 
     @property
     def tarot(self) -> bool:
-        return "таро" in self.subtypes
+        return ItemSubtype.TAROT.value in self.subtypes
 
     @property
     def character(self) -> bool:
-        return "персонаж" in self.subtypes
+        return ItemSubtype.CHARACTER.value in self.subtypes
 
     @property
     def task(self) -> bool:
         """Карта — личное задание («Задача» уникального актива)."""
-        return self.category == "Задача"
+        return self.category == ItemCategory.TASK.value
 
     def matches(self, query: str | None) -> bool:
         """Совпадает ли предмет с подтипом/категорией из фильтра разметки.

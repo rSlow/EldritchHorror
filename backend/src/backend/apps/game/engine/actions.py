@@ -528,9 +528,10 @@ def do_acquire(
         # «Долг» — карта состояния; тянем из колоды состояний по коду.
         from apps.game.engine.state import draw_condition
         debt = draw_condition(game, code="debt", rng=rng)
-        inv.inventory.add_condition(
-            "Долг", card_id=debt.id if debt else None
-        )
+        if debt is not None:
+            inv.inventory.add_condition(
+                "Долг", card_id=debt.id, subtype=debt.subtype or ""
+            )
 
     _save_inv(game, player_id, inv)
 

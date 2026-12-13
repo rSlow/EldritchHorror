@@ -43,6 +43,11 @@ from apps.game.engine.state_models import (
     OptionalCost,
     Skill,
 )
+from apps.game.engine.traits import (
+    ConditionCategory,
+    SpellKind,
+    TraitTag,
+)
 from apps.game.engine.triggers import EffectTrigger
 
 # Кто цель шага: сам сыщик, другой, активный (или явный player_id).
@@ -318,8 +323,8 @@ class GainItemStep(TargetedStep):
     card_id: Ref | None = None
     card_external_id: int | None = None
     name: str = ""
-    subtype: str = ""
-    spell_kind: Literal["Ореол", "Чары", "Ритуал"] | None = None
+    subtype: TraitTag | None = None
+    spell_kind: SpellKind | None = None
     max_cost: int | None = None
     from_reserve: bool = False
 
@@ -335,34 +340,35 @@ class DiscardItemStep(TargetedStep):
     item_type: ItemType
     card_id: Ref | None = None
     card_external_id: int | None = None
-    subtype: str = ""
+    subtype: TraitTag | None = None
 
 
 class GainConditionStep(TargetedStep):
     """Получить состояние (op=gain_condition).
 
     `code` — код типа состояния (`ConditionCode`), по нему тянется карта
-    из колоды; `subtype` — категория («Безумие», «Дар», «Соглашение»);
-    без них — случайное состояние (снизу колоды). Дубликат (такое имя уже
-    есть у сыщика) сбрасывается, и карта тянется снова.
+    из колоды; `subtype` — категория состояния (`ConditionCategory`:
+    «Безумие», «Дар», «Соглашение»); без них — случайное состояние (снизу
+    колоды). Дубликат (такое имя уже есть у сыщика) сбрасывается, и карта
+    тянется снова.
     """
 
     op: Literal["gain_condition"] = "gain_condition"
     code: ConditionCode | None = None
     card_id: int | None = None
     name: str = ""
-    subtype: str = ""
+    subtype: ConditionCategory | None = None
 
 
 class DiscardConditionStep(TargetedStep):
     """Сбросить состояние (op=discard_condition).
 
-    Указывается `name` или категория `subtype` («Безумие», «Дар», …).
+    Указывается `name` или категория `subtype` (`ConditionCategory`).
     """
 
     op: Literal["discard_condition"] = "discard_condition"
     name: str = ""
-    subtype: str = ""
+    subtype: ConditionCategory | None = None
 
     @model_validator(mode="after")
     def _require_name_or_subtype(self) -> "DiscardConditionStep":

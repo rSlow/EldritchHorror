@@ -23,8 +23,13 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **512 тест OK**, `manage.py check` чистый.
+- **518 тест OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «Признаки предметов/состояний: enum’ы и теги» — `ItemCategory`,
+    `ConditionCategory`, `SpellKind`, `ItemSubtype`, union `TraitTag`;
+    DSL `subtype`/`spell_kind`/`cost.subtype` валидируются (русские
+    значения как в картах); `ConditionItem.subtype` + fallback из `Card`;
+    «Долг» при ссуде получает тег;
   - «Колоды, фаза 3: Deck, модели предметов, фильтры, 3614» —
     `Deck` = неоткрытые + сброс (без `index`), карты-предметы отдельными
     моделями (`AssetItem`/`UniqueItem`/…), `Inventory.uniques`,
@@ -572,7 +577,7 @@
 монстров (`on_horror_*`/`on_damage_*`/`on_*_lost`, `skip_damage`);
 `engine/traits.py` (таксономия), предметные колоды/резерв и публичный
 `/state`; `nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
-DSL; **512 тест OK**.
+DSL; **518 тест OK**.
 
 Сделано 14.12.2026 (продолжение): **3613 «выбор игрока»** — `optional`
 монстра приостанавливает бой (`pending.resume` = `CombatResume`), при
@@ -590,6 +595,13 @@ DSL; **512 тест OK**.
 `max_cost`/`from_reserve`), поиск «колода → сброс» с тасовкой, явная карта
 забирается из колод/резерва; дубликаты заклинаний/состояний; состояния по
 категориям; размечен `3614` (артефакт за победу).
+
+Сделано следом: **enum’ы признаков** — `ItemCategory`/`ConditionCategory`/
+`SpellKind`/`ItemSubtype` + union `TraitTag`; DSL-поля `subtype`,
+`spell_kind`, `optional.cost.subtype` валидируются (значения русские, как
+в данных карт; опечатка/регистр — ошибка). При получении состояния тег
+копируется в `ConditionItem.subtype`; если тега нет — фильтр берёт его из
+`Card` (fallback). «Долг» при банковской ссуде тоже получает тег.
 
 Что дальше (по убыванию приоритета):
 1. **Колоды, фаза 4** (см. backlog): UI/API — корзина `uniques`, выбор
@@ -900,13 +912,13 @@ TurnState` (`state` остаётся JSON-границей).
   резерв открыты (лицом вверх), мифы — `mythos_remaining`; исходный
   `Game.state` не мутируется.
 - Тесты: `test_decks` (8), `test_public_state` (3),
-  `ItemDeckGainTests` (4), acquire-резерв (5).
+  `ItemDeckGainTests` (12), acquire-резерв (5).
 
 ### Тесты
 
 - `test_effects`: `NearestVictimTests` (2), `MoveTowardTests` (5),
   `AmbushTests` (4), `ChooseLocationTests` (8), `TakeClueTests` (3),
-  `MoveClueTests` (3), `NearestTypeTests` (4), `EnumValidationTests` (5),
+  `MoveClueTests` (3), `NearestTypeTests` (4), `EnumValidationTests` (10),
   `ContactMarkupTests` (18), `CloseGateTests` (2),
   `OnSpawnTests` (4), `MonsterAbilitiesTests` (7), `test_ctx_set` (1).
 - `test_traits` (10): таксономия предметов/состояний; `TraitMatchesTests`
@@ -915,6 +927,8 @@ TurnState` (`state` остаётся JSON-границей).
   тасовка сброса/забор по id), `FilteredDrawTests` (7: подтип, цена,
   резерв, уникальные без «Задач», состояния, забор карты из колод);
   `test_public_state` (3): колоды/резерв/сброс и публичный вид состояния.
+- `test_actions`: `AcquireTests` (+1: тег «Долга» при ссуде и сброс по
+  категории «Соглашение»).
 - `test_combat`: `AmbushCombatTests` (2) + сохранение reaction-pending
   в `/fight` (1) + `AftermathTests` (4) + `DefeatEffectsTests` (5, вкл.
   3614 → артефакт) + `MitigationChoiceTests` (6): пауза боя на выбор
@@ -922,7 +936,7 @@ TurnState` (`state` остаётся JSON-границей).
   послебоевые шаги засады.
 - `test_reactions`: `LocationChoiceTests` (4).
 - `test_mythos`: `ReckoningMarkupTests` (20), `OnSpawnMarkupTests` (2).
-- Итого **512 тест OK**.
+- Итого **518 тест OK**.
 
 ## ВАЖНО (окружение)
 

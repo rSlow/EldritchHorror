@@ -42,7 +42,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from apps.game.engine import effect_models, effects, log_models, traits
+from apps.game.engine import effect_models, effects, log_models
 from apps.game.models import Card, Game
 from apps.game.engine.results import ReactionResolveResult
 from apps.game.engine.state_models import (
@@ -492,7 +492,7 @@ def _resolve_optional(
             bucket = effects._item_bucket(cost.item_type)
             items = getattr(inv.inventory, bucket)
             candidates = [
-                x for x in items if traits.item_matches(x, cost.subtype)
+                x for x in items if effects._item_matches(x, cost.subtype)
             ]
             card_id = getattr(chosen, "card_id", None)
             item = None

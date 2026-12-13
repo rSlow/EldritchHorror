@@ -20,6 +20,8 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from apps.game.engine.traits import TraitTag
+
 
 class Skill(str, Enum):
     """Базовые навыки сыщика (строковые значения — как в данных карт).
@@ -525,12 +527,12 @@ class OptionalCost(BaseModel):
     шаг не предлагается.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", use_enum_values=True)
 
     clues: int | None = None
     focus: int | None = None
     item_type: ItemType | None = None
-    subtype: str | None = None
+    subtype: TraitTag | None = None
 
 
 class CombatResume(BaseModel):

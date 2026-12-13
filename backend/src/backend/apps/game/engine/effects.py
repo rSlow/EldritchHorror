@@ -635,6 +635,37 @@ def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
     return log_models.GainItemLog(player_id=pid, item=item)
 
 
+def _item_subtype(item) -> str:
+    """Признак предмета инвентаря; если пуст — берём из карты в БД.
+
+    Нужно для фильтров по категории (`discard_condition subtype`,
+    `discard_item subtype`, цена `optional`): старые/тестовые предметы
+    могли быть добавлены без `subtype`, но карта в БД его знает.
+    """
+    raw = (
+        getattr(item, "subtype", "")
+        if not isinstance(item, dict)
+        else item.get("subtype", "")
+    )
+    if raw:
+        return raw
+    card_id = (
+        getattr(item, "card_id", None)
+        if not isinstance(item, dict)
+        else item.get("card_id")
+    )
+    if card_id:
+        card = Card.objects.filter(id=card_id).first()
+        if card is not None:
+            return card.subtype or ""
+    return ""
+
+
+def _item_matches(item, query: str | None) -> bool:
+    """Совпадает ли предмет с фильтром по признаку (с fallback из карты)."""
+    return traits.parse_traits(_item_subtype(item)).matches(query)
+
+
 def _has_item_named(inv: InvestigatorState, bucket: str, name: str) -> bool:
     """Есть ли у сыщика карта с таким именем в корзине (дубликат)."""
     return any(
@@ -659,7 +690,7 @@ def _op_discard_item(game, step: effect_models.DiscardItemStep, ctx: EffectConte
         # «Сбросьте 1 актива-союзника / заклинание-Ореол»: последний
         # подходящий по признаку.
         for item in reversed(lst):
-            if traits.item_matches(item, step.subtype):
+            if _item_matches(item, step.subtype):
                 lst.remove(item)
                 removed = item
                 break
@@ -755,7 +786,7 @@ def _op_discard_condition(game, step: effect_models.DiscardConditionStep, ctx: E
     name = step.name
     if not name and step.subtype:
         for item in reversed(inv.inventory.conditions):
-            if traits.item_matches(item, step.subtype):
+            if _item_matches(item, step.subtype):
                 name = item.name
                 break
     if name:
@@ -1831,7 +1862,7 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
         if cost.item_type is not None:
             bucket = _item_bucket(cost.item_type)
             items = getattr(inv.inventory, bucket)
-            if not any(traits.item_matches(x, cost.subtype) for x in items):
+            if not any(_item_matches(x, cost.subtype) for x in items):
                 return _skip_with_else("нет предмета для цены")
 
     existing = reactions.get_pending(game)

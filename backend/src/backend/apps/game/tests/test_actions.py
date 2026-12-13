@@ -7,7 +7,7 @@ import random
 from django.test import TestCase
 from pydantic import ValidationError
 
-from apps.game.engine import actions, phases
+from apps.game.engine import actions, effects, phases
 from apps.game.models import Card, Expansion, Game, Player
 from apps.game.tests.test_helpers import make_condition_cards, condition_deck
 from apps.users.models import User
@@ -134,6 +134,26 @@ class AcquireTests(ActionsTestBase):
         res = actions.do_acquire(self.game, self.players[0].id, take_loan=True, rng=random.Random(1))
         self.assertTrue(res.loan_taken)
         self.assertIn("Долг", [c["name"] for c in self.inv(0)["inventory"]["conditions"]])
+
+    def test_acquire_loan_debt_has_category_tag(self):
+        """«Долг» получает признак карты — сброс по категории работает."""
+        debt = Card.objects.create(
+            external_id=95100, name="Долг", card_type="Состояние",
+            subtype="Соглашение — Обычное",
+            data={"meta": {"code": "debt"}}, effect={})
+        self.game.state["condition_deck"] = {
+            "cards": [debt.id], "discard": []}
+        self.game.save(update_fields=["state"])
+        actions.do_acquire(
+            self.game, self.players[0].id, take_loan=True,
+            rng=random.Random(1))
+        cond = self.inv(0)["inventory"]["conditions"][0]
+        self.assertEqual(cond["subtype"], "Соглашение — Обычное")
+        eff = {"steps": [{"op": "discard_condition", "target": "self",
+                          "subtype": "Соглашение"}]}
+        effects.apply_effect(
+            self.game, eff, {"player_id": self.players[0].id})
+        self.assertEqual(self.inv(0)["inventory"]["conditions"], [])
 
     def test_acquire_loan_twice_blocked(self):
         actions.do_acquire(self.game, self.players[0].id, take_loan=True, rng=random.Random(1))
