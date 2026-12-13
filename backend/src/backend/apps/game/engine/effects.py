@@ -73,6 +73,7 @@ OPS = (
     "move_toward",
     "nearest_location",
     "open_gate",
+    "close_gate",
     "start_combat",
     "ambush",
     "choose_location",
@@ -1056,6 +1057,28 @@ def _op_open_gate(
     return log_models.OpenGateLog(**res.model_dump())
 
 
+def _op_close_gate(game, step: effect_models.CloseGateStep, ctx: EffectContext):
+    """Убирает (сбрасывает) врата с поля в локации.
+
+    Параметры: `location` — локация врат (по умолчанию ctx.location;
+    можно ссылку `$choice.x`). Нет врат — `removed=False`.
+    """
+    state = _state(game)
+    location = resolve_location_id(
+        state.world, _resolve(step.location, ctx) or ctx.location)
+    gates = list(state.gates)
+    removed = False
+    for i, gate in enumerate(gates):
+        if gate.location_id == location:
+            gates.pop(i)
+            removed = True
+            break
+    if removed:
+        state.gates = gates
+        _save_state(game, state)
+    return log_models.CloseGateLog(location=location, removed=removed)
+
+
 def _op_start_combat(
     game, step: effect_models.StartCombatStep, ctx: EffectContext
 ):
@@ -1621,34 +1644,41 @@ def _op_roll_die(game, step: effect_models.RollDieStep, ctx: EffectContext):
 def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
     """Необязательный шаг «можете …» с опциональной ценой.
 
-    «Можете потратить 1 улику, чтобы …» / «Можете взять состояние
-    Тёмная сделка, чтобы …». Сервер НЕ применяет шаг молча: он ставит
-    pending_choice (kind="optional") и ждёт ответа игрока (как реакция).
+    «Можете потратить 1 улику / сбросить заклинание, чтобы …»; «В противном
+    случае …» — это `else_steps` (в разметке `else`). Сервер НЕ применяет
+    шаг молча: ставит `pending_choice(kind="optional")` и ждёт ответа.
 
-    Разметка:
-        {"op": "optional",
-         "cost": {"clues": 1},          # опционально: цена (проверяется)
-         "steps": [ ... ]}              # что произойдёт при согласии
-
-    Если цена не по карману — шаг пропускается (не предлагаем).
+    Если цены не хватает:
+    - есть `else_steps` → применяем их сразу (по тексту «если не …»);
+    - иначе шаг пропускается.
     Если pending уже стоит — не перезаписываем (пропускаем).
 
-    Возвращает {"op": "optional", "pending": bool, "skipped": reason?}.
+    Возвращает `OptionalLog` (pending/skipped + вложенный лог else).
     """
     from apps.game.engine import reactions
 
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
+    cost = step.cost
+    else_steps = [bind_ctx(s.model_dump(), ctx) for s in step.else_steps]
+
+    def _skip_with_else(reason: str):
+        log: list = []
+        if else_steps:
+            log = apply_steps(game, else_steps, ctx)
+        return log_models.OptionalLog(
+            skipped=reason, pending=False, log=log)
 
     # Проверка цены: если не хватает — не предлагаем
-    cost = step.cost
     if cost is not None:
         if cost.clues is not None and inv.inventory.clue_count() < cost.clues:
-            return log_models.OptionalLog(
-                skipped="недостаточно clues")
+            return _skip_with_else("недостаточно clues")
         if cost.focus is not None and inv.inventory.focus_count() < cost.focus:
-            return log_models.OptionalLog(
-                skipped="недостаточно focus")
+            return _skip_with_else("недостаточно focus")
+        if cost.item_type is not None:
+            bucket = _item_bucket(cost.item_type)
+            if not getattr(inv.inventory, bucket):
+                return _skip_with_else("нет предмета для цены")
 
     if reactions.get_pending(game) is not None:
         return log_models.OptionalLog(skipped="уже ждём ответа")
@@ -1657,6 +1687,7 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
         game,
         player_id=pid,
         steps=[bind_ctx(s.model_dump(), ctx) for s in step.steps],
+        else_steps=else_steps,
         cost=cost.model_dump(exclude_none=True) if cost else {},
         prompt=step.prompt,
         resume=ctx.resume or None,
@@ -1708,6 +1739,7 @@ _HANDLERS = {
     "move_toward": _op_move_toward,
     "nearest_location": _op_nearest_location,
     "open_gate": _op_open_gate,
+    "close_gate": _op_close_gate,
     "start_combat": _op_start_combat,
     "ambush": _op_ambush,
     "choose_location": _op_choose_location,

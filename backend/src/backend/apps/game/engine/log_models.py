@@ -271,6 +271,14 @@ class OpenGateLog(LogEntryBase):
     doom: int = 0
 
 
+class CloseGateLog(LogEntryBase):
+    """op=close_gate: сброс врат с поля."""
+
+    op: Literal["close_gate"] = "close_gate"
+    location: str = ""
+    removed: bool = False
+
+
 class StartCombatLog(LogEntryBase):
     """op=start_combat: отложенный бой из эффекта."""
 
@@ -387,6 +395,7 @@ class OptionalLog(LogEntryBase):
     pending: bool = False
     skipped: str | None = None
     pending_id: str | None = None
+    log: list["EffectLogEntry"] = Field(default_factory=list)
 
 
 class GrantActionLog(LogEntryBase):
@@ -431,6 +440,7 @@ LOG_MODELS = (
     MoveTowardLog,
     NearestLocationLog,
     OpenGateLog,
+    CloseGateLog,
     StartCombatLog,
     AmbushLog,
     ChooseLocationLog,
@@ -459,6 +469,7 @@ for _model in (
     FlipSelfLog,
     RollDieLog,
     ChooseLocationLog,
+    OptionalLog,
 ):
     _model.model_rebuild()
 

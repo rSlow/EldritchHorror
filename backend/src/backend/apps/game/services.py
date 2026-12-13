@@ -763,7 +763,7 @@ def resolve_mythos(user, game: Game) -> dict[str, Any]:
 @transaction.atomic
 def resolve_reaction(
     user, game: Game, reaction_id: str, apply: bool,
-    *, location: str | None = None,
+    *, location: str | None = None, choice=None,
 ) -> dict[str, Any]:
     """Разрешает ожидающую реакцию (применить/отказаться) и продолжает.
 
@@ -778,7 +778,8 @@ def resolve_reaction(
     player = _player_of(game, user)
     try:
         res = reactions.resolve(
-            game, player.id, reaction_id, apply, location=location)
+            game, player.id, reaction_id, apply,
+            location=location, choice=choice)
     except reactions.ReactionError as e:
         raise LobbyError(str(e))
 

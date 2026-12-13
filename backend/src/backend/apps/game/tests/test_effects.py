@@ -365,6 +365,27 @@ class MoveClueTests(EffectsTestBase):
         self.assertEqual(self.game.state["clues_on_board"], [])
 
 
+class CloseGateTests(EffectsTestBase):
+    """op=close_gate — сброс врат с поля."""
+
+    def _gate(self, location):
+        self.game.state.setdefault("gates", []).append(
+            {"location_id": location, "symbol": "синий"})
+        self.game.save(update_fields=["state"])
+
+    def test_removes_gate_in_location(self):
+        self._gate("arkham")
+        eff = {"steps": [{"op": "close_gate", "location": "arkham"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertTrue(res["log"][0].removed)
+        self.assertEqual(self.game.state["gates"], [])
+
+    def test_no_gate_removed_false(self):
+        eff = {"steps": [{"op": "close_gate", "location": "arkham"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertFalse(res["log"][0].removed)
+
+
 class NearestTypeTests(EffectsTestBase):
     """nearest_location по типу локации (city/wild/sea) и равенство."""
 
@@ -1461,12 +1482,29 @@ class ContactMarkupTests(EffectsTestBase):
         self.game.save(update_fields=["state"])
         return card
 
-    def _run(self, ext_id, zone, rng_value=6, location="arkham"):
+    def _run(self, ext_id, zone, rng_value=6, location="arkham",
+             choice=None):
         eff = self._load(ext_id)
         return effects.apply_effect(
             self.game, eff,
             {"player_id": 1, "zone": zone, "location": location,
-             "rng": self._rng(rng_value)})
+             "choice": choice or {}, "rng": self._rng(rng_value)})
+
+    def _add_spell(self, ext_id=7010, name="Туманы Релеха"):
+        card = Card.objects.create(
+            external_id=ext_id, name=name, card_type="Заклинание", effect={})
+        self.inv(1)["inventory"]["spells"].append(
+            {"card_id": card.id, "name": name, "side": 0})
+        self.game.save(update_fields=["state"])
+        return card
+
+    def _add_monster(self, token_id, location):
+        self.game.state["monsters"].append({
+            "token_id": token_id, "name": "Гуль", "location_id": location,
+            "toughness": 5, "current_health": 0,
+            "horror": None, "damage": None, "epic": False, "abilities": [],
+        })
+        self.game.save(update_fields=["state"])
 
     def test_2019_sea_success_gains_artifact(self):
         artifact = self._card(513, "Причудливая статуя", "Артефакт")
@@ -1592,3 +1630,57 @@ class ContactMarkupTests(EffectsTestBase):
         self.assertTrue(res.applied)
         artifacts = self.inv(1)["inventory"]["artifacts"]
         self.assertEqual(artifacts[0]["card_id"], artifact.id)
+
+    def test_2009_city_optional_spell_for_artifact(self):
+        artifact = self._card(504, "Серебряный ключ", "Артефакт")
+        spell = self._add_spell()
+        self._place_clue("arkham")
+        self._run(2009, "Город", rng_value=6)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(
+            self.game, 1, pending.id, apply=True,
+            choice={"card_id": spell.id})
+        self.assertEqual(self.inv(1)["inventory"]["spells"], [])
+        artifacts = self.inv(1)["inventory"]["artifacts"]
+        self.assertEqual(artifacts[0]["card_id"], artifact.id)
+
+    def test_2009_sea_fail_without_spell_discards_clue(self):
+        self._place_clue("arkham")
+        self._run(2009, "Море", rng_value=1)
+        self.assertEqual(self.game.state["clues_on_board"], [])
+        self.assertIsNone(reactions.get_pending(self.game))
+
+    def test_2017_sea_decline_discards_clue_and_ambushes(self):
+        self._card(3620, "Звёздное отродье")
+        self._place_clue("arkham")
+        self._run(2017, "Море")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=False)
+        self.assertEqual(self.game.state["clues_on_board"], [])
+        combat_pending = reactions.get_pending(self.game)
+        self.assertEqual(combat_pending.kind, "combat")
+
+    def test_2015_sea_spell_closes_gate(self):
+        spell = self._add_spell(7011)
+        self.game.state.setdefault("gates", []).append(
+            {"location_id": "london", "symbol": "синий"})
+        self.game.save(update_fields=["state"])
+        self._place_clue("arkham")
+        self._run(2015, "Море", rng_value=6)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(
+            self.game, 1, pending.id, apply=True,
+            choice={"card_id": spell.id, "gate_location": "london"})
+        self.assertEqual(self.game.state["gates"], [])
+        self.assertEqual(self.inv(1)["inventory"]["spells"], [])
+
+    def test_2025_city_removes_chosen_monster(self):
+        self._add_monster(7, "arkham")
+        self._place_clue("arkham")
+        self._run(
+            2025, "Город", rng_value=6,
+            choice={"monster_token_id": 7})
+        self.assertEqual(self.game.state["monsters"], [])

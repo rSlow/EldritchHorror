@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from apps.game.engine.state_models import (
     ConditionCode,
+    ItemType,
     MonsterCheck,
     OptionalCost,
     Skill,
@@ -44,8 +45,6 @@ Target = Literal["self", "other", "active"] | int | str
 # Число/идентификатор или ссылка "$ctx.x" / "$choice.x" из разметки.
 Ref = int | str
 
-# Виды предметов инвентаря (совпадает с effects._item_bucket).
-ItemType = Literal["asset", "spell", "artifact", "condition"]
 
 
 class ConditionBase(BaseModel):
@@ -580,6 +579,17 @@ class OpenGateStep(StepBase):
     random_location: bool = False
 
 
+class CloseGateStep(StepBase):
+    """Убрать (сбросить) врата с поля (op=close_gate).
+
+    `location` — локация врат (можно ссылку `$choice.x`; по умолчанию
+    ctx.location). Если врат в локации нет — `removed=False`.
+    """
+
+    op: Literal["close_gate"] = "close_gate"
+    location: str | None = None
+
+
 class StartCombatStep(StepBase):
     """Начать бой с монстром (op=start_combat)."""
 
@@ -670,12 +680,18 @@ class RollDieStep(StepBase):
 
 
 class OptionalStep(TargetedStep):
-    """Необязательный шаг «можете …» (op=optional)."""
+    """Необязательный шаг «можете …» (op=optional).
+
+    `cost` — цена согласия (улики/собранность/предмет); `steps` — что
+    произойдёт при согласии; `else_steps` (в разметке `else`) — что
+    произойдёт при **отказе** («В противном случае …»).
+    """
 
     op: Literal["optional"] = "optional"
     cost: OptionalCost | None = None
     prompt: str = ""
     steps: list["Step"] = Field(default_factory=list)
+    else_steps: list["Step"] = Field(default_factory=list, alias="else")
 
 
 class GrantActionStep(StepBase):
@@ -719,6 +735,7 @@ STEP_MODELS = (
     MoveTowardStep,
     NearestLocationStep,
     OpenGateStep,
+    CloseGateStep,
     StartCombatStep,
     AmbushStep,
     ChooseLocationStep,

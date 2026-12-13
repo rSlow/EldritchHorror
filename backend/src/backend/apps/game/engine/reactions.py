@@ -46,6 +46,7 @@ from apps.game.engine import effect_models, effects, log_models
 from apps.game.models import Card, Game
 from apps.game.engine.results import ReactionResolveResult
 from apps.game.engine.state_models import (
+    Choice,
     OptionalCost,
     PendingChoice,
     PendingResume,
@@ -238,6 +239,7 @@ def build_optional_pending(
     *,
     player_id: int,
     steps: list[dict[str, Any]],
+    else_steps: list[dict[str, Any]] | None = None,
     cost: OptionalCost | dict[str, Any] | None = None,
     prompt: str = "",
     resume: PendingResume | dict[str, Any] | None = None,
@@ -246,14 +248,16 @@ def build_optional_pending(
     """Создаёт PendingChoice (kind="optional") для шага «можете …».
 
     Игрок отвечает apply=True/False. При согласии применяются `steps`
-    (с предварительной оплатой `cost`). `location` — локация события:
-    отложенные шаги могут её использовать (`take_clue` и т.п.).
+    (с предварительной оплатой `cost`), при отказе — `else_steps`
+    («В противном случае …»). `location` — локация события: отложенные
+    шаги могут её использовать (`take_clue` и т.п.).
     """
     pending = PendingChoice(
         id=uuid.uuid4().hex,
         kind="optional",
         player_id=player_id,
         steps=list(steps or []),
+        else_steps=list(else_steps or []),
         cost=cost,
         prompt=prompt,
         resume=resume or None,
@@ -354,6 +358,7 @@ def resolve(
     *,
     rng=None,
     location: str | None = None,
+    choice: Choice | dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Разрешает ожидающий выбор (reaction/optional/grant/location).
 
@@ -378,7 +383,8 @@ def resolve(
     if kind == "location":
         return _resolve_location(game, pending, location, rng=rng)
     if kind == "optional":
-        return _resolve_optional(game, pending, apply, rng=rng)
+        return _resolve_optional(
+            game, pending, apply, rng=rng, choice=choice)
     if kind == "grant":
         return _resolve_grant(game, pending, apply, rng=rng)
     if kind == "combat":
@@ -394,6 +400,10 @@ def _resolve_reaction(
     amount = int(pending.amount)
     prevented = 0
     log: list[log_models.EffectLogEntry] = []
+
+    # Ожидание отвечено — снимаем ДО применения шагов: эффект карты может
+    # поставить новый pending (например, optional), его терять нельзя.
+    clear_pending(game)
 
     if apply:
         card = Card.objects.filter(id=pending.card_id).first()
@@ -415,7 +425,6 @@ def _resolve_reaction(
             # (сумма шагов prevent_loss), а не из ctx.
             prevented = _sum_prevented(log)
 
-    clear_pending(game)
     remaining = max(0, amount - prevented)
     return ReactionResolveResult(
         pending=pending,
@@ -427,12 +436,25 @@ def _resolve_reaction(
 
 
 def _resolve_optional(
-    game: Game, pending: PendingChoice, apply: bool, *, rng=None
+    game: Game, pending: PendingChoice, apply: bool, *, rng=None, choice=None
 ) -> ReactionResolveResult:
-    """Разрешает необязательный шаг: при согласии оплатить цену и применить."""
+    """Разрешает необязательный шаг.
+
+    При согласии оплачивается цена (улики/собранность/предмет) и
+    применяются `steps`; при отказе — `else_steps` («В противном случае»).
+    `choice` — выбор игрока (например, `card_id` предмета для оплаты).
+    """
     player_id = pending.player_id
     log: list[log_models.EffectLogEntry] = []
     paid = False
+    chosen = Choice.model_validate(choice or {})
+    ctx = effects.EffectContext(
+        player_id=player_id, location=pending.location,
+        choice=chosen, rng=rng)
+
+    # Ответ получен — снимаем ДО шагов (шаги могут поставить новый pending:
+    # например, ambush в ветке «иначе»).
+    clear_pending(game)
 
     if apply:
         from apps.game.engine.state import get_investigator, save_investigator
@@ -452,20 +474,38 @@ def _resolve_optional(
             if inv.inventory.focus_count() < amount:
                 raise ReactionError("Недостаточно собранности для оплаты")
             inv.inventory.spend_focus(amount)
+        if cost is not None and cost.item_type is not None:
+            bucket = effects._item_bucket(cost.item_type)
+            items = getattr(inv.inventory, bucket)
+            card_id = getattr(chosen, "card_id", None)
+            item = None
+            if card_id is not None:
+                card_id = int(card_id)
+                item = next(
+                    (x for x in items if x.card_id == card_id), None)
+            if item is None and items:
+                item = items[-1]
+            if item is None:
+                raise ReactionError("Нечем оплатить цену шага")
+            items.remove(item)
         paid = bool(
             cost is not None
-            and (cost.clues is not None or cost.focus is not None)
+            and (cost.clues is not None or cost.focus is not None
+                 or cost.item_type is not None)
         )
         save_investigator(game, player_id, inv)
 
-        ctx = effects.EffectContext(
-            player_id=player_id, location=pending.location, rng=rng)
         try:
             log = effects.apply_steps(game, pending.steps, ctx)
         except effects.EffectError as e:
             raise ReactionError(str(e))
+    elif pending.else_steps:
+        # Отказ: «В противном случае …»
+        try:
+            log = effects.apply_steps(game, pending.else_steps, ctx)
+        except effects.EffectError as e:
+            raise ReactionError(str(e))
 
-    clear_pending(game)
     return ReactionResolveResult(
         pending=pending,
         applied=apply,
@@ -496,12 +536,13 @@ def _resolve_location(
         choice={"location": chosen},
         rng=rng,
     )
+    # Ответ получен — снимаем ДО шагов (они могут поставить новый pending)
+    clear_pending(game)
     try:
         log = effects.apply_steps(game, pending.steps, ctx)
     except effects.EffectError as e:
         raise ReactionError(str(e))
 
-    clear_pending(game)
     return ReactionResolveResult(
         pending=pending, applied=True, log=log)
 

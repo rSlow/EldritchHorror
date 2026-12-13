@@ -393,6 +393,50 @@ class OptionalChoiceTests(ReactionTestBase):
         self.assertFalse(res["log"][0].pending)
         self.assertEqual(reactions.get_pending(self.game).id, first.id)
 
+    def _add_spell(self, ext_id=7001, name="Туманы"):
+        card = Card.objects.create(
+            external_id=ext_id, name=name, card_type="Заклинание", effect={})
+        self.inv()["inventory"]["spells"].append(
+            {"card_id": card.id, "name": name, "side": 0})
+        self.game.save(update_fields=["state"])
+        return card
+
+    def test_optional_item_cost_paid(self):
+        spell = self._add_spell()
+        self._run_optional({
+            "op": "optional", "cost": {"item_type": "spell"},
+            "steps": [{"op": "gain", "target": "self", "clues": 1}],
+        })
+        pending = reactions.get_pending(self.game)
+        res = reactions.resolve(
+            self.game, 1, pending.id, apply=True,
+            choice={"card_id": spell.id})
+        self.assertTrue(res.paid)
+        self.assertEqual(self.inv()["inventory"]["spells"], [])
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 3)
+
+    def test_optional_decline_runs_else(self):
+        self._run_optional({
+            "op": "optional",
+            "steps": [],
+            "else": [{"op": "lose", "target": "self", "sanity": 1}],
+        })
+        pending = reactions.get_pending(self.game)
+        reactions.resolve(self.game, 1, pending.id, apply=False)
+        self.assertEqual(self.inv()["sanity"], 2)
+
+    def test_optional_unaffordable_runs_else(self):
+        # Нет заклинаний для цены → ветка «иначе» применяется сразу
+        res = self._run_optional({
+            "op": "optional", "cost": {"item_type": "spell"},
+            "steps": [{"op": "gain", "target": "self", "clues": 1}],
+            "else": [{"op": "lose", "target": "self", "sanity": 1}],
+        })
+        self.assertFalse(res["log"][0].pending)
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(self.inv()["sanity"], 2)
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 2)
+
 
 class PendingChoiceModelTests(ReactionTestBase):
     """pending_choice — модель PendingChoice, не dict."""

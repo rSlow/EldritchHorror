@@ -40,6 +40,9 @@ class Skill(str, Enum):
 # Навыки в порядке для UI (совпадает с прежним state.SKILL_NAMES).
 SKILL_NAMES = tuple(skill.value for skill in Skill)
 
+# Виды предметов инвентаря (корзины Inventory; совпадает с effects._item_bucket)
+ItemType = Literal["asset", "spell", "artifact", "condition"]
+
 class Choice(BaseModel):
     """Произвольный выбор игрока (ключи задаёт разметка карты).
 
@@ -390,12 +393,15 @@ class OptionalCost(BaseModel):
     """Цена необязательного шага (`op=optional`, `PendingChoice.cost`).
 
     `None` означает «цены нет»; 0 — явно указанный ноль (`paid=True`).
+    `item_type` — сбросить 1 предмет указанного вида (заклинание и т.п.);
+    если такого предмета нет, шаг не предлагается.
     """
 
     model_config = ConfigDict(extra="allow")
 
     clues: int | None = None
     focus: int | None = None
+    item_type: ItemType | None = None
 
 
 class CombatResume(BaseModel):
@@ -478,6 +484,8 @@ class PendingChoice(BaseModel):
     options: list[str] = Field(default_factory=list)
     # Локация события (для отложенных шагов: take_clue, move и т.п.)
     location: str | None = None
+    # kind="optional": что применить при ОТКАЗЕ («в противном случае»)
+    else_steps: list[dict[str, Any]] = Field(default_factory=list)
     # Послебоевые шаги засады: применяются по итогу боевого контакта
     # («если победили» / «в противном случае»). Ссылки `$ctx.*` в них
     # разрешаются при применении (контекст боя: player_id, location,

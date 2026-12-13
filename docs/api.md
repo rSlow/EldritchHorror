@@ -146,7 +146,7 @@ PUT /api/game/games/{code}/mythos-config
 | POST | `/api/game/games/{code}/action` | Выполнить действие фазы действий |
 | POST | `/api/game/games/{code}/pass` | Завершить ход / сменить фазу |
 | POST | `/api/game/games/{code}/combat` | Бой с монстром |
-| POST | `/api/game/games/{code}/reaction` | Ответ на ожидающий выбор (реакция / optional / выбор локации) |
+| POST | `/api/game/games/{code}/reaction` | Ответ на ожидающий выбор (реакция / optional / локация); поля `apply`, `location`, `choice` |
 | POST | `/api/game/games/{code}/local-move` | Перемещение по местному пути (без действия) |
 | POST | `/api/game/games/{code}/lead` | Передать жетон ведущего |
 

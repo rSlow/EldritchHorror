@@ -1473,5 +1473,430 @@
         ]
       }
     ]
+  },
+  "2009": {
+    "trigger": "on_encounter",
+    "steps": [
+      {
+        "op": "if",
+        "condition": {
+          "type": "ctx_equals",
+          "field": "zone",
+          "value": "Город"
+        },
+        "then": [
+          {
+            "op": "check",
+            "skill": "Внимание",
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              },
+              {
+                "op": "optional",
+                "cost": {
+                  "item_type": "spell"
+                },
+                "prompt": "Сбросить заклинание, чтобы взять артефакт?",
+                "steps": [
+                  {
+                    "op": "gain_item",
+                    "target": "self",
+                    "item_type": "artifact",
+                    "card_external_id": 504
+                  }
+                ]
+              }
+            ],
+            "else": [
+              {
+                "op": "gain_condition",
+                "target": "self",
+                "code": "imprisonment"
+              }
+            ]
+          }
+        ],
+        "else": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "ctx_equals",
+              "field": "zone",
+              "value": "Глушь"
+            },
+            "then": [
+              {
+                "op": "ambush",
+                "card_external_id": 3601,
+                "victory_steps": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "else": [
+              {
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "if",
+                    "condition": {
+                      "type": "has_item",
+                      "item_type": "spell"
+                    },
+                    "then": [
+                      {
+                        "op": "optional",
+                        "cost": {
+                          "item_type": "spell"
+                        },
+                        "prompt": "Сбросить заклинание, чтобы сохранить улику?",
+                        "steps": [],
+                        "else": [
+                          {
+                            "op": "discard_clue",
+                            "location": "$ctx.location"
+                          }
+                        ]
+                      }
+                    ],
+                    "else": [
+                      {
+                        "op": "discard_clue",
+                        "location": "$ctx.location"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "2015": {
+    "trigger": "on_encounter",
+    "steps": [
+      {
+        "op": "if",
+        "condition": {
+          "type": "ctx_equals",
+          "field": "zone",
+          "value": "Город"
+        },
+        "then": [
+          {
+            "op": "ambush",
+            "card_external_id": 3601,
+            "victory_steps": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              }
+            ],
+            "otherwise_steps": [
+              {
+                "op": "gain_condition",
+                "target": "self",
+                "code": "paranoia"
+              }
+            ]
+          }
+        ],
+        "else": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "ctx_equals",
+              "field": "zone",
+              "value": "Глушь"
+            },
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              },
+              {
+                "op": "if",
+                "condition": {
+                  "type": "has_item",
+                  "item_type": "spell"
+                },
+                "then": [
+                  {
+                    "op": "check",
+                    "skill": "Воля",
+                    "then": [],
+                    "else": [
+                      {
+                        "op": "lose",
+                        "target": "self",
+                        "sanity": 1
+                      },
+                      {
+                        "op": "delay",
+                        "target": "self"
+                      }
+                    ]
+                  }
+                ],
+                "else": []
+              }
+            ],
+            "else": [
+              {
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  },
+                  {
+                    "op": "if",
+                    "condition": {
+                      "type": "has_item",
+                      "item_type": "spell"
+                    },
+                    "then": [
+                      {
+                        "op": "optional",
+                        "prompt": "Сбросить заклинание и закрыть врата?",
+                        "steps": [
+                          {
+                            "op": "discard_item",
+                            "target": "self",
+                            "item_type": "spell",
+                            "card_id": "$choice.card_id"
+                          },
+                          {
+                            "op": "close_gate",
+                            "location": "$choice.gate_location"
+                          }
+                        ]
+                      }
+                    ],
+                    "else": []
+                  }
+                ],
+                "else": []
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "2017": {
+    "trigger": "on_encounter",
+    "steps": [
+      {
+        "op": "if",
+        "condition": {
+          "type": "ctx_equals",
+          "field": "zone",
+          "value": "Город"
+        },
+        "then": [
+          {
+            "op": "check",
+            "skill": "Внимание",
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              }
+            ],
+            "else": [
+              {
+                "op": "nearest_location",
+                "target_kind": "sea",
+                "from": "$ctx.location",
+                "store_as": "target_location",
+                "store_ties_as": "target_options"
+              },
+              {
+                "op": "choose_location",
+                "locations": "$ctx.target_options",
+                "prompt": "Выберите ближайшее море",
+                "steps": [
+                  {
+                    "op": "move_clue",
+                    "from": "$ctx.location",
+                    "to": "$choice.location"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "else": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "ctx_equals",
+              "field": "zone",
+              "value": "Глушь"
+            },
+            "then": [
+              {
+                "op": "ambush",
+                "card_external_id": 3601,
+                "victory_steps": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ],
+                "otherwise_steps": [
+                  {
+                    "op": "gain_condition",
+                    "target": "self",
+                    "code": "curse"
+                  }
+                ]
+              }
+            ],
+            "else": [
+              {
+                "op": "optional",
+                "prompt": "Взять состояние «Тёмная сделка»?",
+                "steps": [
+                  {
+                    "op": "gain_condition",
+                    "target": "self",
+                    "code": "dark_pact"
+                  },
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  },
+                  {
+                    "op": "gain_item",
+                    "target": "self",
+                    "item_type": "spell",
+                    "card_external_id": 609
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "discard_clue",
+                    "location": "$ctx.location"
+                  },
+                  {
+                    "op": "ambush",
+                    "card_external_id": 3620
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "2025": {
+    "trigger": "on_encounter",
+    "steps": [
+      {
+        "op": "if",
+        "condition": {
+          "type": "ctx_equals",
+          "field": "zone",
+          "value": "Город"
+        },
+        "then": [
+          {
+            "op": "check",
+            "skill": "Внимание",
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              },
+              {
+                "op": "remove_monster",
+                "token_id": "$choice.monster_token_id"
+              }
+            ],
+            "else": [
+              {
+                "op": "modify_doom",
+                "amount": 1
+              }
+            ]
+          }
+        ],
+        "else": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "ctx_equals",
+              "field": "zone",
+              "value": "Глушь"
+            },
+            "then": [
+              {
+                "op": "ambush",
+                "card_external_id": 3610,
+                "victory_steps": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  },
+                  {
+                    "op": "gain",
+                    "target": "self",
+                    "clues": 1
+                  }
+                ],
+                "otherwise_steps": [
+                  {
+                    "op": "gain_condition",
+                    "target": "self",
+                    "code": "amnesia"
+                  }
+                ]
+              }
+            ],
+            "else": [
+              {
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  },
+                  {
+                    "op": "gain",
+                    "target": "self",
+                    "clues": 1
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "ambush"
+                  }
+                ],
+                "modifier": -1
+              }
+            ]
+          }
+        ]
+      }
+    ]
   }
 }

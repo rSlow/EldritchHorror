@@ -237,8 +237,9 @@
 - `id`, `kind`, `player_id` — обязательные;
 - для `kind="reaction"`: `card_id`, `side`, `event`, `amount`,
   `target_player_id`, `monster_token_id`;
-- для `kind="optional"`: `steps` (сырой DSL-payload), `cost` — модель
-  `OptionalCost`, `prompt`;
+- для `kind="optional"`: `steps` (сырой DSL-payload), `else_steps`
+  («в противном случае»), `cost` — модель `OptionalCost`
+  (`clues`/`focus`/`item_type`), `prompt`;
 - для `kind="location"`: `options` (допустимые id локаций), `steps`,
   `prompt`;
 - для `kind="combat"`: `monster_token_id`, `prompt`;
@@ -250,22 +251,34 @@
 Найденные карты-реакции — модель `reactions.ReactionOption`
 (`card_id`/`side`/`optional`/`owner_id`); из неё `build_pending`
 собирает `PendingChoice`. Ответ — `POST /games/{code}/reaction`
-(`reaction_id`, `apply`, для выбора локации — `location`).
-`reactions.get_pending` читает `pending_choice` и валидирует dict
-в модель; `resolve` диспетчеризует по `kind`.
+(`reaction_id`, `apply`, для выбора локации — `location`, для цены/шагов
+с `$choice.*` — `choice`). `reactions.get_pending` читает
+`pending_choice` и валидирует dict в модель; `resolve` диспетчеризует по
+`kind`.
 
-### `op=optional` — «можете потратить 1 улику, чтобы …»
+Когда игрок отвечает, **ожидание снимается ДО применения шагов** — так
+шаги ответа могут поставить новый pending (например, `ambush` в ветке
+«В противном случае»), и он не теряется.
+
+### `op=optional` — «можете потратить 1 улику / сбросить заклинание, чтобы …»
 
 ```jsonc
 {"op": "optional",
- "cost": {"clues": 1},          // опционально: цена (проверяется)
- "prompt": "Потратить улику?",  // текст для игрока
- "steps": [{"op": "restore", "target": "self", "sanity": 1}]}
+ "cost": {"clues": 1},           // цена: clues/focus/item_type (проверяется)
+ "prompt": "Потратить улику?",
+ "steps": [{"op": "restore", "target": "self", "sanity": 1}],
+ "else": [{"op": "discard_clue"}]}  // «В противном случае …»
 ```
 
-- Если цены не хватает — шаг **не предлагается** (пропускается).
+- Цена: `clues`, `focus` или `item_type` (сбросить 1 предмет, напр.
+  `spell`). Какой именно предмет — `choice.card_id` из `/reaction`, иначе
+  берётся последний в корзине.
+- **При отказе** применяются `else`-шаги; если цены физически не хватает
+  (нет заклинания/улик) — «В противном случае …» срабатывает сразу.
 - Если pending уже стоит — не перезаписывается.
 - При согласии: списывается цена, применяются `steps`.
+- Ссылки `$ctx.*` в `steps`/`else` привязываются в момент постановки
+  (`bind_ctx`), `$choice.*` — при ответе игрока.
 
 ### `op=choose_location` — выбор локации игроком
 
@@ -447,6 +460,7 @@ class EffectContext(BaseModel):
 | `move_toward`     | `target_kind`, `player_id?`/`token_id?`, `toward_player_id?`/`toward_token_id?`/`toward_location?`, `distance?` | Двинуть сыщика/монстра на N локаций к цели по кратчайшему пути (BFS) |
 | `nearest_location`| `target_kind`, `from?`, `exclude?`, `store_as?`, `store_player_as?`, `store_ties_as?` | Ближайшая локация: объект (investigator/monster/clue/gate/expedition) или тип (city/wild/sea); BFS по путям, расстояние — число путей; `store_ties_as` — все равноудалённые ближайшие (при равенстве выбирает игрок) |
 | `open_gate`       | `location?`, `symbol?`, `random_location?`  | Открыть врата (с монстром); `random_location` — в случайной локации без врат |
+| `close_gate`      | `location?`                                 | Убрать (сбросить) врата с поля в локации (по умолчанию ctx.location) |
 | `start_combat`    | `token_id?`, `player_id?`                   | Немедленный бой (pending kind=combat) |
 | `ambush`          | `card_external_id?`/`card_id?`, `name?`, `player_id?`, `victory_steps?`, `otherwise_steps?` | Засада: бой сразу; после контакта применяются `victory_steps` («если победили») или `otherwise_steps` («в противном случае»); монстр сбрасывается |
 | `modify_doom`     | `amount`                                    | Сдвинуть безысходность              |
@@ -487,7 +501,7 @@ class EffectContext(BaseModel):
 | `flip_self`       | `apply_back?`                               | Перевернуть карту (лицо/оборот); `apply_back` — сразу применить оборот (откат) |
 | `prevent_loss`    | `amount`                                    | Защита от потери (реакция): уменьшить остаток потери |
 | `roll_die`        | `branches`                                  | Простой бросок d6 (НЕ проверка): ветвление по результату (`min`/`max`; границы могут быть `"half_investigators"` / `"investigators"`) |
-| `optional`        | `cost?`, `steps`, `prompt?`                 | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional), игрок решает |
+| `optional`        | `cost?`, `steps`, `else?`, `prompt?`        | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional); цена — улики/собранность/предмет; `else` — «В противном случае» |
 | `choose_location` | `from?`, `adjacent?`, `locations?`, `player_id?`, `steps`, `prompt?` | Выбор локации игроком: `pending_choice` (kind=location), шаги с `$choice.location` |
 | `grant_action`    | `target`, `modifier?`                       | Передать действие другому сыщику (Этап 3 — заглушка) |
 | `log`             | `message`                                   | Записать в лог применения           |

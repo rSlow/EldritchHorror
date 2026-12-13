@@ -513,6 +513,8 @@ class ReactionIn(Schema):
     apply: bool = True
     # kind="location": выбранная локация (id или имя из карты мира)
     location: str | None = None
+    # Выбор игрока для отложенных шагов (например, card_id предмета цены)
+    choice: Choice = Field(default_factory=Choice)
 
 
 class EncounterIn(Schema):
@@ -597,7 +599,7 @@ def resolve_reaction(request, code: str, payload: ReactionIn):
     try:
         result = services.resolve_reaction(
             request.user, game, payload.reaction_id, payload.apply,
-            location=payload.location,
+            location=payload.location, choice=payload.choice,
         )
     except LobbyError as e:
         raise HttpError(400, str(e))

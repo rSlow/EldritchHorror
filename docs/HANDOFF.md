@@ -23,8 +23,11 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **424 теста OK**, `manage.py check` чистый.
+- **434 теста OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «Контакты: optional с ценой-предметом/иначе, close_gate, выбор» —
+    `OptionalCost.item_type`, `optional.else`, `close_gate`, `choice`
+    в `/reaction`, контакты `2009/2015/2017/2025`;
   - «Засада: исходы боя (victory/otherwise), контакты 2021/2023/2024» —
     `victory_steps`/`otherwise_steps`, `aftermath` в `/fight`, пауза
     на реакцию;
@@ -537,21 +540,19 @@
 
 Сделано 14.12.2026 (см. «Сессия 14.12.2026» ниже): размечены
 `3611/3614/3617/3622/3626/3627/3903/3905/3907` + контакты
-`2019/2020/2021/2023/2024/2029/2032`; добавлены `move_toward`,
-`ambush` (+`victory_steps`/`otherwise_steps`), `choose_location`
-(+`pending kind=location`), `store_player_as`, `ctx_set`, `ctx_equals`,
-`random_location`, `card_external_id`, `take_clue`, `move_clue`,
-`nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
-DSL; **424 теста OK**.
+`2009/2015/2017/2019/2020/2021/2023/2024/2025/2029/2032`; добавлены
+`move_toward`, `ambush` (+`victory_steps`/`otherwise_steps`),
+`choose_location` (+`pending kind=location`), `store_player_as`,
+`ctx_set`, `ctx_equals`, `random_location`, `card_external_id`,
+`take_clue`, `move_clue`, `close_gate`, `optional` с ценой-предметом и
+веткой `else`, `choice` в `/reaction`; `nearest_location` по типу
+локации; `Skill`/`ConditionCode` — enum в DSL; **434 теста OK**.
 
 Что дальше (по убыванию приоритета):
-1. **Остальные контакты с засадой** (см. backlog): `optional` с
-   ценой-предметом и веткой «иначе», `close_gate`, выбор монстра
-   (2009, 2015, 2017, 2025).
+1. **`on_spawn`** монстров (текст «Когда этот монстр выкладывается…»).
 2. **`on_defeat`** — награда за победу над монстром (3614: артефакт).
-3. **`on_spawn`** монстров (текст «Когда этот монстр выкладывается…»).
-4. **Очередь `pending_choice`** (сейчас один на партию — см. backlog).
-5. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
+3. **Очередь `pending_choice`** (сейчас один на партию — см. backlog).
+4. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
 
 Сделано (13.12.2026): результаты боя (`FightResult`,
 `HorrorCheckResult`/`DamageCheckResult`, `MonsterDamageResult`,
@@ -751,18 +752,35 @@ TurnState` (`state` остаётся JSON-границей).
   `2025` (см. backlog: `optional` с ценой-предметом/«иначе»,
   `close_gate`, выбор монстра).
 
+### Часть 5: optional с предметом/«иначе», close_gate
+
+- `OptionalCost.item_type` — цена «сбросить 1 предмет» (напр. заклинание);
+  выбор конкретного предмета — `choice.card_id` из `/reaction`
+  (иначе последний в корзине).
+- `optional.else` (`OptionalStep.else_steps`) — «В противном случае …»:
+  применяется при отказе игрока И сразу, если цены физически не хватает.
+- **`close_gate`** — сброс врат с поля (`location` или
+  `$choice.gate_location`).
+- `/reaction` принимает `choice` (произвольные ключи разметки), который
+  прокидывается в отложенные шаги (`$choice.*`).
+- Исправлено: ожидание снимается **до** применения шагов ответа — иначе
+  новый pending (например, `ambush` в ветке «иначе») затирался.
+- Размечены контакты `2009`, `2015`, `2017`, `2025` — полностью; в
+  `core.json` **40 карт**, все core-контакты с засадой/поисковой уликой
+  закрыты.
+
 ### Тесты
 
 - `test_effects`: `NearestVictimTests` (2), `MoveTowardTests` (5),
   `AmbushTests` (4), `ChooseLocationTests` (8), `TakeClueTests` (3),
   `MoveClueTests` (3), `NearestTypeTests` (4), `EnumValidationTests` (5),
-  `ContactMarkupTests` (13), `test_ctx_set` (1).
+  `ContactMarkupTests` (18), `CloseGateTests` (2), `test_ctx_set` (1).
 - `test_combat`: `AmbushCombatTests` (2) + сохранение reaction-pending
   в `/fight` (1) + `AftermathTests` (4).
 - `test_reactions`: `LocationChoiceTests` (4).
 - `test_mythos.ReckoningMarkupTests`: 20 тестов разметки (карты
   `[Расплата]`, 3626, награды/ветки).
-- Итого **424 теста OK**.
+- Итого **434 теста OK**.
 
 ## ВАЖНО (окружение)
 
