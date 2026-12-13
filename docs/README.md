@@ -53,6 +53,11 @@
 3. **api** (`apps/*/api.py`) — HTTP-эндпоинты django-ninja. Тонкая обвязка
    над сервисами: приём запроса → вызов сервиса → ответ/ошибка.
 4. **consumers** (`apps/game/consumers.py`) — WebSocket для realtime-синхронизации.
+5. **engine** (`apps/game/engine/`) — игровая логика: состояние
+   (`state`, `state_models`), действия, бой, эффекты/DSL (`effects`,
+   `effect_models`, `effect_hooks`), фазы, контакты, мифы, реакции,
+   кубики, пути и карта мира. Чистые модули без HTTP/БД-транзакций.
+   Тесты — `apps/game/tests/`.
 
 ### Ключевые принципы
 

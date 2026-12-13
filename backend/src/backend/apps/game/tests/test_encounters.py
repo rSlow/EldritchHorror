@@ -6,9 +6,9 @@ import random
 
 from django.test import TestCase
 
-from apps.game import encounters
+from apps.game.engine import encounters
 from apps.game.models import Card, Expansion, Game, Player
-from apps.game.state import (
+from apps.game.engine.state import (
     ANCIENT_FILTERED_DECKS,
     EncounterDeck,
     build_encounter_decks,

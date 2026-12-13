@@ -28,8 +28,8 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from apps.game.state_models import MonsterCheck
-from apps.game.triggers import EffectTrigger
+from apps.game.engine.state_models import MonsterCheck
+from apps.game.engine.triggers import EffectTrigger
 
 # Кто цель шага: сам сыщик, другой, активный (или явный player_id).
 Target = Literal["self", "other", "active"] | int

@@ -19,10 +19,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from apps.game import effects
+from apps.game.engine import effects
 from apps.game.models import Card, Game
-from apps.game.state import load_game_state
-from apps.game.triggers import EffectTrigger
+from apps.game.engine.state import load_game_state
+from apps.game.engine.triggers import EffectTrigger
 
 # Инвентарные «корзины», в которых могут лежать карты с эффектами
 INVENTORY_BUCKETS = ("assets", "spells", "artifacts", "conditions")
@@ -93,7 +93,7 @@ def apply_inventory_trigger(
 
     Возвращает {"applied": [card_id, ...], "log": [...], "errors": [...]}.
     """
-    from apps.game.state import get_investigator
+    from apps.game.engine.state import get_investigator
 
     inv = get_investigator(game, player_id)
     if inv is None:

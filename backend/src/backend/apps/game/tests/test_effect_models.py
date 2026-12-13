@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.test import TestCase
 from pydantic import ValidationError
 
-from apps.game import effect_models, effects
+from apps.game.engine import effect_models, effects
 
 
 class StepModelTests(TestCase):

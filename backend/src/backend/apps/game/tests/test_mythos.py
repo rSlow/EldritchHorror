@@ -6,9 +6,9 @@ import random
 
 from django.test import TestCase
 
-from apps.game import mythos
+from apps.game.engine import mythos
 from apps.game.models import Card, Game, Player
-from apps.game.test_helpers import make_condition_cards, condition_deck
+from apps.game.tests.test_helpers import make_condition_cards, condition_deck
 from apps.users.models import User
 
 

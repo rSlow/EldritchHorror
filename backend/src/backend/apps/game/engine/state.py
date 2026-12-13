@@ -65,9 +65,9 @@ from typing import Any
 
 from django.db.models import Q
 
-from apps.game import world as world_mod
+from apps.game.engine import world as world_mod
 from apps.game.models import Card, Game, Player
-from apps.game.state_models import (
+from apps.game.engine.state_models import (
     ClueOnBoard,
     EncounterDeck,
     GameState,

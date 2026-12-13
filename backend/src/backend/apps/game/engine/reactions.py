@@ -43,10 +43,10 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from apps.game import effects
+from apps.game.engine import effects
 from apps.game.models import Card, Game
-from apps.game.state_models import PendingChoice
-from apps.game.triggers import EffectTrigger
+from apps.game.engine.state_models import PendingChoice
+from apps.game.engine.triggers import EffectTrigger
 
 # Типы событий
 EVENT_HEALTH_LOST = "health_lost"
@@ -123,7 +123,7 @@ def find_reactions(
     """
     if target_player_id is None:
         target_player_id = player_id
-    from apps.game.state import get_investigator
+    from apps.game.engine.state import get_investigator
 
     inv = get_investigator(game, player_id)
     if inv is None:
@@ -362,7 +362,7 @@ def _resolve_optional(
     paid = False
 
     if apply:
-        from apps.game.state import get_investigator, save_investigator
+        from apps.game.engine.state import get_investigator, save_investigator
 
         cost = pending.cost or {}
         inv = get_investigator(game, player_id)

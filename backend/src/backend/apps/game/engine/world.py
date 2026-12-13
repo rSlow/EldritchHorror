@@ -35,7 +35,7 @@ from typing import Any
 
 # backend/data/world.json — относительно корня backend/
 # (этот файл: backend/src/backend/apps/game/world.py)
-WORLD_PATH = Path(__file__).resolve().parents[4] / "data" / "world.json"
+WORLD_PATH = Path(__file__).resolve().parents[5] / "data" / "world.json"
 
 
 class WorldError(Exception):

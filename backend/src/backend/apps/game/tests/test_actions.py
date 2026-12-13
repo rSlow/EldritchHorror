@@ -7,9 +7,9 @@ import random
 from django.test import TestCase
 from pydantic import ValidationError
 
-from apps.game import actions, phases
+from apps.game.engine import actions, phases
 from apps.game.models import Card, Expansion, Game, Player
-from apps.game.test_helpers import make_condition_cards, condition_deck
+from apps.game.tests.test_helpers import make_condition_cards, condition_deck
 from apps.users.models import User
 
 

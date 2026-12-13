@@ -60,7 +60,7 @@ backend/data/cards/
 `dark_pact`, …). Названия состояний дублируются между дополнениями
 («Долг» есть в core/mom/soc/…), поэтому движок ищет карту в колоде
 состояний по `code`, а не по `name`. Полный список кодов — enum
-`ConditionCode` в `apps/game/state_models.py`.
+`ConditionCode` в `apps/game/engine/state_models.py`.
 
 ## Модели
 

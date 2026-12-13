@@ -25,7 +25,7 @@ from __future__ import annotations
 from typing import Any
 
 from apps.game.models import Game, Player
-from apps.game.state_models import TurnState
+from apps.game.engine.state_models import TurnState
 
 # Фазы раунда в порядке прохождения
 PHASE_ACTION = "action"
@@ -231,7 +231,7 @@ def _reset_round_flags(game: Game) -> None:
     Работает через модели (`GameState`/`InvestigatorState`), а не через
     сырой dict state — чтобы не было рассинхрона форматов.
     """
-    from apps.game.state import load_game_state, save_game_state
+    from apps.game.engine.state import load_game_state, save_game_state
 
     state = load_game_state(game)
     for inv in state.investigators.values():

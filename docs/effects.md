@@ -32,7 +32,7 @@
 
 ## Модели (pydantic)
 
-Разметка валидируется моделями `apps/game/effect_models.py`:
+Разметка валидируется моделями `apps/game/engine/effect_models.py`:
 
 - `CardEffect` — эффект карты: поля `front`/`back` (`EffectSide`) или
   плоский формат (парсится в `front` через `parse_effect`);
@@ -207,9 +207,9 @@
   `ctx.loss_guard` через `effect_hooks` (в `do_special`, `do_rest`,
   `do_acquire`).
 
-Модуль: `apps/game/reactions.py` (`find_reactions`,
+Модуль: `apps/game/engine/reactions.py` (`find_reactions`,
 `find_reactions_for_target`, `build_pending`, `resolve`,
-`make_loss_guard`). Тесты: `apps/game/test_reactions.py` (28).
+`make_loss_guard`). Тесты: `apps/game/tests/test_reactions.py` (28).
 
 ## Ожидающий выбор (`pending_choice`)
 
@@ -490,10 +490,10 @@ class EffectContext(BaseModel):
 
 ## Реализация
 
-- `apps/game/effects.py` — движок: `apply_effect` (с `side`),
+- `apps/game/engine/effects.py` — движок: `apply_effect` (с `side`),
   `apply_steps`, `validate_effect`, резолв `$...`, операции,
   двусторонние карты, Благословение/Проклятие (порог успеха).
-- `apps/game/effect_hooks.py` — мост «событие → эффект»:
+- `apps/game/engine/effect_hooks.py` — мост «событие → эффект»:
   `apply_card_effect` (эффект конкретной карты с учётом стороны и
   `source_card_id`) и `apply_inventory_trigger` (эффекты всех карт
   инвентаря с данным триггером). Подключён к действиям/бою:
@@ -512,9 +512,9 @@ class EffectContext(BaseModel):
   из БД обратно в `backend/data/effects/*.json` (для фиксации в git).
 - `apps/game/admin.py` — редактирование `Card.effect` в админке с
   валидацией DSL и превью текста карты.
-- Тесты: `apps/game/test_effects.py` (52 теста, включая откат
+- Тесты: `apps/game/tests/test_effects.py` (52 теста, включая откат
   `flip_self(apply_back)` + `check_by_successes(use_ctx_successes)`),
-  `apps/game/test_effect_hooks.py` (17 тестов — интеграция с
+  `apps/game/tests/test_effect_hooks.py` (17 тестов — интеграция с
   действиями/боем, включая Особое действие/on_play).
 
 ## Редактирование разметки

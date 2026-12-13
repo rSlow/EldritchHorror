@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from django.test import TestCase
 
-from apps.game import paths
+from apps.game.engine import paths
 
 
 class PathsTests(TestCase):

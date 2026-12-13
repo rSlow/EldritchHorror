@@ -24,12 +24,12 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
-from apps.game import combat, effect_models
-from apps.game.dice import roll_check
+from apps.game.engine import combat, effect_models
+from apps.game.engine.dice import roll_check
 from apps.game.models import Card, Game
-from apps.game.state import effective_skill, load_game_state, save_game_state
-from apps.game.state_models import CardItem, ClueOnBoard, GameState, InvestigatorState, Monster
-from apps.game.triggers import EffectTrigger
+from apps.game.engine.state import effective_skill, load_game_state, save_game_state
+from apps.game.engine.state_models import CardItem, ClueOnBoard, GameState, InvestigatorState, Monster
+from apps.game.engine.triggers import EffectTrigger
 
 # Известные триггеры (строковые значения — для валидации DSL и совместимости
 # с данными карт; единый источник — enum EffectTrigger, см. triggers.py).
@@ -155,7 +155,7 @@ def _save_state(game: Game, state: GameState) -> None:
 
 def _inv(game: Game, player_id: int) -> InvestigatorState:
     """Состояние сыщика как модель InvestigatorState."""
-    from apps.game.state import get_investigator
+    from apps.game.engine.state import get_investigator
 
     inv = get_investigator(game, player_id)
     if inv is None:
@@ -165,7 +165,7 @@ def _inv(game: Game, player_id: int) -> InvestigatorState:
 
 def _save_inv(game: Game, player_id: int, inv: InvestigatorState) -> None:
     """Сохраняет модель InvestigatorState в Game.state."""
-    from apps.game.state import save_investigator
+    from apps.game.engine.state import save_investigator
 
     save_investigator(game, player_id, inv)
 
@@ -551,7 +551,7 @@ def _op_gain_condition(game, step: effect_models.GainConditionStep, ctx: EffectC
     # Если card_id не задан — тянем карту состояния из колоды по коду.
     card = None
     if card_id is None:
-        from apps.game.state import draw_condition
+        from apps.game.engine.state import draw_condition
         card = draw_condition(game, code=code, rng=ctx.rng)
         if card is not None:
             card_id = card.id
@@ -736,7 +736,7 @@ def _op_spawn_monster(
 
     if card is not None:
         meta = (card.data or {}).get("meta", {}) or {}
-        from apps.game.state import parse_toughness
+        from apps.game.engine.state import parse_toughness
         card_toughness = parse_toughness(meta.get("Стойкость", "1"), game)
         base_name = card.name
         base_toughness = card_toughness
@@ -866,7 +866,7 @@ def _op_nearest_location(
     Результат кладётся в поле модели с именем store_as (строка/None).
     Возвращает {"op": "nearest_location", "location": ..., "found": bool}.
     """
-    from apps.game import paths
+    from apps.game.engine import paths
 
     kind = step.target_kind
     if kind not in ("investigator", "monster", "clue", "gate", "expedition"):
@@ -921,7 +921,7 @@ def _op_open_gate(
         location? — локация (по умолчанию ctx.location);
         symbol?   — знак врат (по умолчанию текущее знамение).
     """
-    from apps.game import mythos
+    from apps.game.engine import mythos
 
     location = _resolve(step.location, ctx) or ctx.location
     if not location:
@@ -1081,7 +1081,7 @@ def _op_roll_die(game, step: effect_models.RollDieStep, ctx: EffectContext):
             {"min": 1, "max": "half_investigators", "steps": [{"op": "open_gate"}]}
         ]}
     """
-    from apps.game.state import half_investigators, investigator_count
+    from apps.game.engine.state import half_investigators, investigator_count
 
     rng = ctx.rng
     if rng is not None:
@@ -1128,7 +1128,7 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
 
     Возвращает {"op": "optional", "pending": bool, "skipped": reason?}.
     """
-    from apps.game import reactions
+    from apps.game.engine import reactions
 
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
@@ -1269,7 +1269,7 @@ def evaluate_condition(
         loc = _resolve(condition.location, ctx)
         return inv.location == loc
     if ctype == "in_neighbor_location":
-        from apps.game import paths
+        from apps.game.engine import paths
         loc = _resolve(condition.location, ctx)
         return bool(loc) and paths.are_neighbors(inv.location, loc)
     if ctype == "health_below":

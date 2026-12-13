@@ -24,12 +24,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from apps.game import phases
-from apps.game.dice import roll_check
+from apps.game.engine import phases
+from apps.game.engine.dice import roll_check
 from apps.game.models import Card, Game
-from apps.game.state import effective_skill, load_game_state, save_game_state
-from apps.game.state_models import CardItem, InvestigatorState, Monster
-from apps.game.triggers import EffectTrigger
+from apps.game.engine.state import effective_skill, load_game_state, save_game_state
+from apps.game.engine.state_models import CardItem, InvestigatorState, Monster
+from apps.game.engine.triggers import EffectTrigger
 
 # Идентификаторы действий (совпадают с тем, что пишется в actions_done)
 ACTION_REST = "rest"
@@ -188,7 +188,7 @@ ACTION_PAYLOADS: dict[str, type[ActionPayload]] = {
 
 def _inv(game: Game, player_id: int) -> InvestigatorState:
     """Состояние сыщика (модель) или ошибка, если его нет."""
-    from apps.game.state import get_investigator
+    from apps.game.engine.state import get_investigator
 
     inv = get_investigator(game, player_id)
     if inv is None:
@@ -200,7 +200,7 @@ def _inv(game: Game, player_id: int) -> InvestigatorState:
 
 def _save_inv(game: Game, player_id: int, inv: InvestigatorState) -> None:
     """Записывает модель состояния сыщика обратно в game.state."""
-    from apps.game.state import save_investigator
+    from apps.game.engine.state import save_investigator
 
     save_investigator(game, player_id, inv)
 
@@ -216,7 +216,7 @@ def _effect_discards_self(res: dict[str, Any]) -> bool:
 
 def _remove_from_inventory(game: Game, player_id: int, card_id: int) -> None:
     """Убирает карту из инвентаря сыщика (по card_id) во всех корзинах."""
-    from apps.game.state import get_investigator
+    from apps.game.engine.state import get_investigator
 
     inv = get_investigator(game, player_id)
     if inv is None:
@@ -289,8 +289,8 @@ def do_rest(
 
     # Пассивные эффекты инвентаря, срабатывающие при отдыхе (on_rest).
     # Применяются ПОСЛЕ базового восстановления, чтобы не перебивать его.
-    from apps.game import effect_hooks, reactions
-    from apps.game.effects import EffectContext
+    from apps.game.engine import effect_hooks, reactions
+    from apps.game.engine.effects import EffectContext
 
     rest_effects = effect_hooks.apply_inventory_trigger(
         game, player_id, EffectTrigger.ON_REST,
@@ -365,7 +365,7 @@ def do_acquire(
 
     if loan_taken:
         # «Долг» — карта состояния; тянем из колоды состояний по коду.
-        from apps.game.state import draw_condition
+        from apps.game.engine.state import draw_condition
         debt = draw_condition(game, code="debt", rng=rng)
         inv.inventory.add_condition(
             "Долг", card_id=debt.id if debt else None
@@ -377,8 +377,8 @@ def do_acquire(
     # Применяются ПОСЛЕ добавления в инвентарь, чтобы discard_self/flip_self
     # могли найти карту-источник. Карта-услуга (discard_self) при этом
     # убирается из инвентаря.
-    from apps.game import effect_hooks, reactions
-    from apps.game.effects import EffectContext
+    from apps.game.engine import effect_hooks, reactions
+    from apps.game.engine.effects import EffectContext
 
     loss_guard = reactions.make_loss_guard(game)
     acquire_effects: list[dict[str, Any]] = []
@@ -461,7 +461,7 @@ def do_trade(
     if player_id == to_player_id:
         raise ActionError("Нельзя обмениваться с самим собой")
 
-    from apps.game.state import get_investigator
+    from apps.game.engine.state import get_investigator
 
     from_inv = _inv(game, player_id)
     to_inv = get_investigator(game, to_player_id)
@@ -567,7 +567,7 @@ def do_travel(
     Проверяется, что локации соседние и тип пути соответствует способу
     перемещения.
     """
-    from apps.game import paths
+    from apps.game.engine import paths
 
     inv = _inv(game, player_id)
     if not to_location:
@@ -634,7 +634,7 @@ def do_local_move(
     расходует лимит действий. Учёт — в inv["local_paths_used"]
     (сбрасывается в начале раунда, phases._reset_round_flags).
     """
-    from apps.game import paths
+    from apps.game.engine import paths
 
     inv = _inv(game, player_id)
     if inv.delayed:
@@ -734,8 +734,8 @@ def do_special(
 
     side = int(item.side)
 
-    from apps.game import effect_hooks, reactions
-    from apps.game.effects import EffectContext
+    from apps.game.engine import effect_hooks, reactions
+    from apps.game.engine.effects import EffectContext
 
     ctx = EffectContext(
         location=inv.location,

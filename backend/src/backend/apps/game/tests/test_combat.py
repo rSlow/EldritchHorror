@@ -6,7 +6,7 @@ import random
 
 from django.test import TestCase
 
-from apps.game import combat
+from apps.game.engine import combat
 from apps.game.models import Game, Player
 from apps.users.models import User
 

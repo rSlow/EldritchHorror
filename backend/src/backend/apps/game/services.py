@@ -25,10 +25,10 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.game.models import Card, Expansion, Game, GameLog, Player
-from apps.game.state import build_initial_state
+from apps.game.engine.state import build_initial_state
 
 if TYPE_CHECKING:  # только для аннотаций (избегаем циклического импорта)
-    from apps.game.actions import ActionPayload
+    from apps.game.engine.actions import ActionPayload
 
 # Допустимые символы для кода комнаты (без похожих: 0/O, 1/I/L)
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -587,8 +587,8 @@ def perform_action(
     payload — типизированная модель действия (валидируется Django Ninja
     на границе API); сервис только пробрасывает её в движок.
     """
-    from apps.game import actions as actions_mod
-    from apps.game.phases import PhaseError
+    from apps.game.engine import actions as actions_mod
+    from apps.game.engine.phases import PhaseError
 
     _require_in_progress(game)
     player = _player_of(game, user)
@@ -604,7 +604,7 @@ def perform_action(
 
 def local_move(user, game: Game, to_location: str) -> dict[str, Any]:
     """Перемещение по местному пути (без действия, раз в раунд)."""
-    from apps.game import actions as actions_mod
+    from apps.game.engine import actions as actions_mod
 
     _require_in_progress(game)
     player = _player_of(game, user)
@@ -623,7 +623,7 @@ def local_move(user, game: Game, to_location: str) -> dict[str, Any]:
 @transaction.atomic
 def pass_turn(user, game: Game) -> dict[str, Any]:
     """Завершает ход активного игрока (передаёт следующему / меняет фазу)."""
-    from apps.game import phases
+    from apps.game.engine import phases
 
     _require_in_progress(game)
     player = _player_of(game, user)
@@ -644,7 +644,7 @@ def pass_turn(user, game: Game) -> dict[str, Any]:
 @transaction.atomic
 def fight(user, game: Game, token_id: int) -> dict[str, Any]:
     """Бой сыщика с монстром."""
-    from apps.game import combat
+    from apps.game.engine import combat
 
     _require_in_progress(game)
     player = _player_of(game, user)
@@ -673,7 +673,7 @@ def resolve_encounter(
     доступен в его локации, вытягивает карту и применяет эффект
     on_encounter. Сохраняет state и рассылает обновление.
     """
-    from apps.game import encounters, phases
+    from apps.game.engine import encounters, phases
 
     _require_in_progress(game)
     player = _player_of(game, user)
@@ -705,7 +705,7 @@ def resolve_mythos(user, game: Game) -> dict[str, Any]:
     разыгрывает её слева направо (знамение/врата/наплыв/улики/текст).
     Сохраняет state и рассылает обновление.
     """
-    from apps.game import mythos, phases
+    from apps.game.engine import mythos, phases
 
     _require_in_progress(game)
     player = _player_of(game, user)
@@ -738,7 +738,7 @@ def resolve_reaction(
       применяем остаток потери к цели (target_player_id);
     - иначе (бой) — combat.resume_after_reaction (продолжение боя).
     """
-    from apps.game import combat, reactions
+    from apps.game.engine import combat, reactions
 
     _require_in_progress(game)
     player = _player_of(game, user)
@@ -782,7 +782,7 @@ def _resume_effect_loss(
     game: Game, res: dict[str, Any], resume_data: dict[str, Any]
 ) -> dict[str, Any]:
     """Применяет остаток потери (вне боя) к цели после ответа на реакцию."""
-    from apps.game.state import get_investigator, save_investigator
+    from apps.game.engine.state import get_investigator, save_investigator
 
     target_id = int(resume_data.get("target_player_id"))
     event = resume_data.get("event")
@@ -814,7 +814,7 @@ def _resume_effect_loss(
 @transaction.atomic
 def transfer_lead(user, game: Game, to_player_id: int) -> dict[str, Any]:
     """Передаёт жетон ведущего (в конце фазы Мифа)."""
-    from apps.game import phases
+    from apps.game.engine import phases
 
     _require_in_progress(game)
     player = _player_of(game, user)
@@ -832,7 +832,7 @@ def transfer_lead(user, game: Game, to_player_id: int) -> dict[str, Any]:
 
 def get_game_state(game: Game) -> dict[str, Any]:
     """Возвращает игровое состояние (state) и прогресс хода."""
-    from apps.game import phases
+    from apps.game.engine import phases
 
     return {
         "state": game.state or {},

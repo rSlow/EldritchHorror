@@ -22,7 +22,7 @@ from typing import Any
 
 # backend/data/paths.json — относительно корня backend/
 # (этот файл: backend/src/backend/apps/game/paths.py)
-PATHS_PATH = Path(__file__).resolve().parents[4] / "data" / "paths.json"
+PATHS_PATH = Path(__file__).resolve().parents[5] / "data" / "paths.json"
 
 # Типы путей
 PATH_TRAIN = "train"

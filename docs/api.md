@@ -158,7 +158,7 @@ POST /api/game/games/ABCD12/action
 
 Типы действий (`action`): `rest`, `acquire`, `trade`, `travel`,
 `special`, `local`. Payload каждого действия — pydantic-модель
-(`apps/game/actions.py`); Django Ninja валидирует JSON в нужную модель
+(`apps/game/engine/actions.py`); Django Ninja валидирует JSON в нужную модель
 по полю `action` (дискриминированный union `ActionIn`). Неизвестные
 ключи и неверные типы → **HTTP 422**.
 

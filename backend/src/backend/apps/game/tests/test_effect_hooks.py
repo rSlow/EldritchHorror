@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from django.test import TestCase
 
-from apps.game import actions, combat, effect_hooks
+from apps.game.engine import actions, combat, effect_hooks
 from apps.game.models import Card, Game
-from apps.game.test_helpers import make_condition_cards, condition_deck
+from apps.game.tests.test_helpers import make_condition_cards, condition_deck
 from apps.users.models import User
 
 

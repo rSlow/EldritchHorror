@@ -20,7 +20,8 @@ from ninja.errors import HttpError
 from ninja_jwt.authentication import JWTAuth
 from pydantic import Field
 
-from apps.game import actions, services
+from apps.game.engine import actions
+from apps.game import services
 from apps.game.models import Card, Expansion, Game, Player
 from apps.game.services import LobbyError
 
@@ -559,7 +560,7 @@ def transfer_lead(request, code: str, payload: TransferLeadIn):
 @router.get("/games/{code}/encounters", response={200: dict, 400: ErrorOut})
 def list_encounters(request, code: str):
     """Доступные контакты в локации текущего сыщика (фаза контактов)."""
-    from apps.game import encounters
+    from apps.game.engine import encounters
 
     game = _get_game(code)
     player = _require_member(game, request.user)

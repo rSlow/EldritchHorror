@@ -29,12 +29,12 @@ from __future__ import annotations
 import random
 from typing import Any
 
-from apps.game import effect_hooks
-from apps.game.effects import EffectContext
+from apps.game.engine import effect_hooks
+from apps.game.engine.effects import EffectContext
 from apps.game.models import Card, Game
-from apps.game.state import load_game_state, save_game_state
-from apps.game.state_models import ClueOnBoard, GameState, Gate, Monster
-from apps.game.triggers import EffectTrigger
+from apps.game.engine.state import load_game_state, save_game_state
+from apps.game.engine.state_models import ClueOnBoard, GameState, Gate, Monster
+from apps.game.engine.triggers import EffectTrigger
 
 # Знаки (символы) круга знамений. Порядок — по часовой стрелке.
 # Жетон знамений двигается по кругу; у врат тоже есть знак.
@@ -259,7 +259,7 @@ def _make_monster(
     if card is None:
         return Monster(token_id=token_id, name="Монстр", location=location)
     meta = (card.data or {}).get("meta", {}) or {}
-    from apps.game.state import parse_toughness
+    from apps.game.engine.state import parse_toughness
     toughness = parse_toughness(meta.get("Стойкость", "1"), game)
     return Monster(
         token_id=token_id,

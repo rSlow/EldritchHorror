@@ -27,12 +27,12 @@ from __future__ import annotations
 import random
 from typing import Any
 
-from apps.game import combat, effect_hooks
-from apps.game.effects import EffectContext
+from apps.game.engine import combat, effect_hooks
+from apps.game.engine.effects import EffectContext
 from apps.game.models import Card, Game
-from apps.game.state import EncounterDeck, load_game_state, save_game_state
-from apps.game.state_models import GameState
-from apps.game.triggers import EffectTrigger
+from apps.game.engine.state import EncounterDeck, load_game_state, save_game_state
+from apps.game.engine.state_models import GameState
+from apps.game.engine.triggers import EffectTrigger
 
 
 class EncounterError(Exception):
@@ -50,7 +50,7 @@ def _state(game: Game) -> GameState:
 
 
 def _inv(game: Game, player_id: int):
-    from apps.game.state import get_investigator
+    from apps.game.engine.state import get_investigator
 
     inv = get_investigator(game, player_id)
     if inv is None:

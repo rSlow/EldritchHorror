@@ -31,11 +31,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from apps.game.dice import roll_check
+from apps.game.engine.dice import roll_check
 from apps.game.models import Game
-from apps.game.state import effective_skill
-from apps.game.state_models import InvestigatorState, Monster, PendingChoice
-from apps.game.triggers import EffectTrigger
+from apps.game.engine.state import effective_skill
+from apps.game.engine.state_models import InvestigatorState, Monster, PendingChoice
+from apps.game.engine.triggers import EffectTrigger
 
 
 class CombatError(Exception):
@@ -48,7 +48,7 @@ class CombatError(Exception):
 
 
 def _inv(game: Game, player_id: int) -> InvestigatorState:
-    from apps.game.state import get_investigator
+    from apps.game.engine.state import get_investigator
 
     inv = get_investigator(game, player_id)
     if inv is None:
@@ -59,7 +59,7 @@ def _inv(game: Game, player_id: int) -> InvestigatorState:
 
 
 def _save_inv(game: Game, player_id: int, inv: InvestigatorState) -> None:
-    from apps.game.state import save_investigator
+    from apps.game.engine.state import save_investigator
 
     save_investigator(game, player_id, inv)
 
@@ -104,7 +104,7 @@ def _maybe_pause_for_reaction(
     приостанавливается (потеря НЕ применяется), игрок отвечает отдельным
     запросом. Возвращает PendingChoice или None (нет реакции).
     """
-    from apps.game import reactions
+    from apps.game.engine import reactions
 
     found = reactions.find_reactions(game, player_id, event)
     if not found:
@@ -162,8 +162,8 @@ def fight_monster(
 
     # 0. Пассивные эффекты инвентаря в бою (on_combat): модификаторы
     # ужаса/ущерба, доп. урон и т.п. Применяются до проверок.
-    from apps.game import effect_hooks
-    from apps.game.effects import EffectContext
+    from apps.game.engine import effect_hooks
+    from apps.game.engine.effects import EffectContext
 
     combat_effects = effect_hooks.apply_inventory_trigger(
         game, player_id, EffectTrigger.ON_COMBAT,
@@ -283,7 +283,7 @@ def resume_after_reaction(
     берутся из pending_reaction (для обратной совместимости).
     """
     if resume is None:
-        from apps.game import reactions
+        from apps.game.engine import reactions
 
         pending = reactions.get_pending(game)
         if not pending:

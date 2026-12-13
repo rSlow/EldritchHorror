@@ -6,10 +6,10 @@ import random
 
 from django.test import TestCase
 
-from apps.game import effects
+from apps.game.engine import effects
 from apps.game.models import Game
-from apps.game.triggers import EffectTrigger
-from apps.game.test_helpers import make_condition_cards, condition_deck
+from apps.game.engine.triggers import EffectTrigger
+from apps.game.tests.test_helpers import make_condition_cards, condition_deck
 from apps.users.models import User
 
 
@@ -841,25 +841,25 @@ class ParseToughnessTests(TestCase):
         return g
 
     def test_plain_number(self):
-        from apps.game.state import parse_toughness
+        from apps.game.engine.state import parse_toughness
         self.assertEqual(parse_toughness("5", self._game(3)), 5)
 
     def test_half_investigators_plus(self):
-        from apps.game.state import parse_toughness
+        from apps.game.engine.state import parse_toughness
         self.assertEqual(parse_toughness("½ + 2", self._game(3)), 4)
         self.assertEqual(parse_toughness("½ + 2", self._game(4)), 4)
         self.assertEqual(parse_toughness("½ + 3", self._game(5)), 6)
 
     def test_investigators_plus(self):
-        from apps.game.state import parse_toughness
+        from apps.game.engine.state import parse_toughness
         self.assertEqual(parse_toughness("[число сыщиков] + 2", self._game(3)), 5)
 
     def test_star_footnote(self):
-        from apps.game.state import parse_toughness
+        from apps.game.engine.state import parse_toughness
         self.assertEqual(parse_toughness("3*", self._game(3)), 3)
 
     def test_half_investigators(self):
-        from apps.game.state import half_investigators
+        from apps.game.engine.state import half_investigators
         self.assertEqual(half_investigators(self._game(1)), 1)
         self.assertEqual(half_investigators(self._game(2)), 1)
         self.assertEqual(half_investigators(self._game(3)), 2)

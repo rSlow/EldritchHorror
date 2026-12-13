@@ -11,8 +11,8 @@ from django.test import TestCase
 from pydantic import ValidationError
 
 from apps.game.models import Game
-from apps.game.state import save_game_state
-from apps.game.state_models import (
+from apps.game.engine.state import save_game_state
+from apps.game.engine.state_models import (
     Deck,
     EncounterDeck,
     GameState,

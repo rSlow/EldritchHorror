@@ -7,7 +7,7 @@ import json
 from django.test import Client, TestCase
 from ninja_jwt.tokens import AccessToken
 
-from apps.game import phases
+from apps.game.engine import phases
 from apps.game.models import Game, Player
 from apps.users.models import User
 

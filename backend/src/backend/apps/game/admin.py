@@ -7,7 +7,7 @@ from django.contrib import admin
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 
-from apps.game import effects as effects_mod
+from apps.game.engine import effects as effects_mod
 
 from .models import Card, Expansion, Game, GameLog, Player
 

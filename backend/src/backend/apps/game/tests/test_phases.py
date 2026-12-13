@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from django.test import TestCase
 
-from apps.game import phases
+from apps.game.engine import phases
 from apps.game.models import Game, Player
 from apps.users.models import User
 

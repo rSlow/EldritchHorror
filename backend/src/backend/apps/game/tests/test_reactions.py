@@ -5,10 +5,10 @@ from __future__ import annotations
 from django.test import TestCase
 from pydantic import ValidationError
 
-from apps.game import combat, reactions
+from apps.game.engine import combat, reactions
 from apps.game.models import Card, Game
-from apps.game.state_models import PendingChoice
-from apps.game.test_helpers import make_condition_cards, condition_deck
+from apps.game.engine.state_models import PendingChoice
+from apps.game.tests.test_helpers import make_condition_cards, condition_deck
 from apps.users.models import User
 
 
@@ -203,7 +203,7 @@ class EffectLossReactionTests(ReactionTestBase):
         self.game.save(update_fields=["state"])
 
     def _apply_lose(self, steps, player_id=1):
-        from apps.game import effects, reactions
+        from apps.game.engine import effects, reactions
 
         guard = reactions.make_loss_guard(self.game)
         eff = {"steps": steps}
@@ -281,7 +281,7 @@ class EffectLossReactionTests(ReactionTestBase):
         self.assertEqual(len(self.inv()["inventory"]["clues"]), 3)  # 2 + 1
 
     def test_resolve_and_resume_applies_remaining(self):
-        from apps.game import reactions
+        from apps.game.engine import reactions
 
         card = self._reaction_card(8105, "sanity_lost", [
             {"op": "prevent_loss", "amount": 1}])
@@ -303,7 +303,7 @@ class OptionalChoiceTests(ReactionTestBase):
     """op=optional — необязательный шаг «можете …» через pending_choice."""
 
     def _run_optional(self, step, rng=None):
-        from apps.game import effects
+        from apps.game.engine import effects
         eff = {"steps": [step]}
         return effects.apply_effect(self.game, eff, {"player_id": 1, "rng": rng})
 

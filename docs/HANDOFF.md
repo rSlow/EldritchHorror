@@ -11,6 +11,15 @@
 - **frontend**: React + TS + Vite (в разработке).
 - Данные карт спарсены с arkham.town (2757 карт, 12 дополнений).
 
+Структура `apps/game/`:
+- `engine/` — игровая логика: `state`, `state_models`, `actions`,
+  `combat`, `effects`, `effect_models`, `effect_hooks`, `phases`,
+  `encounters`, `mythos`, `reactions`, `dice`, `paths`, `world`,
+  `triggers`;
+- корень — Django/HTTP-слой: `models.py`, `admin.py`, `api.py`,
+  `services.py`, `consumers.py`;
+- `tests/` — все тесты (`test_*.py`, `test_helpers.py`).
+
 ## Ключевые решения (не менять без обсуждения)
 
 - **Сервер авторитетен**: кубики бросает сервер, эффекты применяет сервер.
@@ -381,7 +390,7 @@
 
 **Рефакторинг состояния на pydantic-модели ВЫПОЛНЕН** (см. `docs/backlog.md`).
 
-### Модели — `apps/game/state_models.py`
+### Модели — `apps/game/engine/state_models.py`
 - `CardItem` (`card_id: int` ОБЯЗАТЕЛЕН, `name`, `side`), `TicketItem`,
   `ClueItem`, `FocusItem`.
 - `Inventory`: `assets/spells/artifacts/conditions: list[CardItem]`,
@@ -395,7 +404,7 @@
 - `ConditionCode(str, Enum)` — коды состояний (debt/blessing/curse/dark_pact/…),
   совпадают с `meta.code` карт. Обратного маппинга НЕТ (разметка по `code`).
 
-### Хелперы — `apps/game/state.py`
+### Хелперы — `apps/game/engine/state.py`
 - `get_investigator(game, pid) -> InvestigatorState | None`, `save_investigator`.
 - `draw_condition(game, *, code=None, rng=None)` — тянет карту из
   `state["condition_deck"]` по `meta.code`; `build_condition_deck`.
@@ -476,7 +485,7 @@
   ```bash
   cd backend && python3 - <<'PYEOF'
   import io
-  p = "src/backend/apps/game/actions.py"
+  p = "src/backend/apps/game/engine/actions.py"
   s = io.open(p, encoding="utf-8").read()
   old = "..."   # точный фрагмент
   new = "..."   # замена
