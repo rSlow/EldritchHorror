@@ -106,11 +106,12 @@ class ModifySkillLog(LogEntryBase):
 
 
 class GainItemLog(LogEntryBase):
-    """op=gain_item: получение карты-предмета."""
+    """op=gain_item: получение карты-предмета (или пропуск — `skipped`)."""
 
     op: Literal["gain_item"] = "gain_item"
     player_id: int
-    item: CardItem
+    item: CardItem | None = None
+    skipped: str = ""
 
 
 class DiscardItemLog(LogEntryBase):

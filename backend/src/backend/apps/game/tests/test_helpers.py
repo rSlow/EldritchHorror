@@ -33,4 +33,4 @@ def make_condition_cards(start_id: int = 90000) -> dict[str, Card]:
 
 def condition_deck(cards: dict[str, Card]) -> dict:
     """Колода состояний из созданных карт (для state["condition_deck"])."""
-    return {"cards": [c.id for c in cards.values()], "index": 0}
+    return {"cards": [c.id for c in cards.values()]}

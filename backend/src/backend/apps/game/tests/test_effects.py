@@ -440,19 +440,19 @@ class OnSpawnTests(EffectsTestBase):
 class ItemDeckGainTests(EffectsTestBase):
     """gain_item из колоды и возврат discard_item в колоду/сброс."""
 
-    def _item_card(self, ext_id, name, card_type, *, sides=None):
+    def _item_card(self, ext_id, name, card_type, *, sides=None,
+                   subtype="", cost=None):
         data = {"meta": {}}
         if sides is not None:
             data["sides"] = sides
         card = Card.objects.create(
             external_id=ext_id, name=name, card_type=card_type,
-            data=data, effect={})
+            data=data, effect={}, subtype=subtype, cost=cost)
         return card
 
-    def _set_deck(self, attr, cards=(), index=0, discard=()):
+    def _set_deck(self, attr, cards=(), discard=()):
         self.game.state[attr] = {
-            "cards": list(cards), "index": index,
-            "discard": list(discard),
+            "cards": list(cards), "discard": list(discard),
         }
         self.game.save(update_fields=["state"])
 
@@ -466,7 +466,7 @@ class ItemDeckGainTests(EffectsTestBase):
             self.inv(1)["inventory"]["artifacts"][0]["card_id"],
             artifact.id)
         deck = state_module.load_game_state(self.game).artifact_deck
-        self.assertEqual(deck.index, 1)
+        self.assertEqual(deck.cards, [])
 
     def test_gain_item_by_name_from_deck(self):
         axe = self._item_card(90011, "Топор", "Актив")
@@ -507,6 +507,104 @@ class ItemDeckGainTests(EffectsTestBase):
         deck = state_module.load_game_state(self.game).spell_deck
         self.assertEqual(deck.cards, [spell.id])
         self.assertEqual(deck.discard, [])
+
+    def test_gain_item_by_subtype(self):
+        weapon = self._item_card(
+            90020, "Револьвер", "Актив", subtype="Вещь — Оружие")
+        ally = self._item_card(
+            90021, "Помощник", "Актив", subtype="Союзник — Персонаж")
+        self._set_deck("asset_deck", cards=[weapon.id, ally.id])
+        eff = {"steps": [{"op": "gain_item", "target": "self",
+                          "item_type": "asset", "subtype": "Союзник"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        assets = self.inv(1)["inventory"]["assets"]
+        self.assertEqual(assets[0]["card_id"], ally.id)
+        self.assertEqual(assets[0]["kind"], "asset")
+        deck = state_module.load_game_state(self.game).asset_deck
+        self.assertNotIn(ally.id, deck.cards)
+
+    def test_gain_item_by_max_cost(self):
+        cheap = self._item_card(90022, "Камень", "Актив", cost=1)
+        pricey = self._item_card(90023, "Реликвия", "Актив", cost=4)
+        self._set_deck("asset_deck", cards=[pricey.id, cheap.id])
+        eff = {"steps": [{"op": "gain_item", "target": "self",
+                          "item_type": "asset", "max_cost": 2}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(
+            self.inv(1)["inventory"]["assets"][0]["card_id"], cheap.id)
+
+    def test_gain_item_explicit_card_leaves_deck(self):
+        axe = self._item_card(90024, "Топор", "Актив")
+        self._set_deck("asset_deck", cards=[axe.id])
+        eff = {"steps": [{"op": "gain_item", "target": "self",
+                          "item_type": "asset", "card_external_id": 90024}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        deck = state_module.load_game_state(self.game).asset_deck
+        self.assertEqual(deck.cards, [])
+        self.assertEqual(
+            self.inv(1)["inventory"]["assets"][0]["card_id"], axe.id)
+
+    def test_gain_item_duplicate_spell_redraws(self):
+        copy1 = self._item_card(90025, "Око", "Заклинание")
+        copy2 = self._item_card(90026, "Око", "Заклинание")
+        other = self._item_card(90027, "Карта", "Заклинание")
+        self.inv(1)["inventory"]["spells"].append(
+            {"card_id": copy1.id, "name": "Око", "side": 0})
+        self.game.save(update_fields=["state"])
+        # Двусторонняя колода тянется снизу: сначала дубликат, потом другая.
+        self._set_deck("spell_deck", cards=[other.id, copy2.id])
+        eff = {"steps": [{"op": "gain_item", "target": "self",
+                          "item_type": "spell"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        names = [c["name"] for c in self.inv(1)["inventory"]["spells"]]
+        self.assertEqual(names, ["Око", "Карта"])
+
+    def test_gain_item_unique_goes_to_uniques_bucket(self):
+        unique = self._item_card(
+            90028, "Альберт", "Уникальный актив",
+            sides=[{"side": 0}, {"side": 1}],
+            subtype="Союзник — Персонаж")
+        self._set_deck("unique_deck", cards=[unique.id])
+        eff = {"steps": [{"op": "gain_item", "target": "self",
+                          "item_type": "unique"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        inv = self.inv(1)["inventory"]
+        self.assertEqual(inv["assets"], [])
+        self.assertEqual(inv["uniques"][0]["card_id"], unique.id)
+        self.assertEqual(inv["uniques"][0]["kind"], "unique")
+
+    def test_gain_item_empty_deck_skipped(self):
+        self._set_deck("asset_deck")
+        eff = {"steps": [{"op": "gain_item", "target": "self",
+                          "item_type": "asset"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["inventory"]["assets"], [])
+        self.assertTrue(res["log"][0].skipped)
+
+    def test_gain_condition_by_subtype(self):
+        madness = self._item_card(
+            90029, "Безумие", "Состояние", subtype="Безумие")
+        gift = self._item_card(90030, "Дар", "Состояние", subtype="Дар")
+        self._set_deck("condition_deck", cards=[madness.id, gift.id])
+        eff = {"steps": [{"op": "gain_condition", "target": "self",
+                          "subtype": "Дар"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        conditions = self.inv(1)["inventory"]["conditions"]
+        self.assertEqual(conditions[0]["name"], "Дар")
+        self.assertEqual(conditions[0]["subtype"], "Дар")
+        self.assertEqual(conditions[0]["kind"], "condition")
+
+    def test_discard_condition_by_subtype(self):
+        self.inv(1)["inventory"]["conditions"] = [
+            {"card_id": 1, "name": "Безумие", "side": 0, "subtype": "Безумие"},
+            {"card_id": 2, "name": "Дар", "side": 0, "subtype": "Дар"},
+        ]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "discard_condition", "target": "self",
+                          "subtype": "Безумие"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        names = [c["name"] for c in self.inv(1)["inventory"]["conditions"]]
+        self.assertEqual(names, ["Дар"])
 
 
 class NearestTypeTests(EffectsTestBase):
@@ -1260,11 +1358,11 @@ class AmbushTests(EffectsTestBase):
             for i in range(2)
         ]
         self.game.state["monster_deck"] = {
-            "cards": [c.id for c in cards], "index": 0}
+            "cards": [c.id for c in cards]}
         self.game.save(update_fields=["state"])
         eff = {"steps": [{"op": "ambush", "player_id": 1}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(self.game.state["monster_deck"]["index"], 1)
+        self.assertEqual(self.game.state["monster_deck"]["cards"], [cards[1].id])
         self.assertEqual(
             self.game.state["monsters"][0]["card_id"], cards[0].id)
 

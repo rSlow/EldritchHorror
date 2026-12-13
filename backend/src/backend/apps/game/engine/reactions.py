@@ -58,7 +58,7 @@ from apps.game.engine.triggers import EffectTrigger
 EVENT_HEALTH_LOST = "health_lost"
 EVENT_SANITY_LOST = "sanity_lost"
 
-INVENTORY_BUCKETS = ("assets", "spells", "artifacts", "conditions")
+INVENTORY_BUCKETS = ("assets", "uniques", "spells", "artifacts", "conditions")
 
 
 class ReactionOption(BaseModel):

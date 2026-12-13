@@ -206,7 +206,6 @@ class BuildEncounterDecksTests(TestCase):
         self.assertIn(EncounterDeck.GENERAL, decks)
         self.assertIn(EncounterDeck.AMERICA, decks)
         self.assertEqual(decks[EncounterDeck.GENERAL].cards, [general.id])
-        self.assertEqual(decks[EncounterDeck.GENERAL].index, 0)
 
     def test_excluded_expansion_not_included(self):
         self._card(1, "Общий контакт", self.core)
@@ -263,7 +262,6 @@ class BuildEncounterDecksTests(TestCase):
         self._card(2, "Эпический монстр", self.core)
         deck = build_monster_deck(self.game, rng=random.Random(1))
         self.assertEqual(deck.cards, [regular.id])
-        self.assertEqual(deck.index, 0)
 
     def test_monster_deck_excludes_disabled_expansion(self):
         self._card(1, "Монстр", self.core)
@@ -327,20 +325,20 @@ class ResolveEncounterTests(EncounterTestBase):
         )
         return card
 
-    def _set_deck(self, kind, card_ids, index=0):
+    def _set_deck(self, kind, card_ids, discard_ids=()):
         self.game.state.setdefault("encounter_decks", {})[kind] = {
-            "cards": list(card_ids), "index": index,
+            "cards": list(card_ids), "discard": list(discard_ids),
         }
         self.game.save(update_fields=["state"])
 
-    def test_draw_advances_index(self):
+    def test_draw_advances_deck(self):
         c1 = self._make_contact(9001)
         c2 = self._make_contact(9002)
         self._set_deck("america", [c1.id, c2.id])
         res = encounters.resolve_encounter(self.game, self.player.id, "america")
         self.assertEqual(res.card.id, c1.id)
         deck = load_game_state(self.game).encounter_decks[EncounterDeck.AMERICA]
-        self.assertEqual(deck.index, 1)
+        self.assertEqual(deck.cards, [c2.id])
 
     def test_draw_second_card(self):
         c1 = self._make_contact(9001)
@@ -352,11 +350,13 @@ class ResolveEncounterTests(EncounterTestBase):
 
     def test_deck_reshuffles_when_exhausted(self):
         c1 = self._make_contact(9001)
-        self._set_deck("america", [c1.id], index=1)  # уже исчерпана
+        self._set_deck("america", [], discard_ids=[c1.id])  # уже исчерпана
         res = encounters.resolve_encounter(
             self.game, self.player.id, "america", rng=random.Random(1))
         self.assertEqual(res.card.id, c1.id)
-        self.assertEqual(self.game.state["encounter_decks"]["america"]["index"], 1)
+        deck = self.game.state["encounter_decks"]["america"]
+        self.assertEqual(deck["cards"], [])
+        self.assertEqual(deck["discard"], [])
 
     def test_unavailable_raises(self):
         # otherworld недоступен (нет врат)

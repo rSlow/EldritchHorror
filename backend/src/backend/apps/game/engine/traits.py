@@ -119,6 +119,11 @@ class ItemTraits(BaseModel):
     def character(self) -> bool:
         return "персонаж" in self.subtypes
 
+    @property
+    def task(self) -> bool:
+        """Карта — личное задание («Задача» уникального актива)."""
+        return self.category == "Задача"
+
     def matches(self, query: str | None) -> bool:
         """Совпадает ли предмет с подтипом/категорией из фильтра разметки.
 

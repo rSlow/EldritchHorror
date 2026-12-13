@@ -36,7 +36,7 @@ from apps.game.engine.state import (
     save_game_state,
 )
 from apps.game.engine.state_models import (
-    CardItem,
+    make_card_item,
     Choice,
     InvestigatorState,
     Monster,
@@ -62,7 +62,7 @@ ALL_ACTIONS = (
 )
 
 # Типы предметов, которые можно передавать при обмене по умолчанию
-TRADEABLE_DEFAULT = ("assets", "tickets", "clues")
+TRADEABLE_DEFAULT = ("assets", "uniques", "tickets", "clues")
 
 
 class ActionError(Exception):
@@ -113,13 +113,14 @@ class TradeItem(ActionPayload):
     """Один предмет обмена (см. `do_trade`).
 
     `type` — вид предмета, `value` — его значение:
-    - asset/spell/artifact/condition — card_id (int);
+    - asset/unique/spell/artifact/condition — card_id (int);
     - ticket — "train" | "ship";
     - clue/focus — количество (int > 0).
     """
 
     type: Literal[
-        "asset", "spell", "artifact", "condition", "ticket", "clue", "focus"
+        "asset", "unique", "spell", "artifact", "condition",
+        "ticket", "clue", "focus",
     ]
     value: int | str
 
@@ -352,7 +353,7 @@ def _remove_from_inventory(game: Game, player_id: int, card_id: int) -> None:
     if inv is None:
         return
     removed = None
-    for bucket in ("assets", "spells", "artifacts", "conditions"):
+    for bucket in ("assets", "uniques", "spells", "artifacts", "conditions"):
         lst = getattr(inv.inventory, bucket)
         for i, item in enumerate(lst):
             if item.card_id == card_id:
@@ -506,8 +507,9 @@ def do_acquire(
         purchased.append(PurchasedItem(
             card_id=card.id, name=card.name, cost=price))
         inv.inventory.assets.append(
-            CardItem(card_id=card.id, name=card.name, side=0,
-                     subtype=card.subtype or "")
+            make_card_item(
+                "asset", card_id=card.id, name=card.name,
+                subtype=card.subtype or "")
         )
         reserve.remove(card_id)
 
@@ -665,8 +667,8 @@ def _transfer_item(
     src = from_inv.inventory
     dst = to_inv.inventory
 
-    if itype in ("asset", "spell", "artifact", "condition"):
-        bucket = {"asset": "assets", "spell": "spells",
+    if itype in ("asset", "unique", "spell", "artifact", "condition"):
+        bucket = {"asset": "assets", "unique": "uniques", "spell": "spells",
                   "artifact": "artifacts", "condition": "conditions"}[itype]
         if bucket not in TRADEABLE_DEFAULT and not allow_restricted:
             raise ActionError(f"Передача «{itype}» требует особого свойства")
@@ -944,7 +946,7 @@ def do_special(
 
 def _find_inventory_item(inv: InvestigatorState, card_id: int):
     """Ищет предмет (CardItem) в инвентаре сыщика по card_id."""
-    for bucket in ("assets", "spells", "artifacts", "conditions"):
+    for bucket in ("assets", "uniques", "spells", "artifacts", "conditions"):
         for item in getattr(inv.inventory, bucket):
             if item.card_id == card_id:
                 return item

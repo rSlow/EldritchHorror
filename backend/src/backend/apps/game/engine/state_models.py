@@ -41,7 +41,9 @@ class Skill(str, Enum):
 SKILL_NAMES = tuple(skill.value for skill in Skill)
 
 # Виды предметов инвентаря (корзины Inventory; совпадает с effects._item_bucket)
-ItemType = Literal["asset", "spell", "artifact", "condition"]
+# `unique` — уникальные активы/задачи: отдельная колода `unique_deck` и
+# отдельная корзина `Inventory.uniques` (не смешиваются с обычными активами).
+ItemType = Literal["asset", "spell", "artifact", "condition", "unique"]
 
 class Choice(BaseModel):
     """Произвольный выбор игрока (ключи задаёт разметка карты).
@@ -152,13 +154,17 @@ class ConditionCode(str, Enum):
 
 
 class CardItem(BaseModel):
-    """Предмет инвентаря, представленный КАРТОЙ.
+    """Общая база карты-предмета в инвентаре.
 
-    Актив, заклинание, артефакт, состояние — всё это карты, у них всегда
-    есть `card_id`. `side` — активная сторона (0 лицо, 1 оборот).
-    `subtype` — сырой признак карты (`Card.subtype`, например
-    «Союзник — Персонаж»); по нему фильтруются цены/эффекты
-    («сбросьте актива-союзника»), см. `traits.parse_traits`.
+    Актив, уникальный актив/задача, заклинание, артефакт и состояние —
+    это карты (у них всегда есть `card_id`), но с разными правилами
+    получения/сброса. Поэтому у каждого вида своя модель-наследник
+    (`AssetItem`, `UniqueItem`, `SpellItem`, `ArtifactItem`,
+    `ConditionItem`), а общие поля объявлены здесь.
+
+    `side` — активная сторона (0 лицо, 1 оборот). `subtype` — сырой
+    признак карты (`Card.subtype`, например «Союзник — Персонаж»); по
+    нему фильтруются цены/эффекты, см. `traits.parse_traits`.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -167,6 +173,9 @@ class CardItem(BaseModel):
     name: str = ""
     side: int = 0
     subtype: str = ""
+    # Вид предмета (у наследников — конкретный Literal). Нужен, чтобы
+    # карта была самоописываемой (логи/обмен/сериализация).
+    kind: str = ""
 
     @field_validator("card_id", mode="before")
     @classmethod
@@ -181,6 +190,66 @@ class CardItem(BaseModel):
         if v is None or v == "":
             return 0
         return int(v)
+
+
+class AssetItem(CardItem):
+    """Обычный актив (покупается в городе из резерва)."""
+
+    kind: Literal["asset"] = "asset"
+
+
+class UniqueItem(CardItem):
+    """Уникальный актив или «Задача» (личное задание)."""
+
+    kind: Literal["unique"] = "unique"
+
+
+class SpellItem(CardItem):
+    """Заклинание (Ореол/Чары/Ритуал; не более одной копии каждого)."""
+
+    kind: Literal["spell"] = "spell"
+
+
+class ArtifactItem(CardItem):
+    """Артефакт."""
+
+    kind: Literal["artifact"] = "artifact"
+
+
+class ConditionItem(CardItem):
+    """Состояние (Талант/Безумие/Дар/Соглашение/… )."""
+
+    kind: Literal["condition"] = "condition"
+
+
+# Вид предмета → модель карты (для `gain_item`/обмена/логов).
+ITEM_CLASSES: dict[str, type[CardItem]] = {
+    "asset": AssetItem,
+    "unique": UniqueItem,
+    "spell": SpellItem,
+    "artifact": ArtifactItem,
+    "condition": ConditionItem,
+}
+
+
+def make_card_item(
+    item_type: str,
+    *,
+    card_id: int,
+    name: str = "",
+    side: int = 0,
+    subtype: str = "",
+) -> CardItem:
+    """Создаёт карту-предмет нужного класса по виду (`ItemType`).
+
+    Единая точка создания: `gain_item`, покупка активов, состояния.
+    Неизвестный вид — `ValueError` (лучше упасть, чем положить в
+    неправильную корзину).
+    """
+    cls = ITEM_CLASSES.get(item_type)
+    if cls is None:
+        raise ValueError(f"Неизвестный вид предмета: {item_type}")
+    return cls(card_id=card_id, name=name, side=side, subtype=subtype)
 
 
 class TokenItem(BaseModel):
@@ -219,25 +288,34 @@ class Inventory(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    assets: list[CardItem] = Field(default_factory=list)
-    spells: list[CardItem] = Field(default_factory=list)
-    artifacts: list[CardItem] = Field(default_factory=list)
-    conditions: list[CardItem] = Field(default_factory=list)
+    assets: list[AssetItem] = Field(default_factory=list)
+    # Уникальные активы/задачи (колода `unique_deck`) — отдельно от обычных
+    # активов: у них свои правила появления (по Древнему/локации), они не
+    # покупаются в городе. «Задача» — личное задание (не предмет).
+    uniques: list[UniqueItem] = Field(default_factory=list)
+    spells: list[SpellItem] = Field(default_factory=list)
+    artifacts: list[ArtifactItem] = Field(default_factory=list)
+    conditions: list[ConditionItem] = Field(default_factory=list)
     tickets: list[TicketItem] = Field(default_factory=list)
     clues: list[ClueItem] = Field(default_factory=list)
     focus: list[FocusItem] = Field(default_factory=list)
 
-    # --- Работа с состояниями (единый формат CardItem) ---
+    # --- Работа с состояниями (единый формат ConditionItem) ---
 
     def has_condition(self, name: str) -> bool:
         """Есть ли состояние с данным именем."""
         return any(c.name == name for c in self.conditions)
 
     def add_condition(
-        self, name: str, *, card_id: int, side: int = 0
-    ) -> CardItem:
-        """Добавляет состояние (карту). Возвращает добавленный элемент."""
-        item = CardItem(card_id=card_id, name=name, side=side)
+        self, name: str, *, card_id: int, side: int = 0, subtype: str = ""
+    ) -> ConditionItem:
+        """Добавляет состояние (карту). Возвращает добавленный элемент.
+
+        `subtype` — сырой признак карты («Безумие», «Дар», «Соглашение —
+        Обычное») для сброса/поиска по категории.
+        """
+        item = ConditionItem(
+            card_id=card_id, name=name, side=side, subtype=subtype)
         self.conditions.append(item)
         return item
 
@@ -380,20 +458,61 @@ class TurnState(BaseModel):
 
 
 class Deck(BaseModel):
-    """Перемешанная колода: список id карт, указатель и стопка сброса.
+    """Колода карт: неоткрытые карты + сброс (единая модель для всех колод).
 
-    `cards` — вся последовательность (уже вытянутые карты остаются в начале,
-    `index` указывает на следующую); `discard` — сброс рядом с колодой
-    (при исчерпании перемешивается и становится колодой). Для двусторонних
-    карт (заклинания/состояния) сброс сразу замешивается в оставшуюся часть
-    колоды (см. `state.return_card_to_deck`).
+    `cards` — ещё НЕ открытые карты; порядок = порядок вытягивания:
+    `cards[0]` — верх, `cards[-1]` — низ (для двусторонних колод —
+    заклинания/состояния/уникальные активы — случайная карта берётся с
+    низа, лицо верхней при этом видно).
+
+    `discard` — сброс лицом вверх (последняя сброшенная карта — в конце),
+    его можно просматривать/искать по правилам. Когда `cards` пусты,
+    сброс перемешивается и становится новой колодой.
+
+    Раньше в модели был `index` («сколько уже вытянуто» из общего списка):
+    это смешивало неоткрытые и вытянутые карты и позволяло поиску вернуть
+    уже вытянутую карту. Старых партий нет — формат сразу новый.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
     cards: list[int] = Field(default_factory=list)
-    index: int = 0
     discard: list[int] = Field(default_factory=list)
+
+    # --- Операции с колодой ---
+
+    def reshuffle(self, rng) -> bool:
+        """Если неоткрытых карт нет — сброс становится колодой. True — тасовали."""
+        if self.cards or not self.discard:
+            return False
+        self.cards = list(self.discard)
+        self.discard = []
+        rng.shuffle(self.cards)
+        return True
+
+    def take_top(self, rng) -> int | None:
+        """Берёт верхнюю карту (cards[0]); при исчерпании тасует сброс."""
+        self.reshuffle(rng)
+        return self.cards.pop(0) if self.cards else None
+
+    def take_bottom(self, rng) -> int | None:
+        """Берёт нижнюю карту (cards[-1]) — для двусторонних колод."""
+        self.reshuffle(rng)
+        return self.cards.pop() if self.cards else None
+
+    def take_by_id(self, card_id: int) -> bool:
+        """Забирает конкретную карту из неоткрытых или сброса. True — найдена."""
+        if card_id in self.cards:
+            self.cards.remove(card_id)
+            return True
+        if card_id in self.discard:
+            self.discard.remove(card_id)
+            return True
+        return False
+
+    def is_empty(self) -> bool:
+        """Нет ни неоткрытых карт, ни сброса."""
+        return not self.cards and not self.discard
 
 
 class OptionalCost(BaseModel):

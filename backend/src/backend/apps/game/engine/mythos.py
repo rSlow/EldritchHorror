@@ -327,22 +327,15 @@ def _draw_monster_card(
 ) -> Card | None:
     """Тянет верхнюю карту из колоды обычных монстров (state["monster_deck"]).
 
-    При исчерпании колода перетасовывается. Возвращает Card или None,
-    если колода пуста (нет карт монстров в партии).
+    При исчерпании сброс перемешивается и становится колодой
+    (`Deck.take_top`). Возвращает Card или None, если колода пуста.
     """
     rng = rng or random.Random()
     state = _state(game)
     deck = state.monster_deck
-    cards = list(deck.cards)
-    index = deck.index
-    if not cards:
+    card_id = deck.take_top(rng)
+    if card_id is None:
         return None
-    if index >= len(cards):
-        rng.shuffle(cards)
-        index = 0
-    card_id = cards[index]
-    deck.cards = cards
-    deck.index = index + 1
     _save_state(game, state)
     return Card.objects.filter(id=card_id).first()
 

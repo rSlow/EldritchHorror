@@ -355,7 +355,7 @@ class RealMonsterTests(MythosTestBase):
 
     def set_deck(self, cards):
         self.state()["monster_deck"] = {
-            "cards": [c.id for c in cards], "index": 0,
+            "cards": [c.id for c in cards],
         }
         self.game.save(update_fields=["state"])
 
@@ -391,7 +391,7 @@ class RealMonsterTests(MythosTestBase):
                             for m in self.state()["monsters"]))
 
     def test_empty_deck_fallback(self):
-        self.state()["monster_deck"] = {"cards": [], "index": 0}
+        self.state()["monster_deck"] = {"cards": []}
         self.game.save(update_fields=["state"])
         mythos.open_gate(self.game, "arkham", rng=random.Random(1))
         m = self.state()["monsters"][0]
@@ -749,7 +749,7 @@ class OnSpawnMarkupTests(MythosTestBase):
 
     def test_gate_monster_on_spawn_moves(self):
         card = self._monster_card(3617, "Змеиный народ")
-        self.state()["monster_deck"] = {"cards": [card.id], "index": 0}
+        self.state()["monster_deck"] = {"cards": [card.id]}
         self.game.save(update_fields=["state"])
         mythos.open_gate(self.game, "arkham")
         monsters = self.state()["monsters"]

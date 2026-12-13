@@ -47,7 +47,7 @@ class CollectionKeyTests(TestCase):
     def test_encounter_deck_keys_typed(self):
         """Коды колод валидируются в EncounterDeck; неизвестный код — ошибка."""
         gs = GameState.model_validate(
-            {"encounter_decks": {"america": {"cards": [1], "index": 0}}}
+            {"encounter_decks": {"america": {"cards": [1]}}}
         )
         self.assertIn(EncounterDeck.AMERICA, gs.encounter_decks)
         with self.assertRaises(ValidationError):
@@ -59,7 +59,7 @@ class CollectionKeyTests(TestCase):
         """save_game_state пишет JSON (ключи-строки), но модель — типизирована."""
         gs = GameState()
         gs.investigators[1] = InvestigatorState(location_id="arkham")
-        gs.encounter_decks[EncounterDeck.AMERICA] = Deck(cards=[5], index=0)
+        gs.encounter_decks[EncounterDeck.AMERICA] = Deck(cards=[5])
         save_game_state(self.game, gs)
         self.assertEqual(list(self.game.state["investigators"]), ["1"])
         self.assertEqual(list(self.game.state["encounter_decks"]), ["america"])

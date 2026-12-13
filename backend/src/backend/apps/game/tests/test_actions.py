@@ -95,7 +95,7 @@ class AcquireTests(ActionsTestBase):
     def _set_reserve(self, reserve_ids, deck_ids=()):
         self.game.state["asset_reserve"] = list(reserve_ids)
         self.game.state["asset_deck"] = {
-            "cards": list(deck_ids), "index": 0, "discard": [],
+            "cards": list(deck_ids), "discard": [],
         }
         self.game.save(update_fields=["state"])
 

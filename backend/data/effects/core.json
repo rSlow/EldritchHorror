@@ -586,6 +586,18 @@
             }
           ]
         }
+      ],
+      "extra": [
+        {
+          "trigger": "on_defeat",
+          "steps": [
+            {
+              "op": "gain_item",
+              "target": "self",
+              "item_type": "artifact"
+            }
+          ]
+        }
       ]
     }
   },

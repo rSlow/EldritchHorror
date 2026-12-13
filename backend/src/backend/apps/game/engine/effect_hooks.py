@@ -33,7 +33,7 @@ from apps.game.engine.state import load_game_state
 from apps.game.engine.triggers import EffectTrigger
 
 # Инвентарные «корзины», в которых могут лежать карты с эффектами
-INVENTORY_BUCKETS = ("assets", "spells", "artifacts", "conditions")
+INVENTORY_BUCKETS = ("assets", "uniques", "spells", "artifacts", "conditions")
 
 
 def _trigger_of(effect: dict[str, Any] | None, side: int) -> str | None:

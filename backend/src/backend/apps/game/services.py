@@ -898,9 +898,8 @@ HIDDEN_DECK_KEYS = (
 def _public_deck(deck: dict[str, Any]) -> dict[str, Any]:
     """Публичный вид колоды: остаток и сброс (порядок карт скрыт)."""
     cards = deck.get("cards") or []
-    index = int(deck.get("index") or 0)
     return {
-        "remaining": max(0, len(cards) - index),
+        "remaining": len(cards),
         "discard": list(deck.get("discard") or []),
     }
 

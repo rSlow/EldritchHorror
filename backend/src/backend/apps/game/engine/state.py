@@ -52,7 +52,7 @@
         "arkham": {"id": "arkham", "name": "Аркхэм", "type": "city", ...}
     },
     "encounter_decks": {         # перемешанные колоды контактов
-        "america": {"cards": [id, ...], "index": 0},
+        "america": {"cards": [id, ...], "discard": []},
         ...
     }
 }
@@ -68,6 +68,7 @@ from typing import Any
 
 from django.db.models import Q
 
+from apps.game.engine import traits
 from apps.game.engine import world as world_mod
 from apps.game.models import Card, Game, Player
 from apps.game.engine.state_models import (
@@ -151,7 +152,7 @@ def build_encounter_decks(
     только карты текущего Древнего. Каждая колода перемешивается один раз
     (порядок фиксируется в state для паузы/восстановления).
 
-    Возвращает {EncounterDeck: Deck(cards=[id, ...], index=0)}.
+    Возвращает {EncounterDeck: Deck(cards=[id, ...])}.
     Пустые колоды не включаются.
     """
     rng = rng or random.Random()
@@ -169,7 +170,7 @@ def build_encounter_decks(
         if not ids:
             continue
         rng.shuffle(ids)
-        decks[deck] = Deck(cards=ids, index=0)
+        decks[deck] = Deck(cards=ids)
     return decks
 
 
@@ -185,7 +186,7 @@ def build_monster_deck(
     Фильтр по текущему Древнему (meta.Древний), если он задан: монстры
     этого Древнего + общие (без привязки).
 
-    Возвращает `Deck(cards=[id, ...], index=0)`.
+    Возвращает `Deck(cards=[id, ...])`.
     """
     rng = rng or random.Random()
     expansion_codes = set(game.expansions.values_list("code", flat=True))
@@ -198,7 +199,7 @@ def build_monster_deck(
         qs = qs.filter(Q(ancient=ancient_name) | Q(ancient__isnull=True) | Q(ancient=""))
     ids = list(qs.values_list("id", flat=True))
     rng.shuffle(ids)
-    return Deck(cards=ids, index=0)
+    return Deck(cards=ids)
 
 
 def build_condition_deck(
@@ -213,7 +214,7 @@ def build_condition_deck(
     тянется из этой колоды (случайная из оставшихся), а не создаётся
     «из воздуха». Фильтр по включённым дополнениям.
 
-    Возвращает `Deck(cards=[id, ...], index=0)`.
+    Возвращает `Deck(cards=[id, ...])`.
     """
     rng = rng or random.Random()
     expansion_codes = set(game.expansions.values_list("code", flat=True))
@@ -223,7 +224,7 @@ def build_condition_deck(
         qs = qs.filter(expansion__code__in=expansion_codes)
     ids = list(qs.values_list("id", flat=True))
     rng.shuffle(ids)
-    return Deck(cards=ids, index=0)
+    return Deck(cards=ids)
 
 
 def build_item_deck(
@@ -235,7 +236,7 @@ def build_item_deck(
     """Собирает и перемешивает предметную колоду (по типу карт).
 
     Активы / уникальные активы / артефакты / заклинания — отдельные колоды,
-    фильтр по включённым дополнениям. Возвращает `Deck(cards, index=0)`.
+    фильтр по включённым дополнениям. Возвращает `Deck(cards)`.
     """
     rng = rng or random.Random()
     expansion_codes = set(game.expansions.values_list("code", flat=True))
@@ -244,72 +245,219 @@ def build_item_deck(
         qs = qs.filter(expansion__code__in=expansion_codes)
     ids = list(qs.values_list("id", flat=True))
     rng.shuffle(ids)
-    return Deck(cards=ids, index=0)
+    return Deck(cards=ids)
 
 
 def draw_condition(
     game: Game,
     *,
     code: str | None = None,
+    subtype: str | None = None,
     rng: random.Random | None = None,
 ) -> Card | None:
     """Тянет карту состояния из колоды (state["condition_deck"]).
 
-    code — код типа состояния (meta.code: "debt", "blessing", "curse", …).
-    Если задан — ищем в колоде карту с этим кодом (например, любой «Долг»);
-    если не задан — берём верхнюю (случайную) карту.
-    При исчерпании колода перетасовывается. Возвращает Card или None.
+    `code` — код типа состояния (meta.code: "debt", "blessing", "curse", …).
+    `subtype` — категория/подтип состояния («Безумие», «Дар», «Соглашение»;
+    нормализуется `traits.item_matches`).
+
+    С фильтрами поиск идёт так: колода (сверху вниз), затем сброс; после
+    найденной карты колода тасуется (правило «Получение имущества»).
+    Без фильтров случайное состояние берётся **снизу** (двусторонняя
+    колода). При исчерпании сброс становится новой колодой.
+    Возвращает Card или None.
     """
     rng = rng or random.Random()
     state = load_game_state(game)
     deck = state.condition_deck
-    cards = list(deck.cards)
-    if not cards:
-        return None
 
-    if code is not None:
-        # Ищем карту с нужным кодом типа среди оставшихся
-        candidates = [
-            c.id for c in Card.objects.filter(id__in=cards)
-            if (c.data or {}).get("meta", {}).get("code") == code
-        ]
-        if not candidates:
+    def _matches(card: Card | None) -> bool:
+        if card is None:
+            return False
+        if code is not None:
+            if (card.data or {}).get("meta", {}).get("code") != code:
+                return False
+        if subtype and not traits.item_matches(card, subtype):
+            return False
+        return True
+
+    if code is not None or subtype:
+        chosen = None
+        # 1) колода (сверху вниз)
+        for pos, card_id in enumerate(deck.cards):
+            card = Card.objects.filter(id=card_id).first()
+            if _matches(card):
+                chosen = card
+                deck.cards.pop(pos)
+                break
+        # 2) сброс
+        if chosen is None:
+            for pos, card_id in enumerate(deck.discard):
+                card = Card.objects.filter(id=card_id).first()
+                if _matches(card):
+                    chosen = card
+                    deck.discard.pop(pos)
+                    break
+        if chosen is None:
             return None
-        card_id = rng.choice(candidates)
-        cards.remove(card_id)
-        state.condition_deck = Deck(cards=cards, index=deck.index)
+        # Правило: после поиска по подтипу/имени колода тасуется.
+        rng.shuffle(deck.cards)
         save_game_state(game, state)
-        return Card.objects.filter(id=card_id).first()
+        return chosen
 
-    index = int(deck.index or 0)
-    if index >= len(cards):
-        rng.shuffle(cards)
-        index = 0
-    card_id = cards[index]
-    state.condition_deck = Deck(cards=cards, index=index + 1)
+    card_id = deck.take_bottom(rng)
     save_game_state(game, state)
-    return Card.objects.filter(id=card_id).first()
+    return Card.objects.filter(id=card_id).first() if card_id else None
 
 
 def is_two_sided_card(card: Card) -> bool:
-    """Двусторонняя ли карта (заклинания/состояния — да)."""
+    """Двусторонняя ли карта (заклинания/состояния/уникальные активы — да)."""
     return len((card.data or {}).get("sides") or []) > 1
 
 
-def _reshuffle_discard(deck: Deck, rng: random.Random) -> None:
-    """Если карты кончились — сброс становится новой колодой."""
-    if deck.index >= len(deck.cards) and deck.discard:
-        deck.cards = list(deck.discard)
-        deck.discard = []
-        rng.shuffle(deck.cards)
-        deck.index = 0
+def _card_matches(
+    card: Card,
+    *,
+    subtype: str | None = None,
+    spell_kind: str | None = None,
+    max_cost: int | None = None,
+    exclude_tasks: bool = False,
+) -> bool:
+    """Подходит ли карта под фильтры выдачи предмета.
+
+    `subtype` — признак/категория («Союзник», «оружие», «Ореол»);
+    `spell_kind` — вид заклинания (Ореол/Чары/Ритуал); `max_cost` — цена
+    не выше (для активов); `exclude_tasks` — не выдавать «Задачи»
+    (личные задания уникальных активов).
+    """
+    parsed = traits.parse_traits(card.subtype)
+    if exclude_tasks and parsed.task:
+        return False
+    if spell_kind and parsed.spell_kind != spell_kind:
+        return False
+    if subtype and not parsed.matches(subtype):
+        return False
+    if max_cost is not None:
+        if card.cost is None or int(card.cost) > int(max_cost):
+            return False
+    return True
 
 
-def _save_deck(game: Game, attr: str, deck: Deck) -> None:
-    """Записывает колоду в state (модель → JSON)."""
+def _remove_card_from_deck(deck: Deck, card_id: int) -> bool:
+    """Убирает карту из неоткрытых или сброса. True — найдена."""
+    return deck.take_by_id(card_id)
+
+
+def take_card_from_decks(
+    game: Game,
+    card: Card,
+    *,
+    rng: random.Random | None = None,
+    refill_reserve: bool = True,
+) -> bool:
+    """Забирает КОНКРЕТНУЮ карту из колоды/сброса/резерва активов.
+
+    Нужно для `gain_item` по `card_id`/`card_external_id`: иначе карта
+    попадёт в инвентарь, оставаясь в колоде (дубль). Если карта ушла из
+    резерва активов, место сразу добирается (правила резерва), кроме
+    случая `refill_reserve=False` (например, внутри «Приобретения»).
+    Возвращает True, если карта где-то была найдена и убрана.
+    """
+    rng = rng or random.Random()
     state = load_game_state(game)
-    setattr(state, attr, deck)
+    removed = False
+    reserve_touched = False
+    if card.id in state.asset_reserve:
+        state.asset_reserve.remove(card.id)
+        reserve_touched = True
+        removed = True
+    item_type = CARD_TYPE_ITEMS.get(card.card_type or "")
+    attr = ITEM_DECK_ATTRS.get(item_type or "")
+    if attr:
+        deck = getattr(state, attr)
+        if _remove_card_from_deck(deck, card.id):
+            removed = True
     save_game_state(game, state)
+    if reserve_touched and refill_reserve:
+        refill_asset_reserve(game, rng=rng)
+    return removed
+
+
+def _draw_filtered(
+    game: Game,
+    attr: str,
+    *,
+    subtype: str | None = None,
+    spell_kind: str | None = None,
+    max_cost: int | None = None,
+    exclude_tasks: bool = False,
+    rng: random.Random | None = None,
+) -> Card | None:
+    """Ищет карту по фильтру: неразобранная часть колоды, затем сброс.
+
+    По правилам «Получение имущества» поиск по подтипу сначала идёт по
+    колоде, затем по сбросу. Найденная карта забирается из колоды/сброса.
+    """
+    rng = rng or random.Random()
+    state = load_game_state(game)
+    deck = getattr(state, attr)
+    deck.reshuffle(rng)
+    chosen: Card | None = None
+
+    for pos, card_id in enumerate(deck.cards):
+        card = Card.objects.filter(id=card_id).first()
+        if card is not None and _card_matches(
+            card, subtype=subtype, spell_kind=spell_kind,
+            max_cost=max_cost, exclude_tasks=exclude_tasks,
+        ):
+            chosen = card
+            deck.cards.pop(pos)
+            break
+
+    if chosen is None:
+        for pos, card_id in enumerate(deck.discard):
+            card = Card.objects.filter(id=card_id).first()
+            if card is not None and _card_matches(
+                card, subtype=subtype, spell_kind=spell_kind,
+                max_cost=max_cost, exclude_tasks=exclude_tasks,
+            ):
+                chosen = card
+                deck.discard.pop(pos)
+                break
+
+    if chosen is not None:
+        # Правило: после поиска по подтипу/имени колода тасуется.
+        rng.shuffle(deck.cards)
+    save_game_state(game, state)
+    return chosen
+
+
+def _draw_from_reserve(
+    game: Game,
+    *,
+    subtype: str | None = None,
+    max_cost: int | None = None,
+    rng: random.Random | None = None,
+) -> Card | None:
+    """Берёт подходящий актив из резерва (лицом вверх) и добирает резерв."""
+    rng = rng or random.Random()
+    state = load_game_state(game)
+    reserve = list(state.asset_reserve)
+    chosen: Card | None = None
+    for card_id in reserve:
+        card = Card.objects.filter(id=card_id).first()
+        if card is not None and _card_matches(
+            card, subtype=subtype, max_cost=max_cost,
+        ):
+            chosen = card
+            reserve.remove(card_id)
+            break
+    if chosen is None:
+        return None
+    state.asset_reserve = reserve
+    save_game_state(game, state)
+    refill_asset_reserve(game, rng=rng)
+    return chosen
 
 
 def draw_deck_card(
@@ -328,20 +476,10 @@ def draw_deck_card(
     rng = rng or random.Random()
     state = load_game_state(game)
     deck = getattr(state, deck_attr)
-    _reshuffle_discard(deck, rng)
-    cards = list(deck.cards)
-    index = int(deck.index or 0)
-    if bottom:
-        if index >= len(cards):
-            return None
-        card_id = cards.pop()
-    else:
-        if not cards or index >= len(cards):
-            return None
-        card_id = cards[index]
-        index += 1
-    _save_deck(game, deck_attr, Deck(
-        cards=cards, index=index, discard=list(deck.discard)))
+    card_id = deck.take_bottom(rng) if bottom else deck.take_top(rng)
+    if card_id is None:
+        return None
+    save_game_state(game, state)
     return Card.objects.filter(id=card_id).first()
 
 
@@ -362,26 +500,29 @@ def draw_deck_by_name(
         return None
     state = load_game_state(game)
     deck = getattr(state, deck_attr)
-    cards = list(deck.cards)
-    index = int(deck.index or 0)
-    discard = list(deck.discard)
+    chosen: Card | None = None
 
-    for pos in range(index, len(cards)):
-        card = Card.objects.filter(id=cards[pos]).first()
-        if card is not None and card.name.strip() == target:
-            cards.pop(pos)
-            _save_deck(game, deck_attr, Deck(
-                cards=cards, index=index, discard=discard))
-            return card
-
-    for pos, card_id in enumerate(discard):
+    for pos, card_id in enumerate(deck.cards):
         card = Card.objects.filter(id=card_id).first()
         if card is not None and card.name.strip() == target:
-            discard.pop(pos)
-            _save_deck(game, deck_attr, Deck(
-                cards=cards, index=index, discard=discard))
-            return card
-    return None
+            chosen = card
+            deck.cards.pop(pos)
+            break
+
+    if chosen is None:
+        for pos, card_id in enumerate(deck.discard):
+            card = Card.objects.filter(id=card_id).first()
+            if card is not None and card.name.strip() == target:
+                chosen = card
+                deck.discard.pop(pos)
+                break
+
+    if chosen is None:
+        return None
+    # Правило: после поиска определённой карты колода тасуется.
+    rng.shuffle(deck.cards)
+    save_game_state(game, state)
+    return chosen
 
 
 def return_card_to_deck(
@@ -399,17 +540,13 @@ def return_card_to_deck(
     attr = ITEM_DECK_ATTRS[item_type]
     state = load_game_state(game)
     deck = getattr(state, attr)
-    cards = list(deck.cards)
-    index = int(deck.index or 0)
-    discard = list(deck.discard)
     if is_two_sided_card(card):
-        # Замешиваем в НЕразобранную часть (после index), чтобы не вернуть
-        # уже использованные карты в оборот.
-        pos = rng.randint(index, len(cards))
-        cards.insert(pos, card.id)
+        # Двусторонняя карта сразу замешивается в колоду (правило «Сброс»).
+        pos = rng.randint(0, len(deck.cards))
+        deck.cards.insert(pos, card.id)
     else:
-        discard.append(card.id)
-    _save_deck(game, attr, Deck(cards=cards, index=index, discard=discard))
+        deck.discard.append(card.id)
+    save_game_state(game, state)
 
 
 def draw_item(
@@ -417,12 +554,21 @@ def draw_item(
     item_type: str,
     *,
     name: str | None = None,
+    subtype: str | None = None,
+    spell_kind: str | None = None,
+    max_cost: int | None = None,
+    from_reserve: bool = False,
     rng: random.Random | None = None,
 ) -> Card | None:
     """Берёт предмет из соответствующей колоды.
 
-    `name` задан — поиск по имени (колода, затем сброс); иначе случайная:
-    актив/артефакт — верх, заклинание/состояние — низ (двусторонние).
+    - `name` задан — поиск по имени (колода, затем сброс).
+    - `subtype`/`spell_kind`/`max_cost` — поиск по признаку (колода,
+      затем сброс); `max_cost` — цена актива не выше указанной.
+    - `from_reserve=True` (только актив) — взять из резерва лицом вверх.
+    - без фильтров — случайная: актив/артефакт — верх, заклинание/
+      состояние/уникальный актив — низ (двусторонние колоды). «Задачи»
+      (личные задания) случайно не выдаются (нужен явный `subtype`).
     """
     rng = rng or random.Random()
     attr = ITEM_DECK_ATTRS.get(item_type)
@@ -430,7 +576,15 @@ def draw_item(
         return None
     if name and name.strip():
         return draw_deck_by_name(game, attr, name, rng=rng)
-    bottom = item_type in ("spell", "condition")
+    exclude_tasks = item_type == "unique" and not subtype and not spell_kind
+    if from_reserve and item_type == "asset":
+        return _draw_from_reserve(
+            game, subtype=subtype, max_cost=max_cost, rng=rng)
+    if subtype or spell_kind or max_cost is not None or exclude_tasks:
+        return _draw_filtered(
+            game, attr, subtype=subtype, spell_kind=spell_kind,
+            max_cost=max_cost, exclude_tasks=exclude_tasks, rng=rng)
+    bottom = item_type in ("spell", "condition", "unique")
     return draw_deck_card(game, attr, rng=rng, bottom=bottom)
 
 
@@ -450,20 +604,12 @@ def refill_asset_reserve(
     state = load_game_state(game)
     reserve = list(state.asset_reserve)
     deck = state.asset_deck
-    cards = list(deck.cards)
-    index = int(deck.index or 0)
-    discard = list(deck.discard)
     while len(reserve) < size:
-        if index >= len(cards):
-            if not discard:
-                break
-            cards = list(discard)
-            discard = []
-            rng.shuffle(cards)
-            index = 0
-        reserve.append(cards[index])
-        index += 1
-    state.asset_deck = Deck(cards=cards, index=index, discard=discard)
+        card_id = deck.take_top(rng)
+        if card_id is None:
+            break
+        reserve.append(card_id)
+    state.asset_deck = deck
     state.asset_reserve = reserve
     save_game_state(game, state)
     return reserve
@@ -565,8 +711,7 @@ def build_initial_state(
         game, Card.CardType.UNIQUE_ASSET, rng=rng)
     reserve_ids = list(asset_deck.cards[:RESERVE_SIZE])
     asset_deck = Deck(
-        cards=list(asset_deck.cards),
-        index=len(reserve_ids),
+        cards=list(asset_deck.cards[RESERVE_SIZE:]),
         discard=list(asset_deck.discard),
     )
 

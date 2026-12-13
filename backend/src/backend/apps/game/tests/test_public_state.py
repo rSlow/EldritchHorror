@@ -16,10 +16,10 @@ class PublicStateTests(TestCase):
             code="PUB001", host=self.host, max_players=4)
         self.game.state = {
             "investigators": {},
-            "asset_deck": {"cards": [1, 2, 3], "index": 1, "discard": [4]},
-            "spell_deck": {"cards": [5, 6], "index": 0, "discard": []},
+            "asset_deck": {"cards": [2, 3], "discard": [4]},
+            "spell_deck": {"cards": [5, 6], "discard": []},
             "encounter_decks": {
-                "america": {"cards": [7, 8], "index": 1, "discard": []},
+                "america": {"cards": [8], "discard": []},
             },
             "mythos_deck": [{"card_id": 10}, {"card_id": 11}],
             "mythos_index": 1,

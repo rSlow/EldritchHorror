@@ -34,18 +34,22 @@ from apps.game.engine.state import (
     save_game_state,
 )
 from apps.game.engine.state_models import (
-    CardItem,
     Choice,
     ClueOnBoard,
     GameState,
     InvestigatorState,
     Monster,
+    make_card_item,
 )
 from apps.game.engine.triggers import EffectTrigger
 
 # Известные триггеры (строковые значения — для валидации DSL и совместимости
 # с данными карт; единый источник — enum EffectTrigger, см. triggers.py).
 TRIGGERS = tuple(t.value for t in EffectTrigger)
+
+# Сколько раз пробуем добрать карту, если выпал дубликат заклинания/
+# состояния («не более одного экземпляра каждого»; дубликат в сброс).
+MAX_DUPLICATE_DRAWS = 10
 
 # Известные операции
 OPS = (
@@ -559,26 +563,84 @@ def _resolve_item_card(step, ctx: EffectContext) -> tuple[int | None, Any]:
 
 
 def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
+    """Получить предмет.
+
+    С конкретной картой (`card_id`/`card_external_id`) карта забирается из
+    колоды/сброса/резерва (чтобы не остаться там дублем). Без карты —
+    добор из колоды по `name` или фильтрам (`subtype`/`spell_kind`/
+    `max_cost`/`from_reserve`). Для заклинаний и состояний дубликат
+    (такое имя уже есть) сбрасывается, и карта тянется снова.
+    """
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-
-    card_id, card = _resolve_item_card(step, ctx)
-    if card_id is None:
-        # Нет явной карты — «возьмите 1 …»: тянем из колоды
-        from apps.game.engine.state import draw_item
-
-        card = draw_item(
-            game, step.item_type, name=step.name or None, rng=ctx.rng)
-        if card is None:
-            raise EffectError("Колода пуста — не удалось взять предмет")
-        card_id = card.id
     bucket = _item_bucket(step.item_type)
+
+    from apps.game.engine.state import (
+        draw_item,
+        return_card_to_deck,
+        take_card_from_decks,
+    )
+
+    card = None
+    card_id, explicit_card = _resolve_item_card(step, ctx)
+    if card_id is not None:
+        card = explicit_card
+        if card is not None:
+            # Убираем из колоды/сброса/резерва: иначе карта будет дублем.
+            take_card_from_decks(game, card, rng=ctx.rng)
+    else:
+        from apps.game.engine.state import ITEM_DECK_ATTRS, load_game_state
+
+        # Сколько попыток: карт в колоде/сбросе + запас (дубликаты
+        # заклинаний/состояний сбрасываются и тянутся снова; если у
+        # сыщика уже все копии — карту он не получает).
+        attempts = MAX_DUPLICATE_DRAWS
+        deck_attr = ITEM_DECK_ATTRS.get(step.item_type)
+        if deck_attr:
+            deck = getattr(load_game_state(game), deck_attr)
+            attempts = len(deck.cards) + len(deck.discard) + MAX_DUPLICATE_DRAWS
+        for _ in range(max(1, attempts)):
+            drawn = draw_item(
+                game,
+                step.item_type,
+                name=step.name or None,
+                subtype=step.subtype or None,
+                spell_kind=step.spell_kind,
+                max_cost=step.max_cost,
+                from_reserve=step.from_reserve,
+                rng=ctx.rng,
+            )
+            if drawn is None:
+                break
+            if (step.item_type in ("spell", "condition")
+                    and _has_item_named(inv, bucket, drawn.name)):
+                # «Не более одного экземпляра каждого»: дубликат в сброс,
+                # тянем следующую карту.
+                return_card_to_deck(game, drawn, rng=ctx.rng)
+                continue
+            card = drawn
+            card_id = drawn.id
+            break
+        if card is None:
+            return log_models.GainItemLog(
+                player_id=pid,
+                skipped="колода пуста или все карты уже есть у сыщика")
+
     name = step.name or (card.name if card is not None else "")
     subtype = getattr(card, "subtype", "") if card is not None else ""
-    item = CardItem(card_id=card_id, name=name, subtype=subtype or "")
+    item = make_card_item(
+        step.item_type, card_id=card_id, name=name, subtype=subtype or "")
     getattr(inv.inventory, bucket).append(item)
     _save_inv(game, pid, inv)
     return log_models.GainItemLog(player_id=pid, item=item)
+
+
+def _has_item_named(inv: InvestigatorState, bucket: str, name: str) -> bool:
+    """Есть ли у сыщика карта с таким именем в корзине (дубликат)."""
+    return any(
+        item.name.strip() == name.strip()
+        for item in getattr(inv.inventory, bucket)
+    )
 
 
 def _op_discard_item(game, step: effect_models.DiscardItemStep, ctx: EffectContext):
@@ -593,6 +655,14 @@ def _op_discard_item(game, step: effect_models.DiscardItemStep, ctx: EffectConte
         if found:
             lst.remove(found)
             removed = found
+    elif step.subtype:
+        # «Сбросьте 1 актива-союзника / заклинание-Ореол»: последний
+        # подходящий по признаку.
+        for item in reversed(lst):
+            if traits.item_matches(item, step.subtype):
+                lst.remove(item)
+                removed = item
+                break
     elif lst:
         removed = lst.pop()
     _save_inv(game, pid, inv)
@@ -609,6 +679,7 @@ def _op_discard_item(game, step: effect_models.DiscardItemStep, ctx: EffectConte
 def _item_bucket(item_type: str) -> str:
     mapping = {
         "asset": "assets",
+        "unique": "uniques",
         "spell": "spells",
         "artifact": "artifacts",
         "condition": "conditions",
@@ -619,19 +690,50 @@ def _item_bucket(item_type: str) -> str:
 
 
 def _op_gain_condition(game, step: effect_models.GainConditionStep, ctx: EffectContext):
+    """Получить состояние из колоды (по коду/категории или случайное).
+
+    Дубликат (состояние с таким именем уже есть у сыщика) сбрасывается и
+    карта тянется снова — «не более одного экземпляра каждого».
+    """
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    code = step.code
-    card_id = step.card_id
-    # Если card_id не задан — тянем карту состояния из колоды по коду.
+    from apps.game.engine.state import (
+        draw_condition,
+        load_game_state,
+        return_card_to_deck,
+        take_card_from_decks,
+    )
+
     card = None
-    if card_id is None:
-        from apps.game.engine.state import draw_condition
-        card = draw_condition(game, code=code, rng=ctx.rng)
-        if card is not None:
-            card_id = card.id
-    # Имя состояния — из карты (для отображения/проверок), иначе из шага.
-    name = card.name if card is not None else step.name
+    if step.card_id is not None:
+        card = Card.objects.filter(id=step.card_id).first()
+        if card is None:
+            raise EffectError("Карта состояния не найдена")
+        take_card_from_decks(game, card, rng=ctx.rng)
+        if inv.inventory.has_condition(card.name):
+            return_card_to_deck(game, card, rng=ctx.rng)
+            card = None
+    else:
+        deck = load_game_state(game).condition_deck
+        attempts = (
+            len(deck.cards) + len(deck.discard) + MAX_DUPLICATE_DRAWS)
+        for _ in range(max(1, attempts)):
+            drawn = draw_condition(
+                game, code=step.code,
+                subtype=step.subtype or None, rng=ctx.rng)
+            if drawn is None:
+                break
+            if inv.inventory.has_condition(drawn.name):
+                return_card_to_deck(game, drawn, rng=ctx.rng)
+                continue
+            card = drawn
+            break
+
+    if card is None:
+        # Колода пуста или все подходящие карты уже у сыщика — без изменений.
+        return log_models.GainConditionLog(player_id=pid, name=step.name)
+
+    name = card.name
     # Взаимная замена: Благословение и Проклятие гасят друг друга
     opposite = MUTUALLY_EXCLUSIVE.get(name)
     replaced = None
@@ -639,17 +741,25 @@ def _op_gain_condition(game, step: effect_models.GainConditionStep, ctx: EffectC
         inv.inventory.remove_condition(opposite)
         replaced = opposite
     if not inv.inventory.has_condition(name):
-        inv.inventory.add_condition(name, card_id=card_id)
+        inv.inventory.add_condition(
+            name, card_id=card.id, subtype=card.subtype or "")
     _save_inv(game, pid, inv)
     return log_models.GainConditionLog(
         player_id=pid, name=name, replaced=replaced)
 
 
 def _op_discard_condition(game, step: effect_models.DiscardConditionStep, ctx: EffectContext):
+    """Сбросить состояние по имени или категории (`subtype`)."""
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     name = step.name
-    inv.inventory.remove_condition(name)
+    if not name and step.subtype:
+        for item in reversed(inv.inventory.conditions):
+            if traits.item_matches(item, step.subtype):
+                name = item.name
+                break
+    if name:
+        inv.inventory.remove_condition(name)
     _save_inv(game, pid, inv)
     return log_models.DiscardConditionLog(player_id=pid, name=name)
 
@@ -1594,7 +1704,7 @@ def _op_flip_self(game, step: effect_models.FlipSelfStep, ctx: EffectContext):
     if pid is None or card_id is None:
         return log_models.FlipSelfLog(flipped=False)
     inv = _inv(game, int(pid))
-    for bucket in ("assets", "spells", "artifacts", "conditions"):
+    for bucket in ("assets", "uniques", "spells", "artifacts", "conditions"):
         for item in getattr(inv.inventory, bucket):
             if item.card_id == card_id:
                 item.side = 1 - int(item.side)

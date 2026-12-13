@@ -200,26 +200,19 @@ def _draw_card(
 ) -> int:
     """Вытягивает верхнюю карту колоды контактов, возвращает её id.
 
-    Колода хранится в state["encounter_decks"][kind] = {"cards": [...],
-    "index": N}. При исчерпании колода перетасовывается (сброс) и
-    index сбрасывается в 0. Меняет state в памяти.
+    Колода хранится в state["encounter_decks"][kind] — модель `Deck`
+    («неоткрытые» + «сброс»). При исчерпании сброс перемешивается и
+    становится колодой (`Deck.take_top`). Меняет state в памяти.
     """
     state = _state(game)
     deck = state.encounter_decks.get(kind)
-    if not deck or not deck.cards:
+    if not deck or deck.is_empty():
         raise EncounterError(f"Колода контактов «{kind}» пуста или не собрана")
 
-    cards = list(deck.cards)
-    index = deck.index
-    if index >= len(cards):
-        # Колода исчерпана — перетасовываем (сброс) и начинаем заново
-        rng = rng or random.Random()
-        rng.shuffle(cards)
-        index = 0
-
-    card_id = cards[index]
-    deck.cards = cards
-    deck.index = index + 1
+    rng = rng or random.Random()
+    card_id = deck.take_top(rng)
+    if card_id is None:
+        raise EncounterError(f"Колода контактов «{kind}» пуста")
     save_game_state(game, state)
     return int(card_id)
 

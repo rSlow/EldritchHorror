@@ -229,6 +229,20 @@ class DefeatEffectsTests(CombatTestBase):
         assets = self.inv(0)["inventory"]["assets"]
         self.assertEqual(assets[0]["card_id"], axe.id)
 
+    def test_defeat_3614_gains_artifact_from_deck(self):
+        card = self._monster_card(3614, "Ми-го")
+        artifact = Card.objects.create(
+            external_id=99301, name="Статуя", card_type="Артефакт", effect={})
+        self.game.state["artifact_deck"] = {
+            "cards": [artifact.id], "discard": []}
+        self._add_monster_with_card(7, card)
+        res = combat.fight_monster(self.game, self.players[0].id, 7)
+        self.assertTrue(res.monster_defeated)
+        self.assertTrue(res.defeat_effects.applied)
+        artifacts = self.inv(0)["inventory"]["artifacts"]
+        self.assertEqual(artifacts[0]["card_id"], artifact.id)
+        self.assertEqual(artifacts[0]["kind"], "artifact")
+
     def test_defeat_optional_discard_curse(self):
         card = self._monster_card(3624, "Дух")
         curse = Card.objects.create(

@@ -27,7 +27,14 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 from apps.game.engine.state_models import (
     ConditionCode,
@@ -300,7 +307,10 @@ class GainItemStep(TargetedStep):
     """Получить предмет (op=gain_item).
 
     `card_id` — id карты в БД (или ссылка `$choice.x`), `card_external_id`
-    — стабильный номер карты для версионируемой разметки.
+    — стабильный номер карты для версионируемой разметки. Без id — добор
+    из колоды: по `name` или по фильтрам `subtype`/`spell_kind`/`max_cost`
+    (поиск в колоде, затем в сбросе). `from_reserve` — взять из резерва
+    активов (лицом вверх).
     """
 
     op: Literal["gain_item"] = "gain_item"
@@ -308,35 +318,58 @@ class GainItemStep(TargetedStep):
     card_id: Ref | None = None
     card_external_id: int | None = None
     name: str = ""
+    subtype: str = ""
+    spell_kind: Literal["Ореол", "Чары", "Ритуал"] | None = None
+    max_cost: int | None = None
+    from_reserve: bool = False
 
 
 class DiscardItemStep(TargetedStep):
-    """Сбросить предмет (op=discard_item)."""
+    """Сбросить предмет (op=discard_item).
+
+    `subtype` — сбросить предмет с признаком (например, «Союзник»), если
+    не указан конкретный `card_id`.
+    """
 
     op: Literal["discard_item"] = "discard_item"
     item_type: ItemType
     card_id: Ref | None = None
     card_external_id: int | None = None
+    subtype: str = ""
 
 
 class GainConditionStep(TargetedStep):
     """Получить состояние (op=gain_condition).
 
     `code` — код типа состояния (`ConditionCode`), по нему тянется карта
-    из колоды; без `code` — случайное состояние.
+    из колоды; `subtype` — категория («Безумие», «Дар», «Соглашение»);
+    без них — случайное состояние (снизу колоды). Дубликат (такое имя уже
+    есть у сыщика) сбрасывается, и карта тянется снова.
     """
 
     op: Literal["gain_condition"] = "gain_condition"
     code: ConditionCode | None = None
     card_id: int | None = None
     name: str = ""
+    subtype: str = ""
 
 
 class DiscardConditionStep(TargetedStep):
-    """Сбросить состояние (op=discard_condition)."""
+    """Сбросить состояние (op=discard_condition).
+
+    Указывается `name` или категория `subtype` («Безумие», «Дар», …).
+    """
 
     op: Literal["discard_condition"] = "discard_condition"
-    name: str
+    name: str = ""
+    subtype: str = ""
+
+    @model_validator(mode="after")
+    def _require_name_or_subtype(self) -> "DiscardConditionStep":
+        """Нельзя сбросить «что-то» — нужен name или subtype."""
+        if not self.name and not self.subtype:
+            raise ValueError("discard_condition: нужен name или subtype")
+        return self
 
 
 class MoveStep(TargetedStep):
