@@ -163,9 +163,11 @@ def do_rest(
     # Пассивные эффекты инвентаря, срабатывающие при отдыхе (on_rest).
     # Применяются ПОСЛЕ базового восстановления, чтобы не перебивать его.
     from apps.game import effect_hooks, reactions
+    from apps.game.effects import EffectContext
 
     rest_effects = effect_hooks.apply_inventory_trigger(
-        game, player_id, EffectTrigger.ON_REST, ctx={"location": inv.location},
+        game, player_id, EffectTrigger.ON_REST,
+        ctx=EffectContext(location=inv.location),
         loss_guard=reactions.make_loss_guard(game),
     )
     if rest_effects["applied"] or rest_effects["errors"]:
@@ -249,6 +251,7 @@ def do_acquire(
     # могли найти карту-источник. Карта-услуга (discard_self) при этом
     # убирается из инвентаря.
     from apps.game import effect_hooks, reactions
+    from apps.game.effects import EffectContext
 
     loss_guard = reactions.make_loss_guard(game)
     acquire_effects: list[dict[str, Any]] = []
@@ -258,7 +261,8 @@ def do_acquire(
             continue
         res = effect_hooks.apply_card_effect(
             game, card, player_id=player_id, trigger=EffectTrigger.ON_ACQUIRE,
-            side=0, ctx={"location": location}, loss_guard=loss_guard,
+            side=0, ctx=EffectContext(location=location),
+            loss_guard=loss_guard,
         )
         if res["applied"] or res["error"]:
             acquire_effects.append({"card_id": card.id, **res})
@@ -601,14 +605,14 @@ def do_special(
     side = int(item.side)
 
     from apps.game import effect_hooks, reactions
+    from apps.game.effects import EffectContext
 
-    ctx: dict[str, Any] = {"location": inv.location}
-    if monster_token_id is not None:
-        ctx["monster_token_id"] = monster_token_id
-    if choice is not None:
-        ctx["choice"] = choice
-    if rng is not None:
-        ctx["rng"] = rng
+    ctx = EffectContext(
+        location=inv.location,
+        monster_token_id=monster_token_id,
+        choice=choice,
+        rng=rng,
+    )
 
     # Страж потерь: если эффект теряет здоровье/рассудок, а у кого-то есть
     # реакция — потеря откладывается (pending_reaction), шаг пропускается.

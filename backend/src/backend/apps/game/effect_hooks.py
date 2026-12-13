@@ -21,6 +21,7 @@ from typing import Any
 
 from apps.game import effects
 from apps.game.models import Card, Game
+from apps.game.state import load_game_state
 from apps.game.triggers import EffectTrigger
 
 # Инвентарные «корзины», в которых могут лежать карты с эффектами
@@ -42,7 +43,7 @@ def apply_card_effect(
     player_id: int,
     trigger: str | EffectTrigger | None = None,
     side: int = 0,
-    ctx: dict[str, Any] | None = None,
+    ctx: effects.EffectContext | dict[str, Any] | None = None,
     loss_guard: Any = None,
 ) -> dict[str, Any]:
     """Применяет эффект конкретной карты.
@@ -50,8 +51,8 @@ def apply_card_effect(
     - `trigger` — если задан, эффект применяется только когда trigger
       стороны совпадает (защита от случайного вызова не в тот момент).
     - `side` — активная сторона карты (0 лицо, 1 оборот).
-    - `ctx` — контекст применения; дополняется player_id и
-      source_card_id (нужно для flip_self/discard_self).
+    - `ctx` — контекст применения (EffectContext или dict); дополняется
+      player_id и source_card_id (нужно для flip_self/discard_self).
 
     Возвращает {"applied": bool, "log": [...], "error": str|None}.
     """
@@ -62,11 +63,12 @@ def apply_card_effect(
     if trigger is not None and _trigger_of(effect, side) != trigger:
         return {"applied": False, "log": [], "error": None}
 
-    full_ctx = dict(ctx or {})
-    full_ctx.setdefault("player_id", player_id)
-    full_ctx["source_card_id"] = card.id
+    full_ctx = effects.EffectContext.from_any(ctx)
+    if full_ctx.player_id is None:
+        full_ctx.player_id = player_id
+    full_ctx.source_card_id = card.id
     if loss_guard is not None:
-        full_ctx["loss_guard"] = loss_guard
+        full_ctx.loss_guard = loss_guard
 
     try:
         result = effects.apply_effect(game, effect, full_ctx, side=side)
@@ -80,7 +82,7 @@ def apply_inventory_trigger(
     player_id: int,
     trigger: str | EffectTrigger,
     *,
-    ctx: dict[str, Any] | None = None,
+    ctx: effects.EffectContext | dict[str, Any] | None = None,
     loss_guard: Any = None,
 ) -> dict[str, Any]:
     """Применяет эффекты всех карт инвентаря сыщика с данным триггером.
@@ -142,12 +144,14 @@ def apply_reckoning(
     Возвращает {"applied": [источник...], "log": [...], "errors": [...]}.
     Меняет Game.state в памяти; сохранение/broadcast — в сервисе.
     """
-    state = dict(game.state or {})
+    state = load_game_state(game)
     applied: list[dict[str, Any]] = []
     log: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
 
-    def _run(card_id: int | None, *, source: str, ctx: dict[str, Any]) -> None:
+    def _run(
+        card_id: int | None, *, source: str, ctx: effects.EffectContext
+    ) -> None:
         if card_id is None:
             return
         card = Card.objects.filter(id=card_id).first()
@@ -166,27 +170,30 @@ def apply_reckoning(
             log.extend(res["log"])
 
     # 1) Монстры на поле (по card_id)
-    for m in list(state.get("monsters", [])):
-        _run(m.get("card_id"), source="monster", ctx={
-            "rng": rng,
-            "monster_token_id": m.get("token_id"),
-            "location": m.get("location", ""),
-        })
+    for m in list(state.monsters):
+        _run(m.card_id, source="monster", ctx=effects.EffectContext(
+            rng=rng,
+            monster_token_id=m.token_id,
+            location=m.location,
+        ))
 
     # 2) Древний
     if game.ancient is not None:
-        _run(game.ancient.id, source="ancient", ctx={"rng": rng})
+        _run(game.ancient.id, source="ancient",
+             ctx=effects.EffectContext(rng=rng))
 
     # 3) Слухи и процессы
     for key, source in (("rumors", "rumor"), ("processes", "process")):
-        for entry in list(state.get(key, [])):
-            _run(entry.get("card_id"), source=source, ctx={"rng": rng})
+        for entry in list(getattr(state, key)):
+            _run(entry.get("card_id"), source=source,
+                 ctx=effects.EffectContext(rng=rng))
 
     # 4) Инвентарь сыщиков: активы, уникальные активы, заклинания
     #    (чары/ритуалы/ауры), артефакты, состояния — всё с on_reckoning
-    for pid in list(state.get("investigators", {}).keys()):
+    for pid in list(state.investigators.keys()):
         res = apply_inventory_trigger(
-            game, int(pid), EffectTrigger.ON_RECKONING, ctx={"rng": rng},
+            game, int(pid), EffectTrigger.ON_RECKONING,
+            ctx=effects.EffectContext(rng=rng),
         )
         for cid in res["applied"]:
             applied.append({"source": "inventory", "card_id": cid,

@@ -67,7 +67,7 @@
 - `apply_effect(game, effect, ctx, side=0)` — `side=0` лицевая,
   `side=1` обратная.
 - `op=flip_self` переворачивает карту-источник в инвентаре сыщика
-  (по `ctx["source_card_id"]`), переключая `side` 0↔1.
+  (по полю `ctx.source_card_id`), переключая `side` 0↔1.
 - Плоский формат `{"trigger","steps"}` (без front/back) трактуется как
   лицевая сторона; для `side=1` он пуст.
 
@@ -88,7 +88,7 @@
   оборота применится при следующем розыгрыше карты (side=1).
 
 Чтобы оборот использовал успехи **той же** проверки лица (а не бросал
-заново), `check` сохраняет успехи в `ctx["successes"]`, а
+заново), `check` сохраняет успехи в `ctx.successes`, а
 `check_by_successes` с `use_ctx_successes: true` берёт их оттуда:
 
 ```jsonc
@@ -127,8 +127,9 @@
 со строками из таблицы), а `effects.TRIGGERS` выводится из энума. Новые
 триггеры добавляются в `triggers.py`, а не строками по коду.
 
-Движок вызывает `apply_effect(game, effect, ctx)`; `ctx` содержит
-контекст (кто, где, что выбрал, rng).
+Движок вызывает `apply_effect(game, effect, ctx)`; `ctx` — модель
+`EffectContext` (кто, где, что выбрал, rng); обычный dict тоже
+принимается (валидируется в модель).
 
 ### Реактивные триггеры (`on_event`)
 
@@ -158,7 +159,7 @@
 - `targets` — кого может защищать реакция: `self` (только владельца
   карты), `other` (только другого сыщика), `any` (любого, по умолчанию).
   Реакция «когда вы **или другой** сыщик теряет здоровье» — это `any`.
-- `op=prevent_loss` — уменьшает остаток потери (пишет в `ctx["prevented"]`);
+- `op=prevent_loss` — уменьшает остаток потери (пишет в `ctx.prevented`);
   итоговая потеря = `amount - prevented`.
 
 **Механика.** Когда сыщик должен потерять здоровье/рассудок, сервер
@@ -182,7 +183,7 @@
   откладывается (шаг пропускается, порядок шагов сохраняется), а
   продолжение применяет остаток к цели (`services._resume_effect_loss`).
   Страж создаётся `reactions.make_loss_guard(game)` и прокидывается в
-  `ctx["loss_guard"]` через `effect_hooks` (в `do_special`, `do_rest`,
+  `ctx.loss_guard` через `effect_hooks` (в `do_special`, `do_rest`,
   `do_acquire`).
 
 Модуль: `apps/game/reactions.py` (`find_reactions`,
@@ -228,20 +229,44 @@
 ```
 
 Это **не проверка** (навык/улики не помогают) — чистый d6. Результат
-кладётся в `ctx["die"]`.
+кладётся в `ctx.die`.
 
 ## Контекст применения (`ctx`)
 
-```jsonc
-{
-  "player_id": 12,          // чей сыщик (для target="self")
-  "target_player_id": 15,   // другой сыщик (для target="other")
-  "location": "Аркхэм",     // локация контекста
-  "monster_token_id": 7,    // выбранный монстр (для боя/урона)
-  "choice": {...},          // выбор игрока (какую улику, какого монстра)
-  "rng": null               // источник случайности (для тестов)
-}
+Контекст — pydantic-модель `effects.EffectContext` (раньше был
+«плавающий» `dict[str, Any]`). Функции движка принимают и модель, и
+обычный dict — dict валидируется в модель через
+`EffectContext.from_any()` (обратная совместимость для тестов/сервисов).
+
+```python
+class EffectContext(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    player_id: int | None = None          # чей сыщик (target="self")
+    target_player_id: int | None = None   # другой сыщик (target="other")
+    source_card_id: int | None = None     # карта-источник (flip_self/discard_self)
+    monster_token_id: int | None = None   # выбранный монстр (бой/урон)
+    location: str = ""                    # локация контекста
+    zone: str | None = None               # выбранная зона контакта
+    choice: dict | None = None            # выбор игрока
+    rng: Any = None                       # источник случайности (для тестов)
+    successes: int | None = None          # успехи проверки (для отката карт)
+    prevented: int = 0                    # накопленная защита (реакции)
+    loss_guard: Any = None                # колбэк реакций вне боя
+    resume: dict | None = None            # данные продолжения (optional)
+    die: int | None = None                # результат roll_die
+    mythos_kind: str | None = None        # тип карты Мифа
+    self: dict | None = None              # карта-источник ($self.x)
 ```
+
+Ключи `extra="allow"`: `nearest_location` кладёт результат в поле с
+именем из `store_as` (по умолчанию `nearest_location`, но разметка
+может задать любое). Контекст живёт только в памяти и в `Game.state`
+не сериализуется, поэтому `rng`/`loss_guard` могут быть любыми
+объектами.
+
+Ссылки в параметрах шагов: `$ctx.x` (поле модели/extra), `$choice.x`,
+`$self.x` — например, `"$ctx.monster_token_id"`, `"$ctx.location"`.
 
 ## Операции (`op`)
 
@@ -279,7 +304,7 @@
 | op                | Параметры                                   | Что делает                          |
 |-------------------|---------------------------------------------|-------------------------------------|
 | `check`           | `skill`, `modifier?`, `rerolls?`, `then`, `else?` | Проверка навыка; ветвление по успеху |
-| `check_by_successes` | `skill`, `modifier?`, `branches`, `use_ctx_successes?` | Ветвление по числу успехов (0 / 1–2 / 3+); `use_ctx_successes` — взять успехи из `ctx["successes"]` (оборот по успехам лица) |
+| `check_by_successes` | `skill`, `modifier?`, `branches`, `use_ctx_successes?` | Ветвление по числу успехов (0 / 1–2 / 3+); `use_ctx_successes` — взять успехи из `ctx.successes` (оборот по успехам лица) |
 | `if`              | `condition`, `then`, `else?`                | Условное ветвление (без броска)     |
 
 `then`/`else`/`branches[*].steps` — вложенные списки шагов.
@@ -293,7 +318,7 @@
 | `spawn_monster`   | `location`, `name?`, `count?`               | Выложить монстра(ов)                |
 | `heal_monster`    | `token_id?`, `amount?`, `full?`             | Восстановить здоровье монстра (снять раны; `full` — полностью) |
 | `move_monster`    | `token_id?`, `to_location`                  | Переместить монстра                 |
-| `nearest_location`| `target_kind`, `from?`, `exclude?`, `store_as?` | Ближайшая локация с объектом (BFS): investigator/monster/clue/gate/expedition; результат в `ctx[store_as]` |
+| `nearest_location`| `target_kind`, `from?`, `exclude?`, `store_as?` | Ближайшая локация с объектом (BFS): investigator/monster/clue/gate/expedition; результат в поле `ctx` с именем `store_as` |
 | `open_gate`       | `location?`, `symbol?`                      | Открыть врата (с монстром)          |
 | `start_combat`    | `token_id?`, `player_id?`                   | Немедленный бой (заглушка, deferred) |
 | `modify_doom`     | `amount`                                    | Сдвинуть безысходность              |

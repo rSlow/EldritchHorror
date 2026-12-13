@@ -30,6 +30,7 @@ import random
 from typing import Any
 
 from apps.game import effect_hooks
+from apps.game.effects import EffectContext
 from apps.game.models import Card, Game
 from apps.game.state import load_game_state, save_game_state
 from apps.game.state_models import ClueOnBoard, GameState, Gate, Monster
@@ -399,7 +400,7 @@ def resolve_mythos(
 
     # 6) Текст карты (эффект on_mythos)
     kind = _card_kind(card)
-    ctx: dict[str, Any] = {"rng": rng, "mythos_kind": kind}
+    ctx = EffectContext(rng=rng, mythos_kind=kind)
     res = effect_hooks.apply_card_effect(
         game, card, player_id=0, trigger=EffectTrigger.ON_MYTHOS, side=0, ctx=ctx
     )

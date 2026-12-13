@@ -310,6 +310,15 @@
   `mythos`/`reactions` передают константы вместо строк.
   `test_effects.EffectTriggerEnumTests` (+5). Всего **297 тестов**.
 
+- Готово (EffectContext): «плавающий» `ctx` (`dict[str, Any]`) заменён
+  pydantic-моделью `effects.EffectContext` (поля player_id/…/loss_guard,
+  `extra="allow"` для `store_as`); `from_any()` принимает dict (обратная
+  совместимость) и копирует модель. Движок и все обработчики — через
+  атрибуты; `$ctx.x` резолвится `getattr`. Вызывающий код
+  (`effect_hooks`/`actions`/`combat`/`reactions`/`encounters`/`mythos`)
+  собирает модель; `effect_hooks.apply_reckoning` заодно переведён на
+  `GameState`. `test_effects.EffectContextTests` (+8). Всего **307 тестов**.
+
 - Готово (город по карте мира): `actions.do_acquire` больше не полагается
   на зашитый список названий — тип локации берётся из `state["world"]`
   (`type == "city"`), поэтому покупка работает во всех городах всех
@@ -389,7 +398,7 @@
   из эффекта — пока заглушка, нужен pending kind=combat);
 - карты Мифа (`on_mythos`), затем дополнения.
 
-Отложено (см. `docs/backlog.md`): `EffectContext` (dataclass), Enum для
+Отложено (см. `docs/backlog.md`): Enum для
 магических строк, уникальные активы отдельной колодой.
 
 ## ВАЖНО (окружение)

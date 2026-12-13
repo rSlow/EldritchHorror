@@ -12,14 +12,17 @@
 - apply_steps(game, steps, ctx) — применить список шагов;
 - validate_effect(effect) — проверить структуру (список ошибок).
 
-Контекст (ctx) — dict с ключами: player_id, target_player_id, location,
-monster_token_id, choice, rng. Строковые параметры вида "$ctx.x" или
-"$choice.x" резолвятся из контекста перед применением шага.
+Контекст (ctx) — типизированная модель `EffectContext` (см. ниже); для
+обратной совместимости функции принимают и обычный dict — он валидируется
+в модель через `EffectContext.from_any()`. Строковые параметры вида
+"$ctx.x" или "$choice.x" резолвятся из контекста перед применением шага.
 """
 
 from __future__ import annotations
 
 from typing import Any
+
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from apps.game import combat
 from apps.game.dice import roll_check
@@ -74,6 +77,65 @@ OPS = (
 
 class EffectError(Exception):
     """Ошибка применения эффекта (преобразуется в HTTP 400)."""
+
+
+class EffectContext(BaseModel):
+    """Типизированный контекст применения эффекта (вместо dict[str, Any]).
+
+    Раньше «плавающий» словарь контекста гулял между `effects`,
+    `effect_hooks`, `actions`, `combat`, `reactions` без контракта:
+    опечатка в ключе (`"monster_token"` vs `"monster_token_id"`) ловилась
+    только в рантайме. Теперь известные ключи объявлены полями модели.
+
+    Контекст живёт ТОЛЬКО в памяти (в `Game.state` не пишется), поэтому
+    может содержать несериализуемые объекты (`rng`, `loss_guard`).
+
+    `extra="allow"` — для динамических ключей разметки: `nearest_location`
+    кладёт результат в поле с именем из `store_as` (по умолчанию
+    `nearest_location`, но разметка/тесты могут задать любое).
+
+    Обратная совместимость: движок принимает и обычный dict —
+    `EffectContext.from_any()` валидирует его в модель.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    player_id: int | None = None
+    target_player_id: int | None = None
+    source_card_id: int | None = None
+    monster_token_id: int | None = None
+    location: str = ""
+    zone: str | None = None
+    choice: dict[str, Any] | None = None
+    rng: Any = None
+    successes: int | None = None
+    prevented: int = 0
+    loss_guard: Any = None
+    resume: dict[str, Any] | None = None
+    die: int | None = None
+    mythos_kind: str | None = None
+    # Ключ разметки "$self.x" (не путать с первым аргументом методов).
+    self: dict[str, Any] | None = None
+
+    @field_validator("location", mode="before")
+    @classmethod
+    def _coerce_location(cls, v: Any) -> str:
+        """None → "" (контекст может прийти без локации)."""
+        return "" if v is None else str(v)
+
+    @classmethod
+    def from_any(
+        cls, ctx: EffectContext | dict[str, Any] | None
+    ) -> EffectContext:
+        """Приводит ctx к модели: dict → валидация, модель → копия.
+
+        Копия нужна по той же причине, что раньше `dict(ctx)`: мутации
+        вложенных шагов (`successes`, `prevented`) не должны протекать
+        в родительский контекст.
+        """
+        if isinstance(ctx, cls):
+            return ctx.model_copy()
+        return cls.model_validate(dict(ctx or {}))
 
 
 # ---------------------------------------------------------------------------
@@ -147,10 +209,12 @@ def success_threshold(inv: dict[str, Any]) -> int:
 # ---------------------------------------------------------------------------
 
 
-def _resolve(value: Any, ctx: dict[str, Any]) -> Any:
+def _resolve(value: Any, ctx: EffectContext) -> Any:
     """Резолвит строковые ссылки вида "$ctx.key" / "$choice.key".
 
     Поддерживает вложенность через точку: "$choice.location".
+    `$ctx.x` читает поле модели (известное или динамическое extra-поле),
+    `$choice.x` / `$self.x` — вложенные dict из контекста.
     Если ссылка не резолвится — возвращает None.
     """
     if not isinstance(value, str) or not value.startswith("$"):
@@ -160,20 +224,24 @@ def _resolve(value: Any, ctx: dict[str, Any]) -> Any:
     if root == "ctx":
         cur: Any = ctx
     elif root == "choice":
-        cur = ctx.get("choice", {})
+        cur = ctx.choice or {}
     elif root == "self":
-        cur = ctx.get("self", {})
+        cur = ctx.self or {}
     else:
         return None
     for key in path[1:]:
-        if isinstance(cur, dict):
+        if isinstance(cur, EffectContext):
+            cur = getattr(cur, key, None)
+        elif isinstance(cur, dict):
             cur = cur.get(key)
         else:
             return None
     return cur
 
 
-def _resolve_params(params: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+def _resolve_params(
+    params: dict[str, Any], ctx: EffectContext
+) -> dict[str, Any]:
     return {k: _resolve(v, ctx) for k, v in params.items()}
 
 
@@ -182,15 +250,15 @@ def _resolve_params(params: dict[str, Any], ctx: dict[str, Any]) -> dict[str, An
 # ---------------------------------------------------------------------------
 
 
-def _target_player_id(step: dict[str, Any], ctx: dict[str, Any]) -> int:
+def _target_player_id(step: dict[str, Any], ctx: EffectContext) -> int:
     """Определяет player_id цели шага по полю target."""
     target = step.get("target", "self")
     if target == "self":
-        pid = ctx.get("player_id")
+        pid = ctx.player_id
     elif target == "other":
-        pid = ctx.get("target_player_id")
+        pid = ctx.target_player_id
     elif target == "active":
-        pid = ctx.get("player_id")
+        pid = ctx.player_id
     else:
         pid = target  # явный id
     if pid is None:
@@ -220,7 +288,7 @@ def _side_effect(effect: dict[str, Any], side: int) -> dict[str, Any]:
 def apply_effect(
     game: Game,
     effect: dict[str, Any] | None,
-    ctx: dict[str, Any] | None = None,
+    ctx: EffectContext | dict[str, Any] | None = None,
     side: int = 0,
 ) -> dict[str, Any]:
     """Применяет эффект карты целиком (для указанной стороны).
@@ -229,10 +297,13 @@ def apply_effect(
     разметка хранится как {"front": {...}, "back": {...}}; для
     односторонних — плоский {"trigger","steps"} (трактуется как front).
 
+    `ctx` — EffectContext или обычный dict (совместимость); внутри
+    приводится к модели.
+
     Возвращает {"applied": bool, "log": [...]}. Если эффект пуст/None —
     ничего не делает (applied=False).
     """
-    ctx = dict(ctx or {})
+    ctx = EffectContext.from_any(ctx)
     if not effect:
         return {"applied": False, "log": []}
     side_eff = _side_effect(effect, side)
@@ -246,10 +317,10 @@ def apply_effect(
 def apply_steps(
     game: Game,
     steps: list[dict[str, Any]],
-    ctx: dict[str, Any] | None = None,
+    ctx: EffectContext | dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Применяет список шагов по порядку. Возвращает лог применения."""
-    ctx = dict(ctx or {})
+    ctx = EffectContext.from_any(ctx)
     log: list[dict[str, Any]] = []
     for step in steps or []:
         entry = _apply_step(game, step, ctx)
@@ -259,7 +330,7 @@ def apply_steps(
 
 
 def _apply_step(
-    game: Game, step: dict[str, Any], ctx: dict[str, Any]
+    game: Game, step: dict[str, Any], ctx: EffectContext
 ) -> dict[str, Any] | None:
     op = step.get("op")
     if op not in OPS:
@@ -297,7 +368,7 @@ def _op_lose(game, step, ctx):
     """Потеря здоровья/рассудка.
 
     Гибрид с реакциями: перед применением потери вызывается «страж»
-    ctx["loss_guard"] (если задан). Страж — колбэк guard(event, amount),
+    ctx.loss_guard (если задан). Страж — колбэк guard(event, amount),
     который проверяет, есть ли у КОГО-ЛИБО из сыщиков реакция on_event,
     защищающая цель от этой потери. Если реакция есть — страж ставит
     pending_reaction и возвращает True («отложено»): потеря НЕ
@@ -310,7 +381,7 @@ def _op_lose(game, step, ctx):
     """
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    guard = ctx.get("loss_guard")
+    guard = ctx.loss_guard
     deferred: list[str] = []
 
     if "health" in step:
@@ -344,13 +415,13 @@ def _op_prevent_loss(game, step, ctx):
     """Защита от потери (реакция): уменьшает остаток потери.
 
     Используется в реакциях on_event («защитить от потери здоровья/
-    рассудка»). Пишет в ctx["prevented"] накопленную защиту; итоговая
+    рассудка»). Пишет в ctx.prevented накопленную защиту; итоговая
     потеря = amount - prevented (см. reactions.resolve).
     """
     amount = int(step.get("amount", 0) or 0)
-    ctx["prevented"] = int(ctx.get("prevented", 0) or 0) + amount
+    ctx.prevented = int(ctx.prevented or 0) + amount
     return {"op": "prevent_loss", "amount": amount,
-            "prevented_total": ctx["prevented"]}
+            "prevented_total": ctx.prevented}
 
 
 def _op_gain(game, step, ctx):
@@ -444,7 +515,7 @@ def _op_gain_condition(game, step, ctx):
     card = None
     if card_id is None:
         from apps.game.state import draw_condition
-        card = draw_condition(game, code=code, rng=ctx.get("rng"))
+        card = draw_condition(game, code=code, rng=ctx.rng)
         if card is not None:
             card_id = card.id
     # Имя состояния — из карты (для отображения/проверок), иначе из шага.
@@ -510,11 +581,11 @@ def _op_check(game, step, ctx):
         rerolls=rerolls,
         skill=skill,
         success_min=success_threshold(inv),
-        rng=ctx.get("rng"),
+        rng=ctx.rng,
     )
     # Сохраняем успехи в контексте: оборот карты (flip_self + apply_back)
     # может использовать их через check_by_successes(use_ctx_successes).
-    ctx["successes"] = check.successes
+    ctx.successes = check.successes
     branch = step.get("then", []) if check.passed else step.get("else", [])
     sub_log = apply_steps(game, branch, ctx)
     return {
@@ -534,15 +605,15 @@ def _op_check_by_successes(game, step, ctx):
     # use_ctx_successes: взять успехи уже сделанной проверки (например,
     # проверки лица карты) вместо нового броска. Так работает «откат»
     # заклинаний: оборот разыгрывается по успехам проверки лица.
-    if step.get("use_ctx_successes") and ctx.get("successes") is not None:
-        successes = int(ctx["successes"])
+    if step.get("use_ctx_successes") and ctx.successes is not None:
+        successes = int(ctx.successes)
     else:
         check = roll_check(
             effective_skill(inv, skill),
             modifier=modifier,
             skill=skill,
             success_min=success_threshold(inv),
-            rng=ctx.get("rng"),
+            rng=ctx.rng,
         )
         successes = check.successes
     chosen_steps: list[dict[str, Any]] = []
@@ -572,7 +643,7 @@ def _op_if(game, step, ctx):
 def _op_damage_monster(game, step, ctx):
     token_id = _resolve(step.get("token_id"), ctx)
     if token_id is None:
-        token_id = ctx.get("monster_token_id")
+        token_id = ctx.monster_token_id
     if token_id is None:
         raise EffectError("Не указан монстр для урона")
     amount = int(step.get("amount", 0) or 0)
@@ -581,7 +652,7 @@ def _op_damage_monster(game, step, ctx):
 
 
 def _op_damage_monsters_in_location(game, step, ctx):
-    location = _resolve(step.get("location"), ctx) or ctx.get("location")
+    location = _resolve(step.get("location"), ctx) or ctx.location
     amount = int(step.get("amount", 0) or 0)
     monsters = _state(game).monsters
     hit = [m.token_id for m in monsters if m.location == location]
@@ -596,7 +667,7 @@ def _op_damage_monsters_in_location(game, step, ctx):
 def _op_remove_monster(game, step, ctx):
     token_id = _resolve(step.get("token_id"), ctx)
     if token_id is None:
-        token_id = ctx.get("monster_token_id")
+        token_id = ctx.monster_token_id
     if token_id is None:
         raise EffectError("Не указан монстр для удаления")
     result = combat.remove_monster_by_effect(game, int(token_id))
@@ -610,7 +681,7 @@ def _op_spawn_monster(game, step, ctx):
     (так появляются эпические монстры по указанию слуха/тайны/расплаты).
     Иначе — использует явные параметры шага (name/toughness/epic).
     """
-    location = _resolve(step.get("location"), ctx) or ctx.get("location")
+    location = _resolve(step.get("location"), ctx) or ctx.location
     count = int(step.get("count", 1) or 1)
     card_id = step.get("card_id")
     card = None
@@ -661,7 +732,7 @@ def _op_heal_monster(game, step, ctx):
     Восстановление уменьшает раны.
 
     Параметры:
-        token_id?  — монстр (по умолчанию из ctx["monster_token_id"]);
+        token_id?  — монстр (по умолчанию из ctx.monster_token_id);
         amount?    — сколько ран снять;
         full?      — если true, восстановить полностью (обнулить раны).
 
@@ -669,7 +740,7 @@ def _op_heal_monster(game, step, ctx):
     """
     token_id = _resolve(step.get("token_id"), ctx)
     if token_id is None:
-        token_id = ctx.get("monster_token_id")
+        token_id = ctx.monster_token_id
     if token_id is None:
         raise EffectError("Не указан монстр для восстановления")
     state = _state(game)
@@ -698,12 +769,12 @@ def _op_move_monster(game, step, ctx):
     """Перемещает монстра в другую локацию.
 
     Параметры:
-        token_id?     — монстр (по умолчанию из ctx["monster_token_id"]);
+        token_id?     — монстр (по умолчанию из ctx.monster_token_id);
         to_location   — целевая локация (можно "$ctx.x" / "$choice.x").
     """
     token_id = _resolve(step.get("token_id"), ctx)
     if token_id is None:
-        token_id = ctx.get("monster_token_id")
+        token_id = ctx.monster_token_id
     if token_id is None:
         raise EffectError("Не указан монстр для перемещения")
     to_location = _resolve(step.get("to_location"), ctx)
@@ -735,12 +806,12 @@ def _op_nearest_location(game, step, ctx):
     Параметры:
         target_kind — что искать: "investigator" | "monster" | "clue"
                       | "gate" | "expedition";
-        from?       — стартовая локация (по умолчанию ctx["location"]);
+        from?       — стартовая локация (по умолчанию ctx.location);
         exclude?    — локация, которую не считать (напр. текущая);
         store_as?   — ключ ctx, куда положить результат
                       (по умолчанию "nearest_location").
 
-    Результат кладётся в ctx[store_as] (строка-локация или None).
+    Результат кладётся в поле модели с именем store_as (строка/None).
     Возвращает {"op": "nearest_location", "location": ..., "found": bool}.
     """
     from apps.game import paths
@@ -748,7 +819,7 @@ def _op_nearest_location(game, step, ctx):
     kind = step.get("target_kind")
     if kind not in ("investigator", "monster", "clue", "gate", "expedition"):
         raise EffectError(f"Неизвестный target_kind: {kind}")
-    start = _resolve(step.get("from"), ctx) or ctx.get("location")
+    start = _resolve(step.get("from"), ctx) or ctx.location
     exclude = _resolve(step.get("exclude"), ctx)
     store_as = step.get("store_as", "nearest_location")
 
@@ -784,7 +855,7 @@ def _op_nearest_location(game, step, ctx):
                     visited.add(nxt)
                     queue.append(nxt)
 
-    ctx[store_as] = found
+    setattr(ctx, store_as, found)
     return {"op": "nearest_location", "target_kind": kind,
             "location": found, "found": found is not None}
 
@@ -793,18 +864,18 @@ def _op_open_gate(game, step, ctx):
     """Открывает врата в локации (с монстром, по правилам).
 
     Параметры:
-        location? — локация (по умолчанию ctx["location"]);
+        location? — локация (по умолчанию ctx.location);
         symbol?   — знак врат (по умолчанию текущее знамение).
     """
     from apps.game import mythos
 
-    location = _resolve(step.get("location"), ctx) or ctx.get("location")
+    location = _resolve(step.get("location"), ctx) or ctx.location
     if not location:
         raise EffectError("Не указана локация для врат")
     res = mythos.open_gate(
         game, location,
         symbol=step.get("symbol"),
-        rng=ctx.get("rng"),
+        rng=ctx.rng,
     )
     return {"op": "open_gate", **res}
 
@@ -817,15 +888,15 @@ def _op_start_combat(game, step, ctx):
     сервис по pending (см. docs/backlog.md, «немедленный бой из эффекта»).
 
     Параметры:
-        token_id?    — монстр (по умолчанию ctx["monster_token_id"]);
-        player_id?   — сыщик (по умолчанию ctx["player_id"]).
+        token_id?    — монстр (по умолчанию ctx.monster_token_id);
+        player_id?   — сыщик (по умолчанию ctx.player_id).
     """
     token_id = _resolve(step.get("token_id"), ctx)
     if token_id is None:
-        token_id = ctx.get("monster_token_id")
+        token_id = ctx.monster_token_id
     pid = _resolve(step.get("player_id"), ctx)
     if pid is None:
-        pid = ctx.get("player_id")
+        pid = ctx.player_id
     return {"op": "start_combat", "token_id": token_id,
             "player_id": pid, "deferred": True}
 
@@ -839,7 +910,7 @@ def _op_modify_doom(game, step, ctx):
 
 
 def _op_place_clue(game, step, ctx):
-    location = _resolve(step.get("location"), ctx) or ctx.get("location")
+    location = _resolve(step.get("location"), ctx) or ctx.location
     count = int(step.get("count", 1) or 1)
     state = _state(game)
     clues = list(state.clues_on_board)
@@ -851,7 +922,7 @@ def _op_place_clue(game, step, ctx):
 
 
 def _op_discard_clue(game, step, ctx):
-    location = _resolve(step.get("location"), ctx) or ctx.get("location")
+    location = _resolve(step.get("location"), ctx) or ctx.location
     state = _state(game)
     clues = list(state.clues_on_board)
     for i, c in enumerate(clues):
@@ -867,8 +938,7 @@ def _op_for_each_investigator(game, step, ctx):
     state = _state(game)
     results = []
     for pid_str in list(state.investigators.keys()):
-        sub_ctx = dict(ctx)
-        sub_ctx["player_id"] = int(pid_str)
+        sub_ctx = ctx.model_copy(update={"player_id": int(pid_str)})
         sub_log = apply_steps(game, step.get("steps", []), sub_ctx)
         results.append({"player_id": int(pid_str), "log": sub_log})
     return {"op": "for_each_investigator", "results": results}
@@ -883,7 +953,7 @@ def _op_discard_self(game, step, ctx):
 def _op_flip_self(game, step, ctx):
     """Переворачивает карту-источник (лицо <-> оборот) в инвентаре сыщика.
 
-    Карта-источник определяется по ctx["source_card_id"] и ctx["player_id"].
+    Карта-источник определяется по ctx.source_card_id и ctx.player_id.
     Если карта не найдена в инвентаре — просто фиксируем в логе (карта
     могла быть разыграна «из руки» без хранения).
 
@@ -893,8 +963,8 @@ def _op_flip_self(game, step, ctx):
     успехов проверки лица). Без apply_back карта просто переворачивается
     (например, «Благословение» → «Благословение Ноденса»).
     """
-    pid = ctx.get("player_id")
-    card_id = ctx.get("source_card_id")
+    pid = ctx.player_id
+    card_id = ctx.source_card_id
     if pid is None or card_id is None:
         return {"op": "flip_self", "flipped": False}
     inv = _inv(game, int(pid))
@@ -911,7 +981,7 @@ def _op_flip_self(game, step, ctx):
 
 
 def _apply_back_side(
-    game: Game, card_id: int, side: int, ctx: dict[str, Any]
+    game: Game, card_id: int, side: int, ctx: EffectContext
 ) -> list[dict[str, Any]]:
     """Применяет эффект текущей стороны карты-источника (для «отката»).
 
@@ -941,7 +1011,7 @@ def _op_roll_die(game, step, ctx):
         ]}
 
     Если branches не заданы — только бросаем и пишем результат в лог.
-    Результат также кладётся в ctx["die"] (для вложенных шагов).
+    Результат также кладётся в ctx.die (для вложенных шагов).
 
     Границы ветки (min/max) могут быть вычисляемыми:
         "half_investigators" — половина числа сыщиков (ceil),
@@ -954,13 +1024,13 @@ def _op_roll_die(game, step, ctx):
     """
     from apps.game.state import half_investigators, investigator_count
 
-    rng = ctx.get("rng")
+    rng = ctx.rng
     if rng is not None:
         die = int(rng.randint(1, 6))
     else:
         import random
         die = random.randint(1, 6)
-    ctx["die"] = die
+    ctx.die = die
 
     def _bound(value, default):
         if value is None:
@@ -1024,7 +1094,7 @@ def _op_optional(game, step, ctx):
         steps=step.get("steps", []),
         cost=cost,
         prompt=step.get("prompt", ""),
-        resume=ctx.get("resume"),
+        resume=ctx.resume,
     )
     return {"op": "optional", "pending": True, "pending_id": pending["id"]}
 
@@ -1092,9 +1162,15 @@ _HANDLERS = {
 
 
 def evaluate_condition(
-    game: Game, condition: dict[str, Any], ctx: dict[str, Any]
+    game: Game,
+    condition: dict[str, Any],
+    ctx: EffectContext | dict[str, Any],
 ) -> bool:
-    """Проверяет условие (для op=if и фильтров)."""
+    """Проверяет условие (для op=if и фильтров).
+
+    Принимает и модель, и обычный dict (совместимость).
+    """
+    ctx = EffectContext.from_any(ctx)
     if not condition:
         return True
     ctype = condition.get("type")

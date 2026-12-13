@@ -28,6 +28,7 @@ import random
 from typing import Any
 
 from apps.game import combat, effect_hooks
+from apps.game.effects import EffectContext
 from apps.game.models import Card, Game
 from apps.game.state import EncounterDeck, load_game_state, save_game_state
 from apps.game.state_models import GameState
@@ -254,13 +255,13 @@ def resolve_encounter(
     if card is None:
         raise EncounterError(f"Карта контакта {card_id} не найдена")
 
-    ctx: dict[str, Any] = {
-        "player_id": player_id,
-        "location": location,
-        "zone": zone,
-        "choice": choice or {},
-        "rng": rng,
-    }
+    ctx = EffectContext(
+        player_id=player_id,
+        location=location,
+        zone=zone,
+        choice=choice or {},
+        rng=rng,
+    )
     res = effect_hooks.apply_card_effect(
         game, card, player_id=player_id, trigger=EffectTrigger.ON_ENCOUNTER,
         side=0, ctx=ctx

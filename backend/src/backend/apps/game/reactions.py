@@ -37,7 +37,7 @@ state["pending_reaction"] описание и ждёт ответа игрока
     }
 
 Операция `prevent_loss` уменьшает остаток потери (пишет в
-ctx["prevented"]); итоговая потеря = amount - prevented.
+ctx.prevented); итоговая потеря = amount - prevented.
 """
 
 from __future__ import annotations
@@ -283,16 +283,13 @@ def _resolve_reaction(
     if apply:
         card = Card.objects.filter(id=pending["card_id"]).first()
         if card and card.effect:
-            ctx: dict[str, Any] = {
-                "player_id": player_id,
-                "source_card_id": card.id,
-                "target_player_id": pending["target_player_id"],
-                "prevented": 0,
-            }
-            if pending.get("monster_token_id") is not None:
-                ctx["monster_token_id"] = pending["monster_token_id"]
-            if rng is not None:
-                ctx["rng"] = rng
+            ctx = effects.EffectContext(
+                player_id=player_id,
+                source_card_id=card.id,
+                target_player_id=pending["target_player_id"],
+                monster_token_id=pending.get("monster_token_id"),
+                rng=rng,
+            )
             try:
                 result = effects.apply_effect(
                     game, card.effect, ctx, side=pending["side"])
@@ -343,9 +340,7 @@ def _resolve_optional(
         paid = bool(cost)
         save_investigator(game, player_id, inv)
 
-        ctx: dict[str, Any] = {"player_id": player_id}
-        if rng is not None:
-            ctx["rng"] = rng
+        ctx = effects.EffectContext(player_id=player_id, rng=rng)
         try:
             log = effects.apply_steps(game, pending.get("steps", []), ctx)
         except effects.EffectError as e:

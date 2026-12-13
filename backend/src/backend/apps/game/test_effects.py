@@ -888,3 +888,65 @@ class EffectTriggerEnumTests(TestCase):
         eff = {"trigger": "on_whatever", "steps": []}
         errors = effects.validate_effect(eff)
         self.assertTrue(any("триггер" in e for e in errors))
+
+
+class EffectContextTests(EffectsTestBase):
+    """Контекст эффектов: модель EffectContext вместо dict[str, Any]."""
+
+    def test_from_any_defaults(self):
+        ctx = effects.EffectContext.from_any(None)
+        self.assertIsNone(ctx.player_id)
+        self.assertEqual(ctx.location, "")
+        self.assertEqual(ctx.prevented, 0)
+
+    def test_from_any_validates_dict(self):
+        ctx = effects.EffectContext.from_any(
+            {"player_id": "7", "location": None, "zone": "city"}
+        )
+        self.assertEqual(ctx.player_id, 7)
+        self.assertEqual(ctx.location, "")
+        self.assertEqual(ctx.zone, "city")
+
+    def test_from_any_model_returns_copy(self):
+        original = effects.EffectContext(player_id=1)
+        copy = effects.EffectContext.from_any(original)
+        self.assertIsNot(original, copy)
+        copy.prevented = 5
+        self.assertEqual(original.prevented, 0)
+
+    def test_extra_keys_are_kept(self):
+        # nearest_location кладёт результат в произвольный ключ store_as
+        ctx = effects.EffectContext.from_any(
+            {"nearest_location": "Лондон", "die": 4}
+        )
+        self.assertEqual(ctx.nearest_location, "Лондон")
+        self.assertEqual(ctx.die, 4)
+
+    def test_resolve_ctx_from_model(self):
+        ctx = effects.EffectContext.from_any(
+            {"player_id": 1, "nearest_location": "Рим"}
+        )
+        self.assertEqual(effects._resolve("$ctx.player_id", ctx), 1)
+        self.assertEqual(effects._resolve("$ctx.nearest_location", ctx), "Рим")
+        self.assertIsNone(effects._resolve("$ctx.unknown", ctx))
+
+    def test_apply_effect_with_model(self):
+        eff = {"steps": [{"op": "gain", "target": "self", "clues": 1}]}
+        res = effects.apply_effect(
+            self.game, eff, effects.EffectContext(player_id=1)
+        )
+        self.assertTrue(res["applied"])
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
+
+    def test_apply_effect_does_not_mutate_caller_model(self):
+        eff = {"steps": [{"op": "prevent_loss", "amount": 2}]}
+        ctx = effects.EffectContext(player_id=1)
+        effects.apply_effect(self.game, eff, ctx)
+        self.assertEqual(ctx.prevented, 0)
+
+    def test_apply_effect_does_not_mutate_caller_dict(self):
+        eff = {"steps": [{"op": "prevent_loss", "amount": 2}]}
+        ctx = {"player_id": 1, "prevented": 0}
+        effects.apply_effect(self.game, eff, ctx)
+        self.assertEqual(ctx["prevented"], 0)
+        self.assertNotIn("successes", ctx)

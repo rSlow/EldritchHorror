@@ -163,10 +163,11 @@ def fight_monster(
     # 0. Пассивные эффекты инвентаря в бою (on_combat): модификаторы
     # ужаса/ущерба, доп. урон и т.п. Применяются до проверок.
     from apps.game import effect_hooks
+    from apps.game.effects import EffectContext
 
     combat_effects = effect_hooks.apply_inventory_trigger(
         game, player_id, EffectTrigger.ON_COMBAT,
-        ctx={"monster_token_id": token_id, "location": inv.location},
+        ctx=EffectContext(monster_token_id=token_id, location=inv.location),
     )
     if combat_effects["applied"] or combat_effects["errors"]:
         result["effects"] = combat_effects

@@ -67,7 +67,7 @@
 
 ## Рефакторинг: контекст эффектов `ctx` → класс `EffectContext`
 
-**Статус:** отложено (обсуждено, решили не делать в текущей итерации).
+**Статус:** ВЫПОЛНЕНО (13.12.2026) — см. «Итог реализации» в конце раздела.
 
 **Проблема.** Контекст применения эффектов (`ctx`) сейчас — это
 `dict[str, Any]`, который «гуляет» по всему коду: `effects.py`,
@@ -134,6 +134,27 @@ class EffectContext:
 **Открытый вопрос:** `loss_guard` и `rng` — оставить полями контекста
 (проще) или вынести в отдельные параметры функций (чище, но больше
 правок сигнатур).
+
+**Итог реализации (13.12.2026).** Введена pydantic-модель
+`effects.EffectContext` (не dataclass: в проекте «модели» — pydantic,
+плюс валидация dict на входе). Поля: `player_id`, `target_player_id`,
+`source_card_id`, `monster_token_id`, `location`, `zone`, `choice`,
+`rng`, `successes`, `prevented`, `loss_guard`, `resume`, `die`,
+`mythos_kind`, `self`; `extra="allow"` — для динамических ключей
+(`nearest_location` с `store_as`). `EffectContext.from_any()` валидирует
+dict и копирует модель (изоляция мутаций, как раньше `dict(ctx)`).
+- Движок: `apply_effect`/`apply_steps`/`evaluate_condition` принимают
+  `EffectContext | dict | None`; все обработчики работают через
+  атрибуты (`ctx.player_id`, `ctx.loss_guard`, …); `_resolve("$ctx.x")`
+  читает поля через `getattr` (включая extra).
+- Вызывающий код собирает модель: `effect_hooks` (заодно
+  `apply_reckoning` переведён с `state["monsters"]` на `GameState`),
+  `actions` (do_rest/do_acquire/do_special), `combat`, `reactions`,
+  `encounters`, `mythos`.
+- Тесты: `test_effects.EffectContextTests` (+8); старые тесты с
+  dict-контекстом работают без изменений. Всего **307 тестов**.
+- Осталось (кандидаты в backlog): `pending_choice`/`pending_reaction`,
+  `choice`, payload действий и `result`-словари — всё ещё dict.
 
 ## Рефакторинг: строковые «магические» значения → Enum
 
