@@ -23,8 +23,10 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **451 тест OK**, `manage.py check` чистый.
+- **461 тест OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «Таксономия предметов/состояний: traits и дизайн колод» —
+    `engine/traits.py`, нормализация подтипов, дизайн колод/резерва;
   - «Боевые способности монстров: исходы проверок» —
     `on_horror_*`/`on_damage_*`/`on_*_lost`, `skip_damage`,
     `ability_effects`;
@@ -555,14 +557,16 @@
 веткой `else`, `choice` в `/reaction`, `on_spawn` (+`EffectSide.extra`),
 `on_defeat`; база `ResultBase` для результатов; боевые способности
 монстров (`on_horror_*`/`on_damage_*`/`on_*_lost`, `skip_damage`);
+`engine/traits.py` (таксономия предметов/состояний);
 `nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
-DSL; **451 тест OK**.
+DSL; **461 тест OK**.
 
 Что дальше (по убыванию приоритета):
 1. **3613: выбор игрока** («сбросить актив-союзника вместо потери
    здоровья») + подтип «Союзник» — завершение боевых способностей.
-2. **Колоды активов/артефактов** — «возьмите 1 артефакт» (3614) и
-   подобные награды (см. backlog).
+2. **Колоды, фаза 2** (см. backlog): `Deck.discard`, `asset_deck`/
+   `artifact_deck`/`spell_deck`/`unique_deck`, `asset_reserve`,
+   классификация `condition_deck`; затем `gain_item` из колоды (3614).
 3. **Очередь `pending_choice`** (сейчас один на партию — см. backlog).
 4. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
 
@@ -831,6 +835,21 @@ TurnState` (`state` остаётся JSON-границей).
 - Осталось: выбор игрока (3613 «сбросить союзника вместо потери») и
   подтип «Союзник» — backlog.
 
+### Часть 9: таксономия предметов/состояний
+
+- `engine/traits.py`: `parse_traits` нормализует `Card.subtype`
+  (`"Вещь — Волшебная, Реликвия, Оружие"`, `"Союзник — Персонаж"`,
+  `"Ореол"`, `"Соглашение — Обычное"`) в `ItemTraits`: категория,
+  подтипы, флаги (`magical/team/relic/weapon/book/elixir/tarot/ally/
+  character`), `spell_kind`; константы `CONDITION_CATEGORIES`.
+- Факты из данных: цена активов 1–4, копии заклинаний `#1/#2`,
+  состояния — 231 двусторонняя карта, 49 кодов;
+  «Соглашение — Обычное» = Долг, «Соглашение» = pact/dark_pact/funding;
+  «редкий» в данных отсутствует.
+- Дизайн колод/резерва/правил получения и сброса — в backlog
+  («Колоды активов/артефактов/заклинаний/состояний и резерв»).
+- Тесты: `test_traits` (10).
+
 ### Тесты
 
 - `test_effects`: `NearestVictimTests` (2), `MoveTowardTests` (5),
@@ -838,11 +857,12 @@ TurnState` (`state` остаётся JSON-границей).
   `MoveClueTests` (3), `NearestTypeTests` (4), `EnumValidationTests` (5),
   `ContactMarkupTests` (18), `CloseGateTests` (2),
   `OnSpawnTests` (4), `MonsterAbilitiesTests` (7), `test_ctx_set` (1).
+- `test_traits` (10): таксономия предметов/состояний.
 - `test_combat`: `AmbushCombatTests` (2) + сохранение reaction-pending
   в `/fight` (1) + `AftermathTests` (4) + `DefeatEffectsTests` (4).
 - `test_reactions`: `LocationChoiceTests` (4).
 - `test_mythos`: `ReckoningMarkupTests` (20), `OnSpawnMarkupTests` (2).
-- Итого **451 тест OK**.
+- Итого **461 тест OK**.
 
 ## ВАЖНО (окружение)
 
