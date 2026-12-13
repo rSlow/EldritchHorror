@@ -22,8 +22,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from apps.game.models import Game, Player
 from apps.game.engine.state_models import TurnState
 
@@ -113,7 +111,7 @@ def _save_turn_state(game: Game, turn: TurnState) -> None:
     game.state = state
 
 
-def init_turn(game: Game) -> dict[str, Any]:
+def init_turn(game: Game) -> TurnState:
     """Инициализирует прогресс хода в начале партии.
 
     Первая фаза — действия, активный — ведущий.
@@ -131,7 +129,7 @@ def init_turn(game: Game) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def register_action(game: Game, player_id: int, action: str) -> dict[str, Any]:
+def register_action(game: Game, player_id: int, action: str) -> TurnState:
     """Регистрирует выполненное действие активного игрока.
 
     Правила:
@@ -169,7 +167,7 @@ def actions_left(game: Game) -> int:
 # ---------------------------------------------------------------------------
 
 
-def advance_turn(game: Game) -> dict[str, Any]:
+def advance_turn(game: Game) -> TurnState:
     """Завершает ход активного игрока и передаёт следующему.
 
     Если все игроки прошли — переходит к следующей фазе.
@@ -199,7 +197,7 @@ def advance_turn(game: Game) -> dict[str, Any]:
     return turn
 
 
-def advance_phase(game: Game) -> dict[str, Any]:
+def advance_phase(game: Game) -> TurnState:
     """Переходит к следующей фазе (или к новому раунду после Мифа)."""
     turn = get_turn_state(game)
     current = turn.phase or PHASE_ACTION
@@ -241,7 +239,7 @@ def _reset_round_flags(game: Game) -> None:
     save_game_state(game, state)
 
 
-def next_round(game: Game) -> dict[str, Any]:
+def next_round(game: Game) -> TurnState:
     """Начинает новый раунд: round += 1, фаза действий, активный — ведущий.
 
     Также сбрасывает у всех сыщиков отметки об использованных местных

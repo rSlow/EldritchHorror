@@ -490,8 +490,9 @@
 
 ## Следующий шаг
 
-**Следующий шаг — фазы, контакты и API** (см. `docs/backlog.md`, раздел
-«DSL эффектов → pydantic-модели», блок «Осталось»).
+**Следующий шаг — `extra="forbid"` после миграции разметки** (см.
+`docs/backlog.md`, раздел «DSL эффектов → pydantic-модели», блок
+«Осталось»).
 
 Сделано (13.12.2026): результаты боя (`FightResult`,
 `HorrorCheckResult`/`DamageCheckResult`, `MonsterDamageResult`,
@@ -506,10 +507,16 @@
 Сделаны записи лога эффектов: `log_models.EffectLogEntry` — union по
 `op` (35 моделей, вложенные `branch`/`back_log`/`results`), `log` в
 результатах/хуках/реакциях — `list[EffectLogEntry]`; единый адаптер
-`EffectLogEntryAdapter`. Осталось: фазы (`phases.*`) и контакты
-(`encounters.resolve_encounter`); API/services (`MythosConfigOut.config`,
-`requirements`, `GameStateOut.state`). После миграции разметки —
-`extra="forbid"` в `StepBase`/`EffectSide`/`CardEffect`.
+`EffectLogEntryAdapter`.
+
+Сделаны фазы/контакты/API: `phases.*` возвращают `TurnState`;
+`encounters` — `EncounterOption`/`EncounterCardInfo`/`EncounterResult`
+(`pending_combat` — `list[Monster]`); API — `MythosConfig` (вход),
+`MythosRequirements` (RootModel, этап → цвета), `GameStateOut.turn:
+TurnState` (`state` остаётся JSON-границей).
+
+Осталось только включить `extra="forbid"` в `StepBase`/`EffectSide`/
+`CardEffect` после миграции разметки; затем продолжить разметку эффектов.
 
 После этого — продолжить разметку эффектов:
 - остальные карты core с `[Расплата]` (сложные: 3611 Пёс Тиндалоса,

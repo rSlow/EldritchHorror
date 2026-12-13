@@ -699,12 +699,8 @@ def resolve_encounter(
         raise LobbyError(str(e))
 
     game.save(update_fields=["state"])
-    log(game, f"{user.name}: контакт «{result['card']['name']}»")
-    # API/WebSocket получают JSON: лог — модели, конвертируем в dict.
-    data = dict(result)
-    data["log"] = [
-        entry.model_dump(by_alias=True) for entry in result.get("log", [])
-    ]
+    log(game, f"{user.name}: контакт «{result.card.name}»")
+    data = result.model_dump(by_alias=True)
     broadcast_game_update(game, {"action": "encounter_resolved", "result": data})
     return data
 

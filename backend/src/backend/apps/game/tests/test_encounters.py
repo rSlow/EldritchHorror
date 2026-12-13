@@ -72,7 +72,7 @@ class EncounterTestBase(TestCase):
         self.game.save(update_fields=["state"])
 
     def kinds(self):
-        return [e["kind"] for e in encounters.available_encounters(self.game, self.player.id)]
+        return [e.kind for e in encounters.available_encounters(self.game, self.player.id)]
 
 
 class PendingCombatTests(EncounterTestBase):
@@ -179,10 +179,10 @@ class AvailableEncounterTests(EncounterTestBase):
     def test_source_labels(self):
         self.game.state["gates"].append({"location_id": "arkham"})
         self.game.save(update_fields=["state"])
-        by_kind = {e["kind"]: e for e in encounters.available_encounters(
+        by_kind = {e.kind: e for e in encounters.available_encounters(
             self.game, self.player.id)}
-        self.assertEqual(by_kind["america"]["source"], "location")
-        self.assertEqual(by_kind["otherworld"]["source"], "gate")
+        self.assertEqual(by_kind["america"].source, "location")
+        self.assertEqual(by_kind["otherworld"].source, "gate")
 
 
 class BuildEncounterDecksTests(TestCase):
@@ -338,7 +338,7 @@ class ResolveEncounterTests(EncounterTestBase):
         c2 = self._make_contact(9002)
         self._set_deck("america", [c1.id, c2.id])
         res = encounters.resolve_encounter(self.game, self.player.id, "america")
-        self.assertEqual(res["card"]["id"], c1.id)
+        self.assertEqual(res.card.id, c1.id)
         deck = load_game_state(self.game).encounter_decks[EncounterDeck.AMERICA]
         self.assertEqual(deck.index, 1)
 
@@ -348,14 +348,14 @@ class ResolveEncounterTests(EncounterTestBase):
         self._set_deck("america", [c1.id, c2.id])
         encounters.resolve_encounter(self.game, self.player.id, "america")
         res = encounters.resolve_encounter(self.game, self.player.id, "america")
-        self.assertEqual(res["card"]["id"], c2.id)
+        self.assertEqual(res.card.id, c2.id)
 
     def test_deck_reshuffles_when_exhausted(self):
         c1 = self._make_contact(9001)
         self._set_deck("america", [c1.id], index=1)  # уже исчерпана
         res = encounters.resolve_encounter(
             self.game, self.player.id, "america", rng=random.Random(1))
-        self.assertEqual(res["card"]["id"], c1.id)
+        self.assertEqual(res.card.id, c1.id)
         self.assertEqual(self.game.state["encounter_decks"]["america"]["index"], 1)
 
     def test_unavailable_raises(self):
@@ -394,8 +394,8 @@ class ResolveEncounterTests(EncounterTestBase):
         self._set_deck("america", [card.id])
         res = encounters.resolve_encounter(
             self.game, self.player.id, "america", zone="Глушь")
-        self.assertEqual(res["text"], "Текст глуши")
-        self.assertEqual(res["zone"], "Глушь")
+        self.assertEqual(res.text, "Текст глуши")
+        self.assertEqual(res.zone, "Глушь")
 
     def test_zone_text_all_when_no_zone(self):
         zones = [
@@ -405,8 +405,8 @@ class ResolveEncounterTests(EncounterTestBase):
         card = self._make_contact(9001, zones=zones)
         self._set_deck("america", [card.id])
         res = encounters.resolve_encounter(self.game, self.player.id, "america")
-        self.assertIn("Городской текст", res["text"])
-        self.assertIn("Текст глуши", res["text"])
+        self.assertIn("Городской текст", res.text)
+        self.assertIn("Текст глуши", res.text)
 
     def test_choice_passed_to_effect(self):
         effect = {"trigger": "on_encounter", "steps": [
@@ -424,4 +424,4 @@ class ResolveEncounterTests(EncounterTestBase):
         card = self._make_contact(9001, effect=effect)
         self._set_deck("america", [card.id])
         res = encounters.resolve_encounter(self.game, self.player.id, "america")
-        self.assertTrue(res["effect_errors"])
+        self.assertTrue(res.effect_errors)

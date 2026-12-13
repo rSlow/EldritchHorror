@@ -41,6 +41,38 @@ class ReactionResolveResult(BaseModel):
     log: list[EffectLogEntry] = Field(default_factory=list)
 
 
+class EncounterOption(BaseModel):
+    """Доступный контакт в локации сыщика."""
+
+    model_config = ConfigDict(extra="allow")
+
+    kind: str
+    card_type: str = ""
+    source: str = ""
+
+
+class EncounterCardInfo(BaseModel):
+    """Краткая информация о вытянутой карте контакта."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: int
+    name: str = ""
+    card_type: str = ""
+
+
+class EncounterResult(BaseModel):
+    """Результат розыгрыша контакта (`encounters.resolve_encounter`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    card: EncounterCardInfo
+    text: str = ""
+    zone: str | None = None
+    log: list[EffectLogEntry] = Field(default_factory=list)
+    effect_errors: list[str] = Field(default_factory=list)
+
+
 class CombatCheckResult(BaseModel):
     """Результат проверки ущерба после реакции (ужас → ущерб)."""
 

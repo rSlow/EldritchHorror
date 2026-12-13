@@ -25,13 +25,22 @@ broadcast (это делают сервисы).
 from __future__ import annotations
 
 import random
-from typing import Any
 
 from apps.game.engine import combat, effect_hooks
 from apps.game.engine.effects import EffectContext
+from apps.game.engine.results import (
+    EncounterCardInfo,
+    EncounterOption,
+    EncounterResult,
+)
 from apps.game.models import Card, Game
 from apps.game.engine.state import EncounterDeck, load_game_state, save_game_state
-from apps.game.engine.state_models import Choice, GameState, WorldLocation
+from apps.game.engine.state_models import (
+    Choice,
+    GameState,
+    Monster,
+    WorldLocation,
+)
 from apps.game.engine.triggers import EffectTrigger
 
 
@@ -96,7 +105,7 @@ def _has_rumor(state: GameState, location: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def pending_combat(game: Game, player_id: int) -> list[dict[str, Any]]:
+def pending_combat(game: Game, player_id: int) -> list[Monster]:
     """Монстры в локации сыщика в порядке боя (обычные → эпические).
 
     Если список непуст — небоевые контакты недоступны: сначала нужно
@@ -119,11 +128,10 @@ def _base_decks(
     return list(place.decks) if place else []
 
 
-def available_encounters(game: Game, player_id: int) -> list[dict[str, Any]]:
+def available_encounters(game: Game, player_id: int) -> list[EncounterOption]:
     """Список доступных контактов в локации сыщика.
 
-    Возвращает список словарей:
-        {"kind": <код колоды>, "card_type": <тип карт>, "source": <причина>}
+    Возвращает список моделей `EncounterOption` (kind/card_type/source).
 
     Если в локации есть монстры — возвращает пустой список (сначала бой;
     см. pending_combat). Иначе — все доступные контакты; игрок выбирает
@@ -144,16 +152,15 @@ def available_encounters(game: Game, player_id: int) -> list[dict[str, Any]]:
     location = _location(game, player_id)
     world = _world(game)
 
-    result: list[dict[str, Any]] = []
+    result: list[EncounterOption] = []
     seen: set[str] = set()
 
     def add(deck: EncounterDeck, source: str) -> None:
         if deck.code in seen:
             return
         seen.add(deck.code)
-        result.append(
-            {"kind": deck.code, "card_type": deck.card_type, "source": source}
-        )
+        result.append(EncounterOption(
+            kind=deck.code, card_type=deck.card_type, source=source))
 
     # 1) Базовые колоды локации (по карте мира)
     for deck_code in _base_decks(world, location):
@@ -180,7 +187,7 @@ def available_encounters(game: Game, player_id: int) -> list[dict[str, Any]]:
 
 def is_encounter_available(game: Game, player_id: int, kind: str) -> bool:
     """Доступен ли контакт указанного вида (код колоды) сыщику сейчас."""
-    return any(e["kind"] == kind for e in available_encounters(game, player_id))
+    return any(e.kind == kind for e in available_encounters(game, player_id))
 
 
 # ---------------------------------------------------------------------------
@@ -225,7 +232,7 @@ def resolve_encounter(
     zone: str | None = None,
     choice: Choice | None = None,
     rng: random.Random | None = None,
-) -> dict[str, Any]:
+) -> EncounterResult:
     """Разыгрывает контакт указанного вида (код колоды) для сыщика.
 
     Шаги:
@@ -264,17 +271,17 @@ def resolve_encounter(
         side=0, ctx=ctx
     )
 
-    return {
-        "card": {
-            "id": card.id,
-            "name": card.name,
-            "card_type": card.card_type,
-        },
-        "text": _card_text(card, zone),
-        "zone": zone,
-        "log": res.log,
-        "effect_errors": [res.error] if res.error else [],
-    }
+    return EncounterResult(
+        card=EncounterCardInfo(
+            id=card.id,
+            name=card.name,
+            card_type=card.card_type,
+        ),
+        text=_card_text(card, zone),
+        zone=zone,
+        log=res.log,
+        effect_errors=[res.error] if res.error else [],
+    )
 
 
 def _card_text(card: Card, zone: str | None = None) -> str:

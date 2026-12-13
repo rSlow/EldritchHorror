@@ -13,15 +13,16 @@ LobbyError в HTTP 400.
 
 from __future__ import annotations
 
+from enum import Enum
 from typing import Annotated, Any, Literal
 
 from ninja import Router, Schema
 from ninja.errors import HttpError
 from ninja_jwt.authentication import JWTAuth
-from pydantic import Field
+from pydantic import ConfigDict, Field, RootModel
 
 from apps.game.engine import actions
-from apps.game.engine.state_models import Choice
+from apps.game.engine.state_models import Choice, TurnState
 from apps.game import services
 from apps.game.models import Card, Expansion, Game, Player
 from apps.game.services import LobbyError
@@ -107,12 +108,58 @@ class UpdateSettingsIn(Schema):
     expansion_codes: list[str] | None = None
 
 
+class MythosColorConfig(Schema):
+    """Сложности карт одного цвета на этапе колоды мифов."""
+
+    easy: int = 0
+    normal: int = 0
+    hard: int = 0
+
+
+class MythosStageConfig(Schema):
+    """Конфигурация этапа: количество карт по цветам."""
+
+    green: MythosColorConfig = Field(default_factory=MythosColorConfig)
+    yellow: MythosColorConfig = Field(default_factory=MythosColorConfig)
+    blue: MythosColorConfig = Field(default_factory=MythosColorConfig)
+
+
+class MythosConfig(Schema):
+    """Конфигурация колоды мифов (этапы → цвета → сложности)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    stage_1: MythosStageConfig = Field(default_factory=MythosStageConfig)
+    stage_2: MythosStageConfig = Field(default_factory=MythosStageConfig)
+    stage_3: MythosStageConfig = Field(default_factory=MythosStageConfig)
+
+
 class MythosConfigIn(Schema):
-    config: dict[str, Any]
+    config: MythosConfig
+
+
+class MythosStage(str, Enum):
+    """Этапы колоды мифов."""
+
+    STAGE_1 = "stage_1"
+    STAGE_2 = "stage_2"
+    STAGE_3 = "stage_3"
+
+
+class MythosColorRequirement(Schema):
+    """Сколько карт каждого цвета нужно на этапе (таблица Древнего)."""
+
+    green: int = 0
+    yellow: int = 0
+    blue: int = 0
+
+
+class MythosRequirements(RootModel[dict[MythosStage, MythosColorRequirement]]):
+    """Требования к колоде мифов: этап → цвета."""
 
 
 class MythosRequirementsOut(Schema):
-    requirements: dict[str, dict[str, int]]
+    requirements: MythosRequirements
 
 
 # ---------------------------------------------------------------------------
@@ -321,7 +368,9 @@ def mythos_requirements(request, code: str):
     if not game.ancient:
         raise HttpError(400, "Древний не выбран")
     return MythosRequirementsOut(
-        requirements=services.get_ancient_mythos_requirements(game.ancient)
+        requirements=MythosRequirements.model_validate(
+            services.get_ancient_mythos_requirements(game.ancient)
+        )
     )
 
 
@@ -330,7 +379,9 @@ def set_mythos_config(request, code: str, payload: MythosConfigIn):
     """Хост: задать конфигурацию колоды мифов."""
     game = _get_game(code)
     try:
-        game = services.set_mythos_config(request.user, game, payload.config)
+        game = services.set_mythos_config(
+            request.user, game, payload.config.model_dump()
+        )
     except LobbyError as e:
         raise HttpError(400, str(e))
     return _game_out(game)
@@ -471,8 +522,9 @@ class EncounterIn(Schema):
 
 
 class GameStateOut(Schema):
+    # state — сырой JSON партии (граница JSON, не игровая модель).
     state: dict[str, Any]
-    turn: dict[str, Any]
+    turn: TurnState
     current_round: int
     current_phase: str
     lead_investigator_id: int | None = None
@@ -568,8 +620,14 @@ def list_encounters(request, code: str):
     game = _get_game(code)
     player = _require_member(game, request.user)
     return {
-        "available": encounters.available_encounters(game, player.id),
-        "pending_combat": encounters.pending_combat(game, player.id),
+        "available": [
+            option.model_dump() for option in
+            encounters.available_encounters(game, player.id)
+        ],
+        "pending_combat": [
+            monster.model_dump() for monster in
+            encounters.pending_combat(game, player.id)
+        ],
     }
 
 
