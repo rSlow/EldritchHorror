@@ -6,7 +6,8 @@ import random
 
 from django.test import TestCase
 
-from apps.game.engine import combat
+from apps.game.engine import combat, reactions
+from apps.game import services
 from apps.game.models import Game, Player
 from apps.users.models import User
 
@@ -55,6 +56,18 @@ class CombatTestBase(TestCase):
         m.update(kw)
         self.game.state["monsters"].append(m)
         return m
+
+
+class ServiceFightTests(CombatTestBase):
+    def test_fight_clears_combat_pending(self):
+        """Сервис /fight снимает pending kind=combat после боя."""
+        self.game.status = Game.Status.IN_PROGRESS
+        self.game.save(update_fields=["status"])
+        self.add_monster(token_id=7, horror=None, damage=None, toughness=99)
+        reactions.build_combat_pending(
+            self.game, player_id=self.players[0].id, monster_token_id=7)
+        services.fight(self.players[0].user, self.game, 7)
+        self.assertIsNone(reactions.get_pending(self.game))
 
 
 class OrderTests(CombatTestBase):

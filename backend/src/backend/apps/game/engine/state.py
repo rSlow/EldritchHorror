@@ -60,7 +60,10 @@
 
 from __future__ import annotations
 
+import json
 import random
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from django.db.models import Q
@@ -76,7 +79,13 @@ from apps.game.engine.state_models import (
     Gate,
     InvestigatorState,
     Inventory,
+    MonsterCheck,
     MythosCardRef,
+)
+
+# data/monster_checks.json — external_id → {horror/damage: {skill,modifier,amount}}
+MONSTER_CHECKS_PATH = (
+    Path(__file__).resolve().parents[5] / "data" / "monster_checks.json"
 )
 
 # Базовые навыки сыщика (порядок важен для UI)
@@ -448,6 +457,40 @@ def half_investigators(game: Game) -> int:
     """
     n = investigator_count(game)
     return (n + 1) // 2
+
+
+@lru_cache(maxsize=1)
+def _load_monster_checks() -> dict[int, dict[str, Any]]:
+    """Читает проверки монстров (external_id → horror/damage) из data/."""
+    if not MONSTER_CHECKS_PATH.exists():
+        return {}
+    raw = json.loads(MONSTER_CHECKS_PATH.read_text(encoding="utf-8"))
+    return {int(key): value for key, value in raw.items()}
+
+
+def monster_checks(
+    card: Card,
+) -> tuple[MonsterCheck | None, MonsterCheck | None]:
+    """Возвращает (horror, damage) монстра из data или карты.
+
+    `card.data["checks"]` имеет приоритет (удобно в тестах/разметке).
+    """
+    raw = (card.data or {}).get("checks")
+    if raw is None:
+        raw = _load_monster_checks().get(card.external_id, {})
+    if not isinstance(raw, dict):
+        return None, None
+
+    def make(key: str) -> MonsterCheck | None:
+        value = raw.get(key)
+        if not value:
+            return None
+        try:
+            return MonsterCheck.model_validate(value)
+        except ValueError:
+            return None
+
+    return make("horror"), make("damage")
 
 
 def parse_toughness(raw: Any, game: Game) -> int:

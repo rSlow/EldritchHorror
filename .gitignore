@@ -313,5 +313,7 @@ backend/data/*
 !backend/data/effects/**
 # Символы карт Мифа (шаги для resolve_mythos) — тоже исходник
 !backend/data/mythos_symbols.json
+# Проверки монстров (ужас/ущерб) — тоже исходник
+!backend/data/monster_checks.json
 backend/media/
 backend/staticfiles/

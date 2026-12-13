@@ -276,6 +276,10 @@
   `on_reckoning` всех источников: монстры на поле (по `card_id`), Древний,
   слухи/процессы, а также карты в инвентаре сыщиков (активы, уникальные
   активы, заклинания — включая ауры, артефакты, состояния).
+- `start_combat` — ставит `pending_choice(kind="combat")`; `/fight`
+  проверяет pending и снимает его после боя.
+- `monster_checks(card)` — ужас/ущерб из `data/monster_checks.json`
+  (парсер `scripts/parse_monster_checks.py`).
 - `resolve_mythos(game)` — тянет карту из `state["mythos_deck"]` и
   выполняет шаги по её символам (`mythos.card_symbols`): `omen` →
   знамение, `rec` → **расплата**, `gate` → врата, `surge` → наплыв,

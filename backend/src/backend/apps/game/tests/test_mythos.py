@@ -413,10 +413,10 @@ class ReckoningTests(MythosTestBase):
 
     def test_monster_reckoning_applies(self):
         # Монстр с расплатой: каждый сыщик в локации теряет 1 рассудок
-        effect = {"trigger": "on_reckoning", "steps": [
+        effect = {"back": {"trigger": "on_reckoning", "steps": [
             {"op": "for_each_investigator", "steps": [
                 {"op": "lose", "target": "self", "sanity": 1}]},
-        ]}
+        ]}}
         card = self.make_card("Глубоководный", "Монстр", effect)
         self.state()["monsters"] = [{
             "token_id": 1, "card_id": card.id, "name": "Глубоководный",

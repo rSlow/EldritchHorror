@@ -80,6 +80,14 @@ backend/data/cards/
 `/html/body/main/div/div[2]/div[2]/section[1]/div[2]/div[1]` (`div.tier`
 со `span.mi <код>`). Пересобрать: `python backend/scripts/parse_mythos_symbols.py`.
 
+## Проверки монстров
+
+`backend/data/monster_checks.json` — карта `external_id → {"horror", "damage"}`,
+где каждая проверка — `{"skill", "modifier", "amount"}`. Источник — оборот
+карты монстра (`.srow.w` / `.srow.s`): навык в `span`, модификатор —
+текст первой ячейки, величина — вторая ячейка. Пересобрать:
+`python backend/scripts/parse_monster_checks.py`.
+
 ## Модели
 
 ### Expansion

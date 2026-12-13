@@ -264,6 +264,7 @@ class StartCombatLog(LogEntryBase):
     token_id: int | None = None
     player_id: int | None = None
     deferred: bool = True
+    pending_id: str | None = None
 
 
 class ModifyDoomLog(LogEntryBase):

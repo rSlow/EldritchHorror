@@ -361,7 +361,7 @@ class EffectContext(BaseModel):
 | `move_monster`    | `token_id?`, `to_location`                  | Переместить монстра                 |
 | `nearest_location`| `target_kind`, `from?`, `exclude?`, `store_as?` | Ближайшая локация с объектом (BFS): investigator/monster/clue/gate/expedition; результат в поле `ctx` с именем `store_as` |
 | `open_gate`       | `location?`, `symbol?`                      | Открыть врата (с монстром)          |
-| `start_combat`    | `token_id?`, `player_id?`                   | Немедленный бой (заглушка, deferred) |
+| `start_combat`    | `token_id?`, `player_id?`                   | Немедленный бой (pending kind=combat) |
 | `modify_doom`     | `amount`                                    | Сдвинуть безысходность              |
 | `place_clue`      | `location`, `count?`                        | Выложить улику(и) на поле           |
 | `discard_clue`    | `location?`                                 | Сбросить улику с поля               |

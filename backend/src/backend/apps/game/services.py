@@ -650,14 +650,22 @@ def pass_turn(user, game: Game) -> dict[str, Any]:
 @transaction.atomic
 def fight(user, game: Game, token_id: int) -> dict[str, Any]:
     """Бой сыщика с монстром."""
-    from apps.game.engine import combat
+    from apps.game.engine import combat, reactions
 
     _require_in_progress(game)
     player = _player_of(game, user)
+    pending = reactions.get_pending(game)
+    if pending is not None and pending.kind == "combat":
+        if pending.player_id != player.id:
+            raise LobbyError("Сейчас бой ждёт другого сыщика")
+        if pending.monster_token_id != token_id:
+            raise LobbyError("Сейчас нужно сразиться с другим монстром")
     try:
         result = combat.fight_monster(game, player.id, token_id)
     except combat.CombatError as e:
         raise LobbyError(str(e))
+    if pending is not None and pending.kind == "combat":
+        reactions.clear_pending(game)
     game.save(update_fields=["state"])
     log(game, f"{user.name}: бой с монстром {result.monster}")
     data = result.model_dump(by_alias=True)

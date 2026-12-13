@@ -6,8 +6,9 @@ import random
 
 from django.test import TestCase
 
-from apps.game.engine import effects
-from apps.game.models import Game
+from apps.game.engine.state import monster_checks
+from apps.game.engine import effects, reactions
+from apps.game.models import Card, Game
 from apps.game.engine.triggers import EffectTrigger
 from apps.game.tests.test_helpers import make_condition_cards, condition_deck
 from apps.users.models import User
@@ -46,6 +47,41 @@ class EffectsTestBase(TestCase):
 
     def inv(self, pid):
         return self.game.state["investigators"][str(pid)]
+
+
+class StartCombatTests(EffectsTestBase):
+    def test_start_combat_sets_pending(self):
+        """op=start_combat ставит pending kind=combat с монстром/сыщиком."""
+        effect = {"steps": [{
+            "op": "start_combat",
+            "token_id": 7,
+            "player_id": 1,
+        }]}
+        res = effects.apply_effect(self.game, effect, {"player_id": 1})
+        pending = reactions.get_pending(self.game)
+        self.assertIsNotNone(pending)
+        self.assertEqual(pending.kind, "combat")
+        self.assertEqual(pending.player_id, 1)
+        self.assertEqual(pending.monster_token_id, 7)
+        self.assertEqual(res["log"][0].pending_id, pending.id)
+
+
+class MonsterChecksTests(EffectsTestBase):
+    def test_real_monster_checks_loaded(self):
+        """Характеристики монстра берутся из data/monster_checks.json."""
+        card = Card.objects.create(
+            external_id=3611,
+            name="Пёс Тиндалоса",
+            card_type="Монстр",
+            data={},
+        )
+        horror, damage = monster_checks(card)
+        self.assertEqual(horror.skill, "Воля")
+        self.assertEqual(horror.amount, 2)
+        self.assertEqual(horror.modifier, 0)
+        self.assertEqual(damage.skill, "Сила")
+        self.assertEqual(damage.amount, 3)
+        self.assertEqual(damage.modifier, -1)
 
 
 class RestoreLoseTests(EffectsTestBase):

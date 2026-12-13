@@ -1,0 +1,1598 @@
+{
+  "3601": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 0
+    }
+  },
+  "3602": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 2
+    }
+  },
+  "3603": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 3
+    }
+  },
+  "3604": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 0
+    }
+  },
+  "3605": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -3,
+      "amount": 3
+    }
+  },
+  "3606": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 1
+    }
+  },
+  "3607": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3608": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 1,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 2
+    }
+  },
+  "3609": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3610": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3611": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 3
+    }
+  },
+  "3612": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 3
+    }
+  },
+  "3613": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 1,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3614": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3615": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3616": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -3,
+      "amount": 3
+    }
+  },
+  "3617": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 3
+    }
+  },
+  "3618": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3619": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 1
+    }
+  },
+  "3620": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -3,
+      "amount": 3
+    }
+  },
+  "3621": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 3
+    }
+  },
+  "3622": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3623": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 0
+    }
+  },
+  "3624": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3625": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 1
+    }
+  },
+  "3626": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 1
+    }
+  },
+  "3627": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 1
+    }
+  },
+  "3628": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3635": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 0
+    }
+  },
+  "3636": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 3
+    }
+  },
+  "3637": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3638": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 1,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3639": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 2
+    }
+  },
+  "3640": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 3
+    }
+  },
+  "3641": {
+    "horror": {
+      "skill": "Внимание",
+      "modifier": -2,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 1
+    }
+  },
+  "3642": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 0
+    }
+  },
+  "3643": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 0
+    }
+  },
+  "3644": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3645": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 2
+    }
+  },
+  "3646": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3647": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 3
+    }
+  },
+  "3648": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 2
+    }
+  },
+  "3649": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 1
+    }
+  },
+  "3650": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3651": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 0
+    }
+  },
+  "3652": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 2
+    }
+  },
+  "3653": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 0
+    }
+  },
+  "3654": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 0
+    }
+  },
+  "3655": {
+    "horror": {
+      "skill": "Внимание",
+      "modifier": -2,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 2
+    }
+  },
+  "3656": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 3
+    }
+  },
+  "3657": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 0
+    }
+  },
+  "3658": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 4
+    }
+  },
+  "3659": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 0
+    }
+  },
+  "3660": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 1
+    }
+  },
+  "3661": {
+    "horror": {
+      "skill": "Общение",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -3,
+      "amount": 3
+    }
+  },
+  "3662": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 1
+    }
+  },
+  "3663": {
+    "horror": {
+      "skill": "Общение",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 2
+    }
+  },
+  "3664": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3665": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 1
+    }
+  },
+  "3666": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Внимание",
+      "modifier": -1,
+      "amount": 0
+    }
+  },
+  "3667": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 3
+    }
+  },
+  "3668": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 3
+    }
+  },
+  "3669": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 1,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Внимание",
+      "modifier": -1,
+      "amount": 1
+    }
+  },
+  "3670": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 2
+    }
+  },
+  "3671": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3672": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3673": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3674": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3675": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3676": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3677": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 2
+    }
+  },
+  "3678": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3679": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 0
+    }
+  },
+  "3680": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 3
+    }
+  },
+  "3681": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 2
+    }
+  },
+  "3682": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3683": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3684": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 1,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3685": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Знания",
+      "modifier": -1,
+      "amount": 3
+    }
+  },
+  "3686": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 0
+    }
+  },
+  "3687": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -3,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 0
+    }
+  },
+  "3688": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 3
+    }
+  },
+  "3689": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 0
+    }
+  },
+  "3690": {
+    "horror": {
+      "skill": "Внимание",
+      "modifier": 0,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 1,
+      "amount": 4
+    }
+  },
+  "3901": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -2,
+      "amount": 5
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 4
+    }
+  },
+  "3902": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3903": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 4
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3904": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -3,
+      "amount": 3
+    }
+  },
+  "3905": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 3
+    }
+  },
+  "3906": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 3
+    }
+  },
+  "3907": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 4
+    }
+  },
+  "3908": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3909": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 4
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -3,
+      "amount": 5
+    }
+  },
+  "3910": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 3
+    }
+  },
+  "3911": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 3
+    }
+  },
+  "3912": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 3
+    }
+  },
+  "3913": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 4
+    }
+  },
+  "3914": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 4
+    }
+  },
+  "3915": {
+    "horror": {
+      "skill": "Внимание",
+      "modifier": -1,
+      "amount": 0
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3916": {
+    "horror": {
+      "skill": "Внимание",
+      "modifier": -1,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3917": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3918": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3919": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 5
+    }
+  },
+  "3920": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 2
+    }
+  },
+  "3921": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 3
+    }
+  },
+  "3922": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3923": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -3,
+      "amount": 3
+    }
+  },
+  "3924": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 3
+    }
+  },
+  "3925": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 2
+    }
+  },
+  "3926": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  },
+  "3927": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -2,
+      "amount": 4
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 4
+    }
+  },
+  "3928": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3929": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -3,
+      "amount": 3
+    }
+  },
+  "3930": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 2
+    }
+  },
+  "3931": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -2,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3932": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 1
+    }
+  },
+  "3933": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3934": {
+    "horror": {
+      "skill": "Внимание",
+      "modifier": 0,
+      "amount": 5
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 4
+    }
+  },
+  "3935": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 4
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 5
+    }
+  },
+  "3936": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 4
+    }
+  },
+  "3937": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 3
+    }
+  },
+  "3938": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -3,
+      "amount": 4
+    }
+  },
+  "3939": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 4
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -3,
+      "amount": 5
+    }
+  },
+  "3940": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 3
+    }
+  },
+  "3941": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -2,
+      "amount": 5
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 4
+    }
+  },
+  "3942": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 3
+    }
+  },
+  "3943": {
+    "horror": {
+      "skill": "Внимание",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3944": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": 0,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -3,
+      "amount": 3
+    }
+  },
+  "3945": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -2,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -1,
+      "amount": 2
+    }
+  },
+  "3946": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 1
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -3,
+      "amount": 2
+    }
+  },
+  "3947": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -3,
+      "amount": 1
+    }
+  },
+  "3948": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 3
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": 0,
+      "amount": 3
+    }
+  },
+  "3949": {
+    "horror": {
+      "skill": "Воля",
+      "modifier": -1,
+      "amount": 2
+    },
+    "damage": {
+      "skill": "Сила",
+      "modifier": -2,
+      "amount": 2
+    }
+  }
+}

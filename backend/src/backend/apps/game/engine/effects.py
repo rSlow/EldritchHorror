@@ -749,8 +749,9 @@ def _op_spawn_monster(
 
     if card is not None:
         meta = (card.data or {}).get("meta", {}) or {}
-        from apps.game.engine.state import parse_toughness
+        from apps.game.engine.state import monster_checks, parse_toughness
         card_toughness = parse_toughness(meta.get("Стойкость", "1"), game)
+        card_horror, card_damage = monster_checks(card)
         base_name = card.name
         base_toughness = card_toughness
         base_epic = card.card_type == "Эпический монстр"
@@ -758,6 +759,7 @@ def _op_spawn_monster(
         base_name = step.name or "Монстр"
         base_toughness = step.toughness or 1
         base_epic = step.epic
+        card_horror, card_damage = None, None
 
     state = _state(game)
     monsters = list(state.monsters)
@@ -771,8 +773,8 @@ def _op_spawn_monster(
             location_id=location,
             toughness=base_toughness,
             current_health=0,
-            horror=step.horror,
-            damage=step.damage,
+            horror=step.horror if step.horror is not None else card_horror,
+            damage=step.damage if step.damage is not None else card_damage,
             epic=base_epic,
             abilities=[],
         )
@@ -966,22 +968,40 @@ def _op_start_combat(
 ):
     """Начинает боевой контакт сыщика с монстром (немедленно).
 
-    Ставит pending_choice (kind="combat"): игрок должен провести бой.
-    Пока реализовано как отложенная отметка — фактический бой запускает
-    сервис по pending (см. docs/backlog.md, «немедленный бой из эффекта»).
+    Ставит pending_choice (kind="combat"); игрок проводит бой через
+    `/fight`, сервис снимает pending после завершения.
 
     Параметры:
         token_id?    — монстр (по умолчанию ctx.monster_token_id);
         player_id?   — сыщик (по умолчанию ctx.player_id).
     """
+    from apps.game.engine import reactions
+
     token_id = _resolve(step.token_id, ctx)
     if token_id is None:
         token_id = ctx.monster_token_id
     pid = _resolve(step.player_id, ctx)
     if pid is None:
         pid = ctx.player_id
+    if token_id is None:
+        raise EffectError("Не указан монстр для боя")
+    if pid is None:
+        raise EffectError("Не указан сыщик для боя")
+
+    existing = reactions.get_pending(game)
+    if existing is not None:
+        return log_models.StartCombatLog(
+            token_id=int(token_id),
+            player_id=int(pid),
+            pending_id=existing.id,
+        )
+    pending = reactions.build_combat_pending(
+        game, player_id=int(pid), monster_token_id=int(token_id))
     return log_models.StartCombatLog(
-        token_id=token_id, player_id=pid)
+        token_id=int(token_id),
+        player_id=int(pid),
+        pending_id=pending.id,
+    )
 
 
 def _op_modify_doom(game, step: effect_models.ModifyDoomStep, ctx: EffectContext):

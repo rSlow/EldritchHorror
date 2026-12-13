@@ -297,7 +297,7 @@
     }
   },
   "3605": {
-    "front": {
+    "back": {
       "trigger": "on_reckoning",
       "steps": [
         {
@@ -319,7 +319,7 @@
     }
   },
   "3606": {
-    "front": {
+    "back": {
       "trigger": "on_reckoning",
       "steps": [
         {
@@ -345,7 +345,7 @@
     }
   },
   "3609": {
-    "front": {
+    "back": {
       "trigger": "on_reckoning",
       "steps": [
         {
@@ -371,7 +371,7 @@
     }
   },
   "3612": {
-    "front": {
+    "back": {
       "trigger": "on_reckoning",
       "steps": [
         {
@@ -407,7 +407,7 @@
     }
   },
   "3618": {
-    "front": {
+    "back": {
       "trigger": "on_reckoning",
       "steps": [
         {
@@ -419,7 +419,7 @@
     }
   },
   "3620": {
-    "front": {
+    "back": {
       "trigger": "on_reckoning",
       "steps": [
         {
@@ -441,7 +441,7 @@
     }
   },
   "3625": {
-    "front": {
+    "back": {
       "trigger": "on_reckoning",
       "steps": [
         {
@@ -467,7 +467,7 @@
     }
   },
   "3904": {
-    "front": {
+    "back": {
       "trigger": "on_reckoning",
       "steps": [
         {

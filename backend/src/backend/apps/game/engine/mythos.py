@@ -351,22 +351,25 @@ def _make_monster(
     """Создаёт монстра на поле, вытягивая карту из колоды обычных монстров.
 
     Берёт card_id, имя и стойкость (meta.Стойкость) из карты. Проверки
-    ужаса/ущерба (horror/damage) в данных карт отсутствуют — они на
-    жетонах монстров, поэтому здесь None (проверка не проходится).
+    ужаса/ущерба (horror/damage) — из `data/monster_checks.json` по
+    `external_id` (или `card.data["checks"]` для тестов/разметки).
     Если колода пуста — монстр-заглушка без карты.
     """
     card = _draw_monster_card(game, rng=rng)
     if card is None:
         return Monster(token_id=token_id, name="Монстр", location_id=location)
     meta = (card.data or {}).get("meta", {}) or {}
-    from apps.game.engine.state import parse_toughness
+    from apps.game.engine.state import monster_checks, parse_toughness
     toughness = parse_toughness(meta.get("Стойкость", "1"), game)
+    horror, damage = monster_checks(card)
     return Monster(
         token_id=token_id,
         card_id=card.id,
         name=card.name,
         location_id=location,
         toughness=toughness,
+        horror=horror,
+        damage=damage,
     )
 
 

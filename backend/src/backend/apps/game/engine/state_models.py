@@ -422,7 +422,9 @@ class PendingChoice(BaseModel):
       `monster_token_id`;
     - `kind="optional"` — необязательный шаг «можете …»:
       `steps` (что применить при согласии), `cost` (цена), `prompt`;
-    - `kind="grant"` — передача действия (Этап 3, заглушка).
+    - `kind="grant"` — передача действия (Этап 3, заглушка);
+    - `kind="combat"` — немедленный бой из эффекта: `monster_token_id`,
+      `player_id`; разрешается через `/fight`, а не `resolve`.
 
     `resume` — данные продолжения после ответа:
     - бой: `{"stage": "horror"|"damage", "token_id": ..., "loss": ...}`;
@@ -435,7 +437,7 @@ class PendingChoice(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     id: str
-    kind: Literal["reaction", "optional", "grant"] = "reaction"
+    kind: Literal["reaction", "optional", "grant", "combat"] = "reaction"
     player_id: int
     card_id: int | None = None
     side: int = 0

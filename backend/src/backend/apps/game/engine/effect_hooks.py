@@ -162,7 +162,11 @@ def apply_reckoning(
     errors: list[EffectRunError] = []
 
     def _run(
-        card_id: int | None, *, source: str, ctx: effects.EffectContext
+        card_id: int | None,
+        *,
+        source: str,
+        ctx: effects.EffectContext,
+        side: int = 0,
     ) -> None:
         if card_id is None:
             return
@@ -171,7 +175,7 @@ def apply_reckoning(
             return
         res = apply_card_effect(
             game, card, player_id=0, trigger=EffectTrigger.ON_RECKONING,
-            side=0, ctx=ctx,
+            side=side, ctx=ctx,
         )
         if res.error:
             errors.append(EffectRunError(
@@ -181,9 +185,9 @@ def apply_reckoning(
                 source=source, card_id=card_id, name=card.name))
             log.extend(res.log)
 
-    # 1) Монстры на поле (по card_id)
+    # 1) Монстры на поле (способности — на обороте карты, side=1)
     for m in list(state.monsters):
-        _run(m.card_id, source="monster", ctx=effects.EffectContext(
+        _run(m.card_id, source="monster", side=1, ctx=effects.EffectContext(
             rng=rng,
             monster_token_id=m.token_id,
             location=m.location_id,

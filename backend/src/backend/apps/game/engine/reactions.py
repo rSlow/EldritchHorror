@@ -254,6 +254,25 @@ def build_optional_pending(
     return pending
 
 
+def build_combat_pending(
+    game: Game,
+    *,
+    player_id: int,
+    monster_token_id: int,
+    prompt: str = "Вступите в бой с монстром",
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind=\"combat\") для немедленного боя."""
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="combat",
+        player_id=player_id,
+        monster_token_id=monster_token_id,
+        prompt=prompt,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
 def _store_pending(game: Game, pending: PendingChoice) -> None:
     """Сохраняет PendingChoice в Game.state (JSON-dict, не модель)."""
     state = dict(game.state or {})
@@ -311,6 +330,8 @@ def resolve(
         return _resolve_optional(game, pending, apply, rng=rng)
     if kind == "grant":
         return _resolve_grant(game, pending, apply, rng=rng)
+    if kind == "combat":
+        raise ReactionError("Бой разрешается через /fight")
     return _resolve_reaction(game, pending, apply, rng=rng)
 
 

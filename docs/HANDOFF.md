@@ -522,6 +522,12 @@
 `MythosRequirements` (RootModel, этап → цвета), `GameStateOut.turn:
 TurnState` (`state` остаётся JSON-границей).
 
+`start_combat` теперь ставит `pending_choice(kind="combat")`; `/fight`
+проверяет ожидание и снимает его после боя. Характеристики монстров
+(ужас/ущерб, навык и модификатор) берутся из
+`data/monster_checks.json` (парсер `scripts/parse_monster_checks.py`).
+Данные символов Мифа — `data/mythos_symbols.json` (217 карт).
+
 Включён `extra="forbid"` в `StepBase`/`EffectSide`/`CardEffect`/
 `ConditionBase`/`Branch`; `SideMeta` оставлен ленивым (`allow`).
 Разметка `data/effects/core.json` (20 карт) проходит валидацию.
