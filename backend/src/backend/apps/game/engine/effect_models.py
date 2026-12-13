@@ -17,9 +17,10 @@
 Ссылки вида `$ctx.x` / `$choice.x` в разметке — строки; поэтому поля,
 куда можно передать ссылку, типизированы как `int | str`.
 
-На переходный период у моделей `extra="allow"`: разметка карт уже
-написана вручную, и мы не хотим терять/ломать пока не описанные поля.
-После миграции включим `extra="forbid"`.
+На переходный период `extra="allow"` остался только у `SideMeta`
+(ленивый взгляд на метаданные стороны). `StepBase`/`EffectSide`/
+`CardEffect`/`ConditionBase`/`Branch` — `extra="forbid"`: неизвестные
+поля в разметке теперь ошибка валидации.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ ItemType = Literal["asset", "spell", "artifact", "condition"]
 class ConditionBase(BaseModel):
     """База условия (`op=if`): общее поле цели."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
     target: Target = "self"
 
@@ -215,7 +216,7 @@ class StepBase(BaseModel):
     работает дискриминированный union `Step`.
     """
 
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
 
 class TargetedStep(StepBase):
@@ -323,7 +324,7 @@ class Branch(BaseModel):
     `"investigators"` для roll_die), `steps` — что применить.
     """
 
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     min: int | str | None = None
     max: int | str | None = None
@@ -573,7 +574,7 @@ class EffectSide(BaseModel):
     используются реакциями (`on_event`); `steps` — список шагов.
     """
 
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     trigger: EffectTrigger | None = None
     event: str | None = None
@@ -589,7 +590,7 @@ class CardEffect(BaseModel):
     `parse_effect`; сторону выбирает `side_of`.
     """
 
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     front: EffectSide | None = None
     back: EffectSide | None = None

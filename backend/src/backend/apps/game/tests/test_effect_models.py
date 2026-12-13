@@ -24,6 +24,17 @@ class StepModelTests(TestCase):
         with self.assertRaises(ValidationError):
             effect_models.parse_step({"op": "explode"})
 
+    def test_unknown_field_rejected(self):
+        """`extra=forbid`: опечатка в поле шага/эффекта — ошибка."""
+        with self.assertRaises(ValidationError):
+            effect_models.parse_step({"op": "restore", "bogus": 1})
+        with self.assertRaises(ValidationError):
+            effect_models.parse_effect({
+                "trigger": "on_rest",
+                "steps": [],
+                "bogus": 1,
+            })
+
     def test_parse_flat_effect(self):
         """Плоский эффект парсится в front (как в движке)."""
         effect = effect_models.parse_effect({
