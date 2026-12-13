@@ -233,3 +233,18 @@ class FilteredDrawTests(DeckTestBase):
         deck = state.load_game_state(self.game).asset_deck
         self.assertEqual(deck.cards, [])
         self.assertNotIn(b.id, self.game.state["asset_reserve"])
+
+    def test_draw_from_reserve_non_asset_raises(self):
+        self.set_deck("artifact_deck", Deck(cards=[]))
+        with self.assertRaises(ValueError):
+            state.draw_item(self.game, "artifact", from_reserve=True)
+
+    def test_take_card_from_decks_ignores_non_asset_reserve(self):
+        # В резерве только активы: артефакт с id в резерве не забираем.
+        artifact = self._card(252, "Статуя", card_type="Артефакт",
+                              expansion=self.core)
+        self.set_deck("artifact_deck", Deck(cards=[artifact.id]))
+        self.game.state["asset_reserve"] = [artifact.id]
+        self.game.save(update_fields=["state"])
+        self.assertTrue(state.take_card_from_decks(self.game, artifact))
+        self.assertEqual(self.game.state["asset_reserve"], [artifact.id])

@@ -574,6 +574,9 @@ def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     bucket = _item_bucket(step.item_type)
+    if step.from_reserve and step.item_type != "asset":
+        # Страховка для программных вызовов мимо валидации DSL.
+        raise EffectError("Резерв содержит только обычные активы")
 
     from apps.game.engine.state import (
         draw_item,

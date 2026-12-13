@@ -1817,7 +1817,18 @@ class EnumValidationTests(TestCase):
             effect_models.parse_step(
                 {"op": "discard_condition", "subtype": "соглашение"})
 
-    def test_optional_cost_subtype_enum(self):
+    def test_from_reserve_only_for_asset(self):
+        good = {"steps": [{
+            "op": "gain_item", "item_type": "asset", "from_reserve": True,
+        }]}
+        self.assertEqual(effects.validate_effect(good), [])
+        for item_type in ("artifact", "spell", "unique", "condition"):
+            bad = {"steps": [{
+                "op": "gain_item", "item_type": item_type,
+                "from_reserve": True,
+            }]}
+            self.assertTrue(
+                effects.validate_effect(bad), item_type)
         good = {
             "steps": [{
                 "op": "optional",

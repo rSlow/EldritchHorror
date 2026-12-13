@@ -328,6 +328,15 @@ class GainItemStep(TargetedStep):
     max_cost: int | None = None
     from_reserve: bool = False
 
+    @model_validator(mode="after")
+    def _check_from_reserve(self) -> "GainItemStep":
+        """Резерв содержит только обычные активы (`item_type='asset'`)."""
+        if self.from_reserve and self.item_type != "asset":
+            raise ValueError(
+                "from_reserve допустим только для item_type='asset'"
+            )
+        return self
+
 
 class DiscardItemStep(TargetedStep):
     """Сбросить предмет (op=discard_item).

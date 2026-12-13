@@ -389,11 +389,13 @@ def take_card_from_decks(
     state = load_game_state(game)
     removed = False
     reserve_touched = False
-    if card.id in state.asset_reserve:
+    item_type = CARD_TYPE_ITEMS.get(card.card_type or "")
+    # Резерв содержит только обычные активы — не-активы оттуда не берём,
+    # даже если в state попал некорректный id.
+    if item_type == "asset" and card.id in state.asset_reserve:
         state.asset_reserve.remove(card.id)
         reserve_touched = True
         removed = True
-    item_type = CARD_TYPE_ITEMS.get(card.card_type or "")
     attr = ITEM_DECK_ATTRS.get(item_type or "")
     deck = getattr(state, attr) if attr else None
     if deck is not None and _remove_card_from_deck(deck, card.id):
@@ -627,6 +629,10 @@ def draw_item(
     attr = ITEM_DECK_ATTRS.get(item_type)
     if attr is None:
         return None
+    if from_reserve and item_type != "asset":
+        # Резерв — только обычные активы; иначе это ошибка разметки.
+        raise ValueError(
+            "В резерве только обычные активы (item_type='asset')")
     if name and name.strip():
         return draw_deck_by_name(game, attr, name, rng=rng)
     exclude_tasks = item_type == "unique" and not subtype and not spell_kind

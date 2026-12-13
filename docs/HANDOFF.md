@@ -23,7 +23,7 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **525 тест OK**, `manage.py check` чистый.
+- **527 тест OK**, `manage.py check` чистый.
 - Последние коммиты:
   - «Явный gain_item: строгий забор из колод и индикация владельца» —
     `gain_item` по `card_id`/`card_external_id` ищет резерв → колоду →
@@ -582,7 +582,7 @@
 монстров (`on_horror_*`/`on_damage_*`/`on_*_lost`, `skip_damage`);
 `engine/traits.py` (таксономия), предметные колоды/резерв и публичный
 `/state`; `nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
-DSL; **525 тест OK**.
+DSL; **527 тест OK**.
 
 Сделано 14.12.2026 (продолжение): **3613 «выбор игрока»** — `optional`
 монстра приостанавливает бой (`pending.resume` = `CombatResume`), при
@@ -932,14 +932,15 @@ TurnState` (`state` остаётся JSON-границей).
 
 - `test_effects`: `NearestVictimTests` (2), `MoveTowardTests` (5),
   `AmbushTests` (4), `ChooseLocationTests` (8), `TakeClueTests` (3),
-  `MoveClueTests` (3), `NearestTypeTests` (4), `EnumValidationTests` (10),
+  `MoveClueTests` (3), `NearestTypeTests` (4), `EnumValidationTests` (11),
   `ContactMarkupTests` (18), `CloseGateTests` (2),
   `OnSpawnTests` (4), `MonsterAbilitiesTests` (7), `test_ctx_set` (1).
 - `test_traits` (10): таксономия предметов/состояний; `TraitMatchesTests`
   (5): `matches`/`item_matches` для фильтров по подтипу.
-- `test_decks` (19): `BuildDeckTests` (8), `DeckModelTests` (4: верх/низ/
-  тасовка сброса/забор по id), `FilteredDrawTests` (7: подтип, цена,
-  резерв, уникальные без «Задач», состояния, забор карты из колод);
+- `test_decks` (21): `BuildDeckTests` (8), `DeckModelTests` (4: верх/низ/
+  тасовка сброса/забор по id), `FilteredDrawTests` (9: подтип, цена,
+  резерв, уникальные без «Задач», состояния, забор карты из колод,
+  `from_reserve` только для актива);
   `test_public_state` (3): колоды/резерв/сброс и публичный вид состояния.
 - `test_actions`: `AcquireTests` (+1: тег «Долга» при ссуде и сброс по
   категории «Соглашение»).
@@ -950,7 +951,7 @@ TurnState` (`state` остаётся JSON-границей).
   послебоевые шаги засады.
 - `test_reactions`: `LocationChoiceTests` (4).
 - `test_mythos`: `ReckoningMarkupTests` (20), `OnSpawnMarkupTests` (2).
-- Итого **525 тест OK**.
+- Итого **527 тест OK**.
 
 ## ВАЖНО (окружение)
 
