@@ -61,7 +61,6 @@
 from __future__ import annotations
 
 import random
-from enum import Enum
 from typing import Any
 
 from django.db.models import Q
@@ -70,6 +69,7 @@ from apps.game import world as world_mod
 from apps.game.models import Card, Game, Player
 from apps.game.state_models import (
     ClueOnBoard,
+    EncounterDeck,
     GameState,
     Gate,
     InvestigatorState,
@@ -82,44 +82,6 @@ SKILL_NAMES = ("Знания", "Общение", "Внимание", "Сила",
 # ---------------------------------------------------------------------------
 # Колоды контактов
 # ---------------------------------------------------------------------------
-
-
-class EncounterDeck(str, Enum):
-    """Колоды контактов: код колоды (как в world.json/state) + тип карт.
-
-    Наследуемся от str, чтобы значение (value) оставалось строкой —
-    совместимо с world.json и JSON-полем state. card_type — тип карт
-    (Card.card_type), из которых собирается колода.
-    """
-
-    # Базовые колоды локаций (из world.json)
-    GENERAL = ("general", "Общий контакт")
-    AMERICA = ("america", "Контакт в Америке")
-    EUROPE = ("europe", "Контакт в Европе")
-    ASIA = ("asia", "Контакт в Азии и Австралии")
-    EGYPT = ("egypt", "Контакт в Египте")
-    AFRICA = ("africa", "Контакт в Африке")
-    DREAMLAND = ("dreamland", "Контакт в Мире грёз")
-    DREAMQUEST = ("dreamquest", "Сновидческий контакт")
-    MOUNTAINS = ("mountains", "Контакт в горах")
-    OUTPOST = ("outpost", "Контакт в Мискатоникской экспедиции")
-    ANTARCTICA = ("antarctica", "Поисковый контакт в Антарктиде")
-    EXPEDITION = ("expedition", "Экспедиционный контакт")
-    # Динамические колоды (добавляются по состоянию поля)
-    OTHERWORLD = ("otherworld", "Контакт в Ином мире")
-    SPECIAL = ("special", "Особый контакт")
-    RUINS = ("ruins", "Контакт в таинственных руинах")
-    SEARCH = ("search", "Поисковый контакт")
-
-    def __new__(cls, code: str, card_type: str):
-        obj = str.__new__(cls, code)
-        obj._value_ = code
-        obj.card_type = card_type
-        return obj
-
-    @property
-    def code(self) -> str:
-        return self.value
 
 
 # Колоды, карты которых фильтруются по Древнему партии (meta.Древний).
@@ -387,22 +349,6 @@ def build_initial_state(
     }
 
 
-def get_investigator_state(game: Game, player_id: int) -> dict[str, Any] | None:
-    """Возвращает состояние сыщика по player_id из Game.state."""
-    return (game.state or {}).get("investigators", {}).get(str(player_id))
-
-
-# ---------------------------------------------------------------------------
-# Типизированный доступ к состоянию (pydantic-модели)
-# ---------------------------------------------------------------------------
-#
-# Game.state хранится как JSON (dict), но в коде работаем через модели:
-# get_investigator() -> InvestigatorState, save_investigator(модель).
-# model_dump() вызывается только на границе (сохранение в Game.state).
-# Это устраняет разнобой форматов (состояния строкой vs dict) — см.
-# docs/backlog.md.
-
-
 def get_investigator(game: Game, player_id: int) -> "InvestigatorState | None":
     """Состояние сыщика как модель InvestigatorState (или None)."""
     raw = (game.state or {}).get("investigators", {}).get(str(player_id))
@@ -459,8 +405,13 @@ def load_game_state(game: Game) -> GameState:
 
 
 def save_game_state(game: Game, gs: GameState) -> None:
-    """Сохраняет модель GameState обратно в Game.state (единая точка записи)."""
-    game.state = gs.model_dump()
+    """Сохраняет модель GameState обратно в Game.state (единая точка записи).
+
+    Используется `mode="json"`: Game.state — JSON-поле, поэтому ключи
+    коллекций (player_id, коды колод) снова становятся строками, а
+    модели/энумы — простыми значениями.
+    """
+    game.state = gs.model_dump(mode="json")
 
 
 def investigator_count(game: Game) -> int:

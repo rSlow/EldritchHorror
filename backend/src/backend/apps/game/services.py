@@ -782,12 +782,12 @@ def _resume_effect_loss(
     game: Game, res: dict[str, Any], resume_data: dict[str, Any]
 ) -> dict[str, Any]:
     """Применяет остаток потери (вне боя) к цели после ответа на реакцию."""
-    from apps.game.state import get_investigator_state
+    from apps.game.state import get_investigator, save_investigator
 
     target_id = int(resume_data.get("target_player_id"))
     event = resume_data.get("event")
     remaining = int(res["remaining"])
-    inv = get_investigator_state(game, target_id)
+    inv = get_investigator(game, target_id)
     if inv is None:
         raise LobbyError("Цель потери не найдена в партии")
 
@@ -800,18 +800,14 @@ def _resume_effect_loss(
     }
     if remaining > 0:
         if event == "health_lost":
-            inv["health"] = max(0, inv["health"] - remaining)
+            inv.health = max(0, inv.health - remaining)
         elif event == "sanity_lost":
-            inv["sanity"] = max(0, inv["sanity"] - remaining)
-    if inv["health"] <= 0 or inv["sanity"] <= 0:
-        inv["defeated"] = True
+            inv.sanity = max(0, inv.sanity - remaining)
+    if inv.health <= 0 or inv.sanity <= 0:
+        inv.defeated = True
         result["defeated"] = True
 
-    state = dict(game.state or {})
-    investigators = dict(state.get("investigators", {}))
-    investigators[str(target_id)] = inv
-    state["investigators"] = investigators
-    game.state = state
+    save_investigator(game, target_id, inv)
     return result
 
 

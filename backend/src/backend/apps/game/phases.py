@@ -227,15 +227,18 @@ def _reset_round_flags(game: Game) -> None:
     - local_paths_used (у сыщиков) — перемещение по местному пути;
     - special_actions_used (глобально) — особые действия компонентов
       (ограничение «раз в раунд на компонент», а не на сыщика).
+
+    Работает через модели (`GameState`/`InvestigatorState`), а не через
+    сырой dict state — чтобы не было рассинхрона форматов.
     """
-    state = dict(game.state or {})
-    investigators = state.get("investigators", {})
-    for inv in investigators.values():
-        inv["local_actions_used"] = []
-        inv["local_paths_used"] = False
-    state["investigators"] = investigators
-    state["special_actions_used"] = []
-    game.state = state
+    from apps.game.state import load_game_state, save_game_state
+
+    state = load_game_state(game)
+    for inv in state.investigators.values():
+        inv.local_actions_used = []
+        inv.local_paths_used = False
+    state.special_actions_used = []
+    save_game_state(game, state)
 
 
 def next_round(game: Game) -> dict[str, Any]:

@@ -24,6 +24,44 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 SKILL_NAMES = ("Знания", "Общение", "Внимание", "Сила", "Воля")
 
 
+class EncounterDeck(str, Enum):
+    """Колоды контактов: код колоды (как в world.json/state) + тип карт.
+
+    Наследуемся от str, чтобы значение (value) оставалось строкой —
+    совместимо с world.json и JSON-полем state. card_type — тип карт
+    (Card.card_type), из которых собирается колода.
+    """
+
+    # Базовые колоды локаций (из world.json)
+    GENERAL = ("general", "Общий контакт")
+    AMERICA = ("america", "Контакт в Америке")
+    EUROPE = ("europe", "Контакт в Европе")
+    ASIA = ("asia", "Контакт в Азии и Австралии")
+    EGYPT = ("egypt", "Контакт в Египте")
+    AFRICA = ("africa", "Контакт в Африке")
+    DREAMLAND = ("dreamland", "Контакт в Мире грёз")
+    DREAMQUEST = ("dreamquest", "Сновидческий контакт")
+    MOUNTAINS = ("mountains", "Контакт в горах")
+    OUTPOST = ("outpost", "Контакт в Мискатоникской экспедиции")
+    ANTARCTICA = ("antarctica", "Поисковый контакт в Антарктиде")
+    EXPEDITION = ("expedition", "Экспедиционный контакт")
+    # Динамические колоды (добавляются по состоянию поля)
+    OTHERWORLD = ("otherworld", "Контакт в Ином мире")
+    SPECIAL = ("special", "Особый контакт")
+    RUINS = ("ruins", "Контакт в таинственных руинах")
+    SEARCH = ("search", "Поисковый контакт")
+
+    def __new__(cls, code: str, card_type: str):
+        obj = str.__new__(cls, code)
+        obj._value_ = code
+        obj.card_type = card_type
+        return obj
+
+    @property
+    def code(self) -> str:
+        return self.value
+
+
 class ConditionCode(str, Enum):
     """Код типа состояния (meta.code в данных карт).
 
@@ -403,8 +441,8 @@ class GameState(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    # Сыщики и поле
-    investigators: dict[str, InvestigatorState] = Field(default_factory=dict)
+    # Сыщики и поле (ключ — player_id; JSON пишет ключи строками)
+    investigators: dict[int, InvestigatorState] = Field(default_factory=dict)
     monsters: list[Monster] = Field(default_factory=list)
     gates: list[Gate] = Field(default_factory=list)
     clues_on_board: list[ClueOnBoard] = Field(default_factory=list)
@@ -427,7 +465,7 @@ class GameState(BaseModel):
     mythos_index: int = 0
     monster_deck: Deck = Field(default_factory=Deck)
     condition_deck: Deck = Field(default_factory=Deck)
-    encounter_decks: dict[str, Deck] = Field(default_factory=dict)
+    encounter_decks: dict[EncounterDeck, Deck] = Field(default_factory=dict)
 
     # Мир и экспедиция
     world: dict[str, dict[str, Any]] = Field(default_factory=dict)

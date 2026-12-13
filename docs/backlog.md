@@ -156,7 +156,9 @@ dict и копирует модель (изоляция мутаций, как �
 - Сделано следом (13.12.2026): `pending_choice`/`pending_reaction` →
   `state_models.PendingChoice` + `reactions.ReactionOption`; payload
   действий → модели (`actions.py` + дискриминированный union `ActionIn`
-  в API). Осталось: `choice` и `result`-словари, а главное — DSL
+  в API); коллекции state — типизированные ключи
+  (`dict[int, InvestigatorState]`, `dict[EncounterDeck, Deck]`).
+  Осталось: `choice` и `result`-словари, а главное — DSL
   эффектов (см. раздел ниже).
 
 ## Рефакторинг: строковые «магические» значения → Enum

@@ -29,6 +29,16 @@
 - **Местное действие**: свойство ЛОКАЦИИ (не сыщика); любой сыщик в
   локации может выполнить; раз в раунд на сыщика (inv["local_actions_used"],
   сброс в next_round).
+- **Данные — в pydantic-моделях.** Список моделей — ок
+  (`list[AssetItem]`). «Словарь с моделями» — не ок: нужно понять, что
+  это за сущность, и описать её моделью (например, `CardEffect` с
+  полями `front`/`back` вместо `{"front": ..., "back": ...}`;
+  `resume`/`cost` — отдельные модели, а не `dict`).
+  **Исключение:** `dict` как *индекс для поиска по ключу* (hash-lookup)
+  — ок; ключи типизировать (`dict[int, InvestigatorState]`,
+  `dict[EncounterDeck, Deck]`). JSON-формат `Game.state` не меняется.
+- **Докстринги** у новых функций/моделей — на русском (назначение,
+  параметры, возврат), это хорошая практика проекта.
 
 ## Правила игры (ключевые, влияют на код)
 
@@ -309,6 +319,16 @@
   выводится из энума; `effect_hooks`/`actions`/`combat`/`encounters`/
   `mythos`/`reactions` передают константы вместо строк.
   `test_effects.EffectTriggerEnumTests` (+5). Всего **297 тестов**.
+
+- Готово (типизированные коллекции state): `GameState.investigators` →
+  `dict[int, InvestigatorState]`, `encounter_decks` →
+  `dict[EncounterDeck, Deck]` (enum `EncounterDeck` перенесён в
+  `state_models.py`). JSON-формат state не изменился: `save_game_state`
+  пишет `model_dump(mode="json")` (ключи снова строки). Убраны сырые
+  dict-пути: `phases._reset_round_flags` и
+  `services._resume_effect_loss` работают через модели;
+  `get_investigator_state` (сырой dict) удалён. `test_state_models.py`
+  (+3). Всего **321 тест**.
 
 - Готово (payload действий): payload — pydantic-модели в `actions.py`
   (`ActionPayload` с `extra="forbid"`; `RestPayload`/`AcquirePayload`/
