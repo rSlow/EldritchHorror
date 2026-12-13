@@ -692,13 +692,16 @@ class ReckoningMarkupTests(MythosTestBase):
     def test_3626_night_gaunt_asks_adjacent_location(self):
         card = self.make_card("Ночной призрак", "Монстр", self._load_effect(3626))
         self._monster(card, location="arkham")
+        # Два соседних варианта на поле → игрок выбирает
+        self.state()["world"]["space-5"] = {
+            "id": "space-5", "name": "Клетка 5", "type": "city"}
+        self.game.save(update_fields=["state"])
         self._resolve_rec()
         pending = reactions.get_pending(self.game)
         self.assertIsNotNone(pending)
         self.assertEqual(pending.kind, "location")
         self.assertEqual(pending.player_id, self.player.id)
-        # Соседи Аркхэма из world теста: только Лондон
-        self.assertEqual(pending.options, ["london"])
+        self.assertEqual(pending.options, ["london", "space-5"])
 
         reactions.resolve(
             self.game, self.player.id, pending.id, apply=True,
@@ -708,6 +711,17 @@ class ReckoningMarkupTests(MythosTestBase):
         self.assertTrue(inv["delayed"])
         self.assertEqual(self.state()["monsters"][0]["location_id"], "london")
         self.assertIsNone(reactions.get_pending(self.game))
+
+    def test_3626_single_adjacent_applied_without_question(self):
+        card = self.make_card("Ночной призрак", "Монстр", self._load_effect(3626))
+        self._monster(card, location="arkham")
+        self._resolve_rec()
+        # В мире теста у Аркхэма один сосед — спрашивать не о чем
+        self.assertIsNone(reactions.get_pending(self.game))
+        inv = self.state()["investigators"][str(self.player.id)]
+        self.assertEqual(inv["location_id"], "london")
+        self.assertTrue(inv["delayed"])
+        self.assertEqual(self.state()["monsters"][0]["location_id"], "london")
 
     def test_3626_night_gaunt_moves_monster_toward_investigator(self):
         card = self.make_card("Ночной призрак", "Монстр", self._load_effect(3626))

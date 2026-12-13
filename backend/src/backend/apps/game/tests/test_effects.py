@@ -284,13 +284,13 @@ class DoomClueTests(EffectsTestBase):
         effects.apply_effect(self.game, disc, {"player_id": 1})
         self.assertEqual(len(self.game.state["clues_on_board"]), 0)
 
-    def test_place_clue_one_per_location(self):
-        # В локации не может быть больше одной улики (жетоны уникальны)
+    def test_place_clue_can_stack_in_location(self):
+        # По справочнику при выкладывании в конкретную локацию лицо
+        # жетона игнорируется — две улики в одной локации допустимы
         place = {"steps": [
             {"op": "place_clue", "location": "arkham", "count": 2}]}
         effects.apply_effect(self.game, place, {"player_id": 1})
-        effects.apply_effect(self.game, place, {"player_id": 1})
-        self.assertEqual(len(self.game.state["clues_on_board"]), 1)
+        self.assertEqual(len(self.game.state["clues_on_board"]), 2)
 
 
 class TakeClueTests(EffectsTestBase):
@@ -325,6 +325,104 @@ class TakeClueTests(EffectsTestBase):
         self.assertTrue(res["log"][0].taken)
         self.assertEqual(self.game.state["clues_on_board"], [])
         self.assertEqual(len(self.inv(2)["inventory"]["clues"]), 3)
+
+
+class MoveClueTests(EffectsTestBase):
+    """op=move_clue — перемещение улики с поля (в т.ч. в занятую локацию)."""
+
+    def _place(self, location, count=1):
+        for _ in range(count):
+            self.game.state["clues_on_board"].append(
+                {"location_id": location})
+        self.game.save(update_fields=["state"])
+
+    def test_moves_clue(self):
+        self._place("arkham")
+        eff = {"steps": [
+            {"op": "move_clue", "from": "arkham", "to": "london"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertTrue(res["log"][0].moved)
+        self.assertEqual(
+            self.game.state["clues_on_board"],
+            [{"location_id": "london"}])
+
+    def test_moves_into_occupied_location(self):
+        # По справочнику в целевой локации может оказаться две улики
+        self._place("arkham")
+        self._place("london")
+        eff = {"steps": [
+            {"op": "move_clue", "from": "arkham", "to": "london"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        locations = sorted(
+            c["location_id"] for c in self.game.state["clues_on_board"])
+        self.assertEqual(locations, ["london", "london"])
+
+    def test_no_clue_is_noop(self):
+        eff = {"steps": [
+            {"op": "move_clue", "from": "arkham", "to": "london"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertFalse(res["log"][0].moved)
+        self.assertEqual(self.game.state["clues_on_board"], [])
+
+
+class NearestTypeTests(EffectsTestBase):
+    """nearest_location по типу локации (city/wild/sea) и равенство."""
+
+    def setUp(self):
+        super().setUp()
+        self._set_world()
+
+    def _set_world(self):
+        self.game.state["world"] = {
+            "arkham": {"id": "arkham", "name": "Аркхэм", "type": "city"},
+            "london": {"id": "london", "name": "Лондон", "type": "city"},
+            "space-5": {"id": "space-5", "name": "Клетка 5", "type": "city"},
+            "space-8": {"id": "space-8", "name": "Клетка 8", "type": "sea"},
+            "space-9": {"id": "space-9", "name": "Клетка 9", "type": "wild"},
+            "space-13": {"id": "space-13", "name": "Клетка 13", "type": "sea"},
+        }
+        self.game.save(update_fields=["state"])
+
+    def test_nearest_sea(self):
+        eff = {"steps": [{
+            "op": "nearest_location", "target_kind": "sea",
+            "from": "arkham", "store_as": "loc",
+        }]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0].location, "space-8")
+
+    def test_nearest_wild(self):
+        eff = {"steps": [{
+            "op": "nearest_location", "target_kind": "wild",
+            "from": "arkham", "store_as": "loc",
+        }]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0].location, "space-9")
+
+    def test_ties_stored_for_player_choice(self):
+        # Делаем Клетку 9 тоже морем — два моря на равном расстоянии
+        world = self.game.state["world"]
+        world["space-9"]["type"] = "sea"
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [
+            {"op": "nearest_location", "target_kind": "sea",
+             "from": "arkham", "store_ties_as": "opts"},
+            {"op": "choose_location", "locations": "$ctx.opts",
+             "steps": []},
+        ]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.options, ["space-8", "space-9"])
+
+    def test_off_board_locations_are_not_candidates(self):
+        del self.game.state["world"]["space-8"]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{
+            "op": "nearest_location", "target_kind": "sea",
+            "from": "arkham", "store_as": "loc",
+        }]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0].location, "space-13")
 
 
 class ForEachTests(EffectsTestBase):
@@ -1092,6 +1190,28 @@ class ChooseLocationTests(EffectsTestBase):
         self.assertIsNone(reactions.get_pending(self.game))
         self.assertIsNotNone(res["log"][0].skipped)
 
+    def test_single_option_applies_immediately(self):
+        eff = {"steps": [
+            {"op": "choose_location", "locations": ["london"],
+             "steps": [{"op": "move", "target": "self",
+                        "to_location": "$choice.location"}]},
+        ]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(self.inv(1)["location_id"], "london")
+        self.assertEqual(res["log"][0].chosen, "london")
+        self.assertTrue(res["log"][0].log)
+
+    def test_locations_from_ctx_reference(self):
+        eff = {"steps": [
+            {"op": "choose_location", "locations": "$ctx.opts"},
+        ]}
+        effects.apply_effect(
+            self.game, eff,
+            {"player_id": 1, "opts": ["arkham", "london"]})
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.options, ["arkham", "london"])
+
 
 class RollDieBoundTests(EffectsTestBase):
     """op=roll_die с вычисляемыми границами half_investigators/investigators."""
@@ -1304,6 +1424,16 @@ class ContactMarkupTests(EffectsTestBase):
         self.game.state["clues_on_board"].append({"location_id": location})
         self.game.save(update_fields=["state"])
 
+    def _set_world(self):
+        """Мини-карта мира для «ближайшего моря/глуши» в тестах."""
+        self.game.state["world"] = {
+            "arkham": {"id": "arkham", "name": "Аркхэм", "type": "city"},
+            "london": {"id": "london", "name": "Лондон", "type": "city"},
+            "space-8": {"id": "space-8", "name": "Клетка 8", "type": "sea"},
+            "space-9": {"id": "space-9", "name": "Клетка 9", "type": "wild"},
+        }
+        self.game.save(update_fields=["state"])
+
     def _run(self, ext_id, zone, rng_value=6, location="arkham"):
         eff = self._load(ext_id)
         return effects.apply_effect(
@@ -1366,3 +1496,33 @@ class ContactMarkupTests(EffectsTestBase):
             _io.open("data/effects/core.json", encoding="utf-8"))
         bad = {k: effects.validate_effect(v) for k, v in data.items()}
         self.assertEqual({k: v for k, v in bad.items() if v}, {})
+
+    def test_2020_wild_fail_moves_clue_to_nearest_sea(self):
+        self._set_world()
+        self._place_clue("arkham")
+        self._run(2020, "Глушь", rng_value=1)
+        self.assertEqual(
+            self.game.state["clues_on_board"],
+            [{"location_id": "space-8"}])
+        self.assertIsNone(reactions.get_pending(self.game))
+
+    def test_2029_sea_fail_moves_clue_to_nearest_wild(self):
+        self._set_world()
+        self._place_clue("arkham")
+        self._run(2029, "Море", rng_value=1)
+        self.assertEqual(
+            self.game.state["clues_on_board"],
+            [{"location_id": "space-9"}])
+
+    def test_2029_wild_fail_ambushes_dark_young(self):
+        self._card(3605, "Тёмная молодь")
+        self._run(2029, "Глушь", rng_value=1)
+        monster = self.game.state["monsters"][0]
+        self.assertEqual(monster["name"], "Тёмная молодь")
+        self.assertEqual(reactions.get_pending(self.game).kind, "combat")
+
+    def test_2020_city_success_takes_clue(self):
+        self._place_clue("arkham")
+        self._run(2020, "Город", rng_value=6)
+        self.assertEqual(self.game.state["clues_on_board"], [])
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)

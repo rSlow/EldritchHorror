@@ -294,13 +294,19 @@ class AmbushLog(LogEntryBase):
 
 
 class ChooseLocationLog(LogEntryBase):
-    """op=choose_location: постановка выбора локации игроком."""
+    """op=choose_location: выбор локации игроком.
+
+    `pending=True` — вопрос задан; `chosen` — локация, если вариант был
+    единственным и шаги применились сразу; `log` — лог этих шагов.
+    """
 
     op: Literal["choose_location"] = "choose_location"
     options: list[str] = Field(default_factory=list)
     pending: bool = False
     pending_id: str | None = None
+    chosen: str | None = None
     skipped: str | None = None
+    log: list["EffectLogEntry"] = Field(default_factory=list)
 
 
 class ModifyDoomLog(LogEntryBase):
@@ -333,6 +339,15 @@ class TakeClueLog(LogEntryBase):
     player_id: int
     location: str = ""
     taken: bool = False
+
+
+class MoveClueLog(LogEntryBase):
+    """op=move_clue: перемещение улики с поля."""
+
+    op: Literal["move_clue"] = "move_clue"
+    from_location: str = Field(default="", alias="from")
+    to_location: str = Field(default="", alias="to")
+    moved: bool = False
 
 
 class ForEachInvestigatorLog(LogEntryBase):
@@ -423,6 +438,7 @@ LOG_MODELS = (
     PlaceClueLog,
     DiscardClueLog,
     TakeClueLog,
+    MoveClueLog,
     ForEachInvestigatorLog,
     DiscardSelfLog,
     FlipSelfLog,
@@ -442,6 +458,7 @@ for _model in (
     IfLog,
     FlipSelfLog,
     RollDieLog,
+    ChooseLocationLog,
 ):
     _model.model_rebuild()
 

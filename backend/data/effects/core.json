@@ -945,5 +945,204 @@
         ]
       }
     ]
+  },
+  "2020": {
+    "trigger": "on_encounter",
+    "steps": [
+      {
+        "op": "if",
+        "condition": {
+          "type": "ctx_equals",
+          "field": "zone",
+          "value": "Город"
+        },
+        "then": [
+          {
+            "op": "check",
+            "skill": "Знания",
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              }
+            ],
+            "else": [
+              {
+                "op": "ambush",
+                "card_external_id": 3606
+              }
+            ]
+          }
+        ],
+        "else": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "ctx_equals",
+              "field": "zone",
+              "value": "Глушь"
+            },
+            "then": [
+              {
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "nearest_location",
+                    "target_kind": "sea",
+                    "from": "$ctx.location",
+                    "store_as": "target_location",
+                    "store_ties_as": "target_options"
+                  },
+                  {
+                    "op": "choose_location",
+                    "locations": "$ctx.target_options",
+                    "prompt": "Выберите ближайшее море",
+                    "steps": [
+                      {
+                        "op": "move_clue",
+                        "from": "$ctx.location",
+                        "to": "$choice.location"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "else": [
+              {
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "gain_condition",
+                    "target": "self",
+                    "code": "imprisonment"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "2029": {
+    "trigger": "on_encounter",
+    "steps": [
+      {
+        "op": "if",
+        "condition": {
+          "type": "ctx_equals",
+          "field": "zone",
+          "value": "Город"
+        },
+        "then": [
+          {
+            "op": "check",
+            "skill": "Внимание",
+            "modifier": -1,
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              },
+              {
+                "op": "gain",
+                "target": "self",
+                "clues": 1
+              }
+            ],
+            "else": [
+              {
+                "op": "gain_condition",
+                "target": "self",
+                "code": "internal_injury"
+              }
+            ]
+          }
+        ],
+        "else": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "ctx_equals",
+              "field": "zone",
+              "value": "Глушь"
+            },
+            "then": [
+              {
+                "op": "check",
+                "skill": "Внимание",
+                "modifier": -1,
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  },
+                  {
+                    "op": "gain",
+                    "target": "self",
+                    "clues": 1
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "ambush",
+                    "card_external_id": 3605
+                  }
+                ]
+              }
+            ],
+            "else": [
+              {
+                "op": "check",
+                "skill": "Сила",
+                "modifier": -1,
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "nearest_location",
+                    "target_kind": "wild",
+                    "from": "$ctx.location",
+                    "store_as": "target_location",
+                    "store_ties_as": "target_options"
+                  },
+                  {
+                    "op": "choose_location",
+                    "locations": "$ctx.target_options",
+                    "prompt": "Выберите ближайшую глушь",
+                    "steps": [
+                      {
+                        "op": "move_clue",
+                        "from": "$ctx.location",
+                        "to": "$choice.location"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
   }
 }

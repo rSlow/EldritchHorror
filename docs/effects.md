@@ -283,8 +283,12 @@
 ```
 
 - Варианты — соседние локации от `from` (по карте мира) или явный
-  список `locations`.
-- Ставит `pending_choice(kind="location")`; ответ —
+  список `locations` (можно ссылку `$ctx.x` на список, напр. из
+  `nearest_location` с `store_ties_as`).
+- Если вариант ровно один — вопрос не задаётся, шаги применяются сразу
+  (по правилу «Ближайший» игрок выбирает только при равенстве; в логе
+  `chosen` и вложенный `log`). Иначе ставится
+  `pending_choice(kind="location")`; ответ —
   `POST /games/{code}/reaction` с `location`.
 - Ссылки `$ctx.*` в отложенных `steps` заменяются значениями **в момент
   постановки** выбора (`effects.bind_ctx`), `$choice.location` —
@@ -327,6 +331,20 @@
   дополнительно `{"op": "gain", "target": "self", "clues": 1}`.
 - «Ми-го/Культист нападает из засады!» — `ambush` с `card_external_id`
   монстра (без карты — вслепую из колоды обычных монстров).
+- «Переместите эту улику в ближайшее море/глушь»:
+
+  ```jsonc
+  {"op": "nearest_location", "target_kind": "sea",
+   "from": "$ctx.location", "store_ties_as": "options"},
+  {"op": "choose_location", "locations": "$ctx.options",
+   "prompt": "Выберите ближайшее море",
+   "steps": [{"op": "move_clue", "from": "$ctx.location",
+              "to": "$choice.location"}]}
+  ```
+
+  Один ближайший вариант — без вопроса; несколько равноудалённых —
+  выбирает игрок (правило «Ближайший»). Перемещение в занятую локацию
+  допустимо (по справочнику).
 - Опечатка в `skill`/`code` состояния — ошибка валидации (enum
   `Skill`/`ConditionCode`), а не молчаливая проверка в 1 кубик.
 
@@ -418,14 +436,15 @@ class EffectContext(BaseModel):
 | `heal_monster`    | `token_id?`, `amount?`, `full?`             | Восстановить здоровье монстра (снять раны; `full` — полностью) |
 | `move_monster`    | `token_id?`, `to_location`                  | Переместить монстра                 |
 | `move_toward`     | `target_kind`, `player_id?`/`token_id?`, `toward_player_id?`/`toward_token_id?`/`toward_location?`, `distance?` | Двинуть сыщика/монстра на N локаций к цели по кратчайшему пути (BFS) |
-| `nearest_location`| `target_kind`, `from?`, `exclude?`, `store_as?`, `store_player_as?` | Ближайшая локация с объектом (BFS): investigator/monster/clue/gate/expedition; результат в поле `ctx` с именем `store_as`; `store_player_as` — id сыщика из найденной локации (наименьший player_id) |
+| `nearest_location`| `target_kind`, `from?`, `exclude?`, `store_as?`, `store_player_as?`, `store_ties_as?` | Ближайшая локация: объект (investigator/monster/clue/gate/expedition) или тип (city/wild/sea); BFS по путям, расстояние — число путей; `store_ties_as` — все равноудалённые ближайшие (при равенстве выбирает игрок) |
 | `open_gate`       | `location?`, `symbol?`, `random_location?`  | Открыть врата (с монстром); `random_location` — в случайной локации без врат |
 | `start_combat`    | `token_id?`, `player_id?`                   | Немедленный бой (pending kind=combat) |
 | `ambush`          | `card_external_id?`/`card_id?`, `name?`, `player_id?` | Монстр нападает из засады: бой сразу, монстр сбрасывается после контакта |
 | `modify_doom`     | `amount`                                    | Сдвинуть безысходность              |
-| `place_clue`      | `location`, `count?`                        | Выложить улику на поле (не более одной в локации) |
+| `place_clue`      | `location`, `count?`                        | Выложить улику на поле (в конкретную локацию; лицо жетона игнорируется, возможны несколько) |
 | `discard_clue`    | `location?`                                 | Сбросить улику с поля               |
 | `take_clue`       | `target`, `location?`                       | Взять улику с поля в локации (в инвентарь сыщика); нет улики — `taken=False` |
+| `move_clue`       | `from?`, `to`                               | Переместить улику с поля (в занятую локацию можно — по справочнику) |
 
 **Засада (`ambush`).** По правилу «Засада» нападающий монстр НЕ
 выкладывается на поле обычным образом: его `on_spawn` не разыгрывается,

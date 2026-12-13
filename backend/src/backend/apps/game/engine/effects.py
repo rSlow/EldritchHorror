@@ -80,6 +80,7 @@ OPS = (
     "place_clue",
     "discard_clue",
     "take_clue",
+    "move_clue",
     "for_each_investigator",
     "discard_self",
     "flip_self",
@@ -943,22 +944,24 @@ def _op_nearest_location(
     """
     from apps.game.engine import paths
 
+    state = _state(game)
     kind = step.target_kind
-    if kind not in ("investigator", "monster", "clue", "gate", "expedition"):
+    if kind not in (
+        "investigator", "monster", "clue", "gate", "expedition",
+        "city", "wild", "sea",
+    ):
         raise EffectError(f"Неизвестный target_kind: {kind}")
     start = resolve_location_id(
-        _state(game).world, _resolve(step.from_location, ctx) or ctx.location
-    )
+        state.world, _resolve(step.from_location, ctx) or ctx.location)
     exclude = resolve_location_id(
-        _state(game).world, _resolve(step.exclude, ctx) or ""
-    )
-    store_as = step.store_as
+        state.world, _resolve(step.exclude, ctx) or "")
+    world = state.world
+    on_board = set(world)
 
-    state = _state(game)
-
-    def _has_object(loc: str) -> bool:
+    def _matches(loc: str) -> bool:
         if kind == "investigator":
-            return any(inv.location_id == loc for inv in state.investigators.values())
+            return any(
+                inv.location_id == loc for inv in state.investigators.values())
         if kind == "monster":
             return any(m.location_id == loc for m in state.monsters)
         if kind == "clue":
@@ -968,25 +971,42 @@ def _op_nearest_location(
         if kind == "expedition":
             exp = state.expedition
             return exp is not None and exp.location_id == loc
-        return False
+        # Тип локации: city / wild / sea (по карте мира)
+        place = world.get(loc)
+        return place is not None and place.type == kind
 
-    # BFS от стартовой локации
+    # Расстояние — число путей по кратчайшему маршруту (правило
+    # «Ближайший»). Промежуточные локации — только на текущем поле:
+    # через выключенные дополнения не ходим. Все равноудалённые
+    # ближайшие сохраняются в `store_ties_as` (при равенстве выбирает
+    # игрок); самой близкой может быть и стартовая локация.
     found = None
+    ties: list[str] = []
     if start:
-        visited = {start}
+        distances = {start: 0}
         queue = [start]
         while queue:
             loc = queue.pop(0)
-            if loc != exclude and _has_object(loc):
-                found = loc
-                break
             for edge in paths.neighbors(loc):
                 nxt = edge["to"]
-                if nxt not in visited:
-                    visited.add(nxt)
-                    queue.append(nxt)
+                if nxt in distances:
+                    continue
+                if on_board and nxt not in on_board:
+                    continue
+                distances[nxt] = distances[loc] + 1
+                queue.append(nxt)
+        candidates = [
+            loc for loc in distances if loc != exclude and _matches(loc)
+        ]
+        if candidates:
+            best = min(distances[loc] for loc in candidates)
+            ties = sorted(
+                loc for loc in candidates if distances[loc] == best)
+            found = ties[0]
 
-    setattr(ctx, store_as, found)
+    setattr(ctx, step.store_as, found)
+    if step.store_ties_as:
+        setattr(ctx, step.store_ties_as, list(ties))
     victim: int | None = None
     if step.store_player_as:
         if found and kind == "investigator":
@@ -1290,8 +1310,11 @@ def _op_choose_location(
 ):
     """Игрок выбирает локацию; шаги применяются после ответа.
 
-    Варианты: явный список `locations` или соседние локации от `from`
-    (по умолчанию ctx.location), отфильтрованные по карте мира. Ставит
+    Варианты: явный список `locations` (можно ссылку `$ctx.x` на список),
+    иначе соседние локации от `from` (по умолчанию ctx.location);
+    отфильтрованы по карте мира. Если вариант ОДИН — вопрос не задаётся,
+    шаги применяются сразу (по правилу «Ближайший» выбор нужен только
+    при равенстве расстояний). Иначе ставится
     `pending_choice(kind="location")`; ответ — `/reaction` с `location`.
 
     Ссылки `$ctx.*` в отложенных шагах заменяются значениями СЕЙЧАС
@@ -1307,9 +1330,12 @@ def _op_choose_location(
     state = _state(game)
     base = resolve_location_id(
         state.world, _resolve(step.from_location, ctx) or ctx.location)
-    if step.locations:
+    raw_locations = step.locations
+    if isinstance(raw_locations, str):
+        raw_locations = _resolve(raw_locations, ctx) or []
+    if raw_locations:
         options = [
-            resolve_location_id(state.world, loc) for loc in step.locations
+            resolve_location_id(state.world, loc) for loc in raw_locations
         ]
     elif step.adjacent and base:
         options = [edge["to"] for edge in paths.neighbors(base)]
@@ -1331,13 +1357,23 @@ def _op_choose_location(
 
     if not options:
         return log_models.ChooseLocationLog(skipped="нет вариантов")
+
+    steps = [bind_ctx(s.model_dump(), ctx) for s in step.steps]
+    if len(options) == 1:
+        # Единственный вариант — не спрашиваем игрока
+        local = EffectContext.from_any(ctx)
+        local.choice = Choice(location=options[0])
+        substeps = apply_steps(game, steps, local)
+        return log_models.ChooseLocationLog(
+            options=options, pending=False, chosen=options[0],
+            log=substeps)
+
     existing = reactions.get_pending(game)
     if existing is not None:
         return log_models.ChooseLocationLog(
             options=options, pending_id=existing.id,
             skipped="уже ждём ответа")
 
-    steps = [bind_ctx(s.model_dump(), ctx) for s in step.steps]
     pending = reactions.build_location_pending(
         game, player_id=pid, options=options, steps=steps,
         prompt=step.prompt, location=base or None,
@@ -1356,20 +1392,26 @@ def _op_modify_doom(game, step: effect_models.ModifyDoomStep, ctx: EffectContext
 
 
 def _op_place_clue(game, step: effect_models.PlaceClueStep, ctx: EffectContext):
-    """Выкладывает улику в локации (не более одной на локацию по правилам)."""
+    """Выкладывает улику(и) в локации.
+
+    По справочнику при выкладывании в конкретную локацию лицо жетона
+    игнорируется, поэтому в локации может оказаться несколько улик
+    (ограничение «одна на локацию» действует только для жетонов банка —
+    их лицо определяет локацию, и `mythos.place_clues` такие не дублирует).
+    """
     location = resolve_location_id(
         _state(game).world, _resolve(step.location, ctx) or ctx.location
     )
+    count = step.count or 1
     state = _state(game)
     clues = list(state.clues_on_board)
-    placed = 0
-    if location and not any(c.location_id == location for c in clues):
-        clues.append(ClueOnBoard(location_id=location))
-        placed = 1
+    if location:
+        for _ in range(count):
+            clues.append(ClueOnBoard(location_id=location))
     state.clues_on_board = clues
     _save_state(game, state)
     return log_models.PlaceClueLog(
-        location=location, count=placed)
+        location=location, count=count if location else 0)
 
 
 def _op_take_clue(game, step: effect_models.TakeClueStep, ctx: EffectContext):
@@ -1398,6 +1440,35 @@ def _op_take_clue(game, step: effect_models.TakeClueStep, ctx: EffectContext):
         _save_inv(game, pid, inv)
     return log_models.TakeClueLog(
         player_id=pid, location=location, taken=taken)
+
+
+def _op_move_clue(game, step: effect_models.MoveClueStep, ctx: EffectContext):
+    """Перемещает улику с поля из `from` в `to`.
+
+    По справочнику перемещение улики в занятую локацию не запрещено:
+    в целевой локации может оказаться больше одной улики. Если в
+    источнике улики нет — `moved=False` (не падаем).
+    """
+    state = _state(game)
+    src = resolve_location_id(
+        state.world, _resolve(step.from_location, ctx) or ctx.location)
+    dst = resolve_location_id(
+        state.world, _resolve(step.to_location, ctx))
+    if not src or not dst:
+        raise EffectError("Не указаны локации для перемещения улики")
+    clues = list(state.clues_on_board)
+    moved = False
+    for i, clue in enumerate(clues):
+        if clue.location_id == src:
+            clues.pop(i)
+            clues.append(ClueOnBoard(location_id=dst))
+            moved = True
+            break
+    if moved:
+        state.clues_on_board = clues
+        _save_state(game, state)
+    return log_models.MoveClueLog(
+        from_location=src, to_location=dst, moved=moved)
 
 
 def _op_discard_clue(game, step: effect_models.DiscardClueStep, ctx: EffectContext):
@@ -1636,6 +1707,7 @@ _HANDLERS = {
     "place_clue": _op_place_clue,
     "discard_clue": _op_discard_clue,
     "take_clue": _op_take_clue,
+    "move_clue": _op_move_clue,
     "for_each_investigator": _op_for_each_investigator,
     "discard_self": _op_discard_self,
     "flip_self": _op_flip_self,

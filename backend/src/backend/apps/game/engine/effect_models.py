@@ -461,21 +461,26 @@ class MoveMonsterStep(StepBase):
 
 
 class NearestLocationStep(StepBase):
-    """Ближайшая локация с объектом (op=nearest_location).
+    """Ближайшая локация с объектом или нужного типа (op=nearest_location).
 
-    `store_player_as` — для `target_kind="investigator"`: положить в
-    контекст id сыщика из найденной локации (если сыщиков несколько —
-    с наименьшим player_id, детерминированно).
+    `target_kind` — что ищем: `investigator`/`monster`/`clue`/`gate`/
+    `expedition` (объект на поле) или тип локации (`city`/`wild`/`sea`).
+    `store_player_as` — для `investigator`: положить в контекст id сыщика
+    из найденной локации (при нескольких — наименьший player_id).
+    `store_ties_as` — положить список ВСЕХ равноудалённых ближайших
+    локаций (по правилу «Ближайший»: при равенстве выбирает игрок).
     """
 
     op: Literal["nearest_location"] = "nearest_location"
     target_kind: Literal[
-        "investigator", "monster", "clue", "gate", "expedition"
+        "investigator", "monster", "clue", "gate", "expedition",
+        "city", "wild", "sea",
     ]
     from_location: str | None = Field(default=None, alias="from")
     exclude: str | None = None
     store_as: str = "nearest_location"
     store_player_as: str | None = None
+    store_ties_as: str | None = None
 
 
 class MoveTowardStep(StepBase):
@@ -514,17 +519,22 @@ class ChooseLocationStep(StepBase):
     Параметры:
         from?      — базовая локация (по умолчанию ctx.location);
         adjacent?  — варианты = соседние локации базовой (по умолчанию);
-        locations? — явный список вариантов (имена или id), приоритетнее;
+        locations? — явный список вариантов (имена/id) или ссылка
+                     `$ctx.x` на список (например, из `nearest_location`
+                     `store_ties_as`); приоритетнее `adjacent`;
         player_id? — кто выбирает (по умолчанию ctx.player_id, иначе
                      первый сыщик партии — напр. Расплата монстра);
         prompt?    — текст вопроса игроку;
         steps      — что применить с `$choice.location`.
+
+    Если вариант ровно один — вопрос не задаётся: шаги применяются сразу
+    (по правилу «Ближайший» игрок выбирает только при равенстве).
     """
 
     op: Literal["choose_location"] = "choose_location"
     from_location: str | None = Field(default=None, alias="from")
     adjacent: bool = True
-    locations: list[str] = Field(default_factory=list)
+    locations: list[str] | str = Field(default_factory=list)
     player_id: Ref | None = None
     prompt: str = ""
     steps: list["Step"] = Field(default_factory=list)
@@ -604,6 +614,20 @@ class TakeClueStep(TargetedStep):
 
     op: Literal["take_clue"] = "take_clue"
     location: str | None = None
+
+
+class MoveClueStep(StepBase):
+    """Переместить улику с поля в другую локацию (op=move_clue).
+
+    Источник — `from` (по умолчанию ctx.location), цель — `to`.
+    По справочнику перемещение улики в занятую локацию не запрещено,
+    поэтому в целевой локации может оказаться больше одной улики.
+    Если в источнике улики нет — шаг ничего не делает (`moved=False`).
+    """
+
+    op: Literal["move_clue"] = "move_clue"
+    from_location: str | None = Field(default=None, alias="from")
+    to_location: str | None = Field(default=None, alias="to")
 
 
 class ForEachInvestigatorStep(StepBase):
@@ -697,6 +721,7 @@ STEP_MODELS = (
     PlaceClueStep,
     DiscardClueStep,
     TakeClueStep,
+    MoveClueStep,
     ForEachInvestigatorStep,
     DiscardSelfStep,
     FlipSelfStep,
