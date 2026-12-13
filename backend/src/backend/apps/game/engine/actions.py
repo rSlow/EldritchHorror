@@ -506,7 +506,8 @@ def do_acquire(
         purchased.append(PurchasedItem(
             card_id=card.id, name=card.name, cost=price))
         inv.inventory.assets.append(
-            CardItem(card_id=card.id, name=card.name, side=0)
+            CardItem(card_id=card.id, name=card.name, side=0,
+                     subtype=card.subtype or "")
         )
         reserve.remove(card_id)
 

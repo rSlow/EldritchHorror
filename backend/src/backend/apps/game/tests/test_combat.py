@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import random
+from unittest import mock
 
 from django.test import TestCase
 
-from apps.game.engine import combat, reactions
+from apps.game.engine import combat, dice, reactions
 from apps.game import services
 from apps.game.models import Card, Game, Player
 from apps.users.models import User
@@ -268,6 +269,175 @@ class DefeatEffectsTests(CombatTestBase):
         payload = services.resolve_reaction(
             self.players[0].user, self.game, pending.id, apply=False)
         self.assertTrue(payload["resume"]["defeat_effects"]["applied"])
+
+
+class MitigationChoiceTests(CombatTestBase):
+    """3613 «Маньяк»: сбросить актива-союзника вместо потери здоровья.
+
+    Способность `on_damage_fail` ставит `optional` и приостанавливает бой
+    (`pending.resume` = CombatResume); согласие сбрасывает союзника и
+    снимает потерю, отказ — применяет её.
+    """
+
+    def _effect(self, ext_id):
+        import io as _io
+        import json as _json
+        data = _json.load(
+            _io.open("data/effects/core.json", encoding="utf-8"))
+        return data[str(ext_id)]
+
+    def _monster_card(self, ext_id, name):
+        return Card.objects.create(
+            external_id=ext_id, name=name, card_type="Монстр",
+            data={"meta": {"Стойкость": "5"}}, effect=self._effect(ext_id))
+
+    def _add_monster_with_card(self, token_id, card):
+        self.game.state["monsters"].append({
+            "token_id": token_id, "card_id": card.id, "name": card.name,
+            "location_id": "arkham", "toughness": 5, "current_health": 0,
+            "horror": None,
+            "damage": {"skill": "Сила", "modifier": 0, "amount": 3},
+            "epic": False, "abilities": [],
+        })
+
+    def _rng(self, value):
+        rng = random.Random()
+        rng.randint = lambda a, b: value
+        return rng
+
+    def _assets(self):
+        return self.inv(0)["inventory"]["assets"]
+
+    def _add_assets(self):
+        ally = Card.objects.create(
+            external_id=99201, name="Помощник", card_type="Актив",
+            subtype="Союзник — Персонаж", effect={})
+        weapon = Card.objects.create(
+            external_id=99202, name="Револьвер", card_type="Актив",
+            subtype="Вещь — Оружие", effect={})
+        self._assets().extend([
+            {"card_id": weapon.id, "name": weapon.name, "side": 0,
+             "subtype": weapon.subtype},
+            {"card_id": ally.id, "name": ally.name, "side": 0,
+             "subtype": ally.subtype},
+        ])
+        self.game.save(update_fields=["state"])
+        return ally, weapon
+
+    def _fight_fail(self):
+        card = self._monster_card(3613, "Маньяк")
+        self._add_monster_with_card(7, card)
+        return combat.fight_monster(
+            self.game, self.players[0].id, 7, rng=self._rng(1))
+
+    def test_choice_pauses_combat_without_loss(self):
+        self._add_assets()
+        res = self._fight_fail()
+        pending = res.pending_reaction
+        self.assertIsNotNone(pending)
+        self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.player_id, self.players[0].id)
+        self.assertEqual(pending.monster_token_id, 7)
+        self.assertEqual(pending.cost.subtype, "Союзник")
+        self.assertEqual(pending.resume.kind, "combat")
+        self.assertEqual(pending.resume.stage, "damage")
+        self.assertEqual(pending.resume.loss, 3)
+        # Потеря НЕ применена, раны монстру не нанесены (провал)
+        self.assertEqual(self.inv(0)["health"], 5)
+        self.assertEqual(self.game.state["monsters"][0]["current_health"], 0)
+
+    def test_accept_discards_ally_and_prevents_loss(self):
+        ally, weapon = self._add_assets()
+        res = self._fight_fail()
+        pending = res.pending_reaction
+        resolved = reactions.resolve(
+            self.game, self.players[0].id, pending.id, apply=True,
+            choice={"card_id": ally.id})
+        self.assertTrue(resolved.paid)
+        self.assertEqual(resolved.remaining, 0)
+        names = [a["name"] for a in self._assets()]
+        self.assertNotIn("Помощник", names)
+        self.assertIn("Револьвер", names)
+        resumed = combat.resume_after_reaction(
+            self.game, self.players[0].id,
+            remaining_loss=resolved.remaining, resume=resolved.pending.resume)
+        self.assertEqual(self.inv(0)["health"], 5)
+        self.assertEqual(resumed.health_lost, 0)
+        self.assertIsNone(reactions.get_pending(self.game))
+
+    def test_decline_applies_loss(self):
+        self._add_assets()
+        res = self._fight_fail()
+        pending = res.pending_reaction
+        resolved = reactions.resolve(
+            self.game, self.players[0].id, pending.id, apply=False)
+        self.assertEqual(resolved.remaining, 3)
+        combat.resume_after_reaction(
+            self.game, self.players[0].id,
+            remaining_loss=resolved.remaining, resume=resolved.pending.resume)
+        self.assertEqual(self.inv(0)["health"], 2)
+
+    def test_without_ally_no_choice_and_loss_applies(self):
+        card = Card.objects.create(
+            external_id=99202, name="Револьвер", card_type="Актив",
+            subtype="Вещь — Оружие", effect={})
+        self._assets().append(
+            {"card_id": card.id, "name": card.name, "side": 0,
+             "subtype": card.subtype})
+        self.game.save(update_fields=["state"])
+        res = self._fight_fail()
+        self.assertIsNone(res.pending_reaction)
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(self.inv(0)["health"], 2)
+
+    def test_ambush_aftermath_survives_choice_pause(self):
+        self._add_assets()
+        card = self._monster_card(3613, "Маньяк")
+        self._add_monster_with_card(7, card)
+        reactions.build_combat_pending(
+            self.game, player_id=self.players[0].id, monster_token_id=7,
+            victory_steps=[{"op": "restore", "sanity": 1}],
+            otherwise_steps=[{"op": "lose", "health": 1}])
+        res = combat.fight_monster(
+            self.game, self.players[0].id, 7, rng=self._rng(1))
+        pending = res.pending_reaction
+        self.assertEqual(pending.kind, "optional")
+        self.assertTrue(pending.victory_steps)
+        self.assertTrue(pending.otherwise_steps)
+        resolved = reactions.resolve(
+            self.game, self.players[0].id, pending.id, apply=False)
+        resumed = combat.resume_after_reaction(
+            self.game, self.players[0].id,
+            remaining_loss=resolved.remaining, resume=resolved.pending.resume)
+        aftermath = combat.apply_combat_aftermath(
+            self.game, resolved.pending,
+            monster_defeated=resumed.monster_defeated)
+        self.assertTrue(aftermath.applied)
+        self.assertEqual(self.inv(0)["health"], 1)
+
+    def test_service_resume_after_accept(self):
+        self._add_assets()
+        ally = self._assets()[-1]
+        self.game.status = Game.Status.IN_PROGRESS
+        self.game.save(update_fields=["status"])
+        card = self._monster_card(3613, "Маньяк")
+        self._add_monster_with_card(7, card)
+        self.game.save(update_fields=["state"])
+        # Сервис не принимает rng — подавляем бросок, чтобы провал был
+        # детерминированным (успех не включил бы on_damage_fail).
+        fail = dice.CheckResult(
+            skill="Сила", dice_count=3, rolls=[1, 1, 1], successes=0)
+        with mock.patch(
+                "apps.game.engine.combat.roll_check", return_value=fail):
+            services.fight(self.players[0].user, self.game, 7)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        payload = services.resolve_reaction(
+            self.players[0].user, self.game, pending.id, apply=True,
+            choice={"card_id": ally["card_id"]})
+        self.assertEqual(payload["resume"]["health_lost"], 0)
+        self.assertEqual(self.inv(0)["health"], 5)
+        self.assertIsNone(reactions.get_pending(self.game))
 
 
 class OrderTests(CombatTestBase):

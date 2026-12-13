@@ -799,11 +799,14 @@ def resolve_reaction(
                 resume=resume)
         except combat.CombatError as e:
             raise LobbyError(str(e))
-        # Боевой контакт завершён: применяем «если победили / иначе»
-        aftermath = combat.apply_combat_aftermath(
-            game, pending,
-            monster_defeated=bool(
-                getattr(resume_result, "monster_defeated", False)))
+        # Боевой контакт завершён: применяем «если победили / иначе».
+        # Если бой снова приостановлен (выбор способности монстра) —
+        # контакт ещё не закончен, aftermath отложен вместе с pending.
+        if getattr(resume_result, "pending_reaction", None) is None:
+            aftermath = combat.apply_combat_aftermath(
+                game, pending,
+                monster_defeated=bool(
+                    getattr(resume_result, "monster_defeated", False)))
 
     game.save(update_fields=["state"])
     kind = pending.kind

@@ -156,6 +156,9 @@ class CardItem(BaseModel):
 
     Актив, заклинание, артефакт, состояние — всё это карты, у них всегда
     есть `card_id`. `side` — активная сторона (0 лицо, 1 оборот).
+    `subtype` — сырой признак карты (`Card.subtype`, например
+    «Союзник — Персонаж»); по нему фильтруются цены/эффекты
+    («сбросьте актива-союзника»), см. `traits.parse_traits`.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -163,6 +166,7 @@ class CardItem(BaseModel):
     card_id: int
     name: str = ""
     side: int = 0
+    subtype: str = ""
 
     @field_validator("card_id", mode="before")
     @classmethod
@@ -397,7 +401,9 @@ class OptionalCost(BaseModel):
 
     `None` означает «цены нет»; 0 — явно указанный ноль (`paid=True`).
     `item_type` — сбросить 1 предмет указанного вида (заклинание и т.п.);
-    если такого предмета нет, шаг не предлагается.
+    `subtype` — уточнение предмета по признаку («Союзник», «оружие»,
+    «Ореол»; см. `traits.parse_traits`). Если подходящего предмета нет,
+    шаг не предлагается.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -405,6 +411,7 @@ class OptionalCost(BaseModel):
     clues: int | None = None
     focus: int | None = None
     item_type: ItemType | None = None
+    subtype: str | None = None
 
 
 class CombatResume(BaseModel):

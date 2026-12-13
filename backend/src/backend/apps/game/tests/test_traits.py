@@ -73,3 +73,38 @@ class TraitsTests(TestCase):
     def test_raw_text_is_kept(self):
         raw = "Вещь — Волшебная, Реликвия"
         self.assertEqual(parse_traits(raw).raw, raw)
+
+
+class TraitMatchesTests(TestCase):
+    """Сопоставление подтипов для фильтров разметки (`matches`/`item_matches`)."""
+
+    def test_matches_category(self):
+        self.assertTrue(parse_traits("Союзник — Персонаж").matches("Союзник"))
+        self.assertFalse(parse_traits("Вещь — Оружие").matches("Союзник"))
+
+    def test_matches_subtype_variants(self):
+        traits = parse_traits("Вещь — Волшебная, Реликвия, Оружие")
+        self.assertTrue(traits.matches("Оружие"))
+        self.assertTrue(traits.matches("оружие"))
+        self.assertTrue(traits.matches("Волшебное"))
+        self.assertTrue(traits.matches("Реликвия"))
+
+    def test_matches_spell_kind(self):
+        self.assertTrue(parse_traits("Ореол").matches("Ореол"))
+        self.assertFalse(parse_traits("Ритуал").matches("Ореол"))
+
+    def test_empty_query_matches_any(self):
+        self.assertTrue(parse_traits("").matches(None))
+        self.assertTrue(parse_traits("Вещь — Оружие").matches(""))
+
+    def test_item_matches_model_and_dict(self):
+        from apps.game.engine.state_models import CardItem
+        from apps.game.engine.traits import item_matches
+
+        ally = CardItem(card_id=1, name="Помощник",
+                        subtype="Союзник — Персонаж")
+        plain = CardItem(card_id=2, name="Камень")
+        self.assertTrue(item_matches(ally, "Союзник"))
+        self.assertFalse(item_matches(plain, "Союзник"))
+        self.assertTrue(item_matches({"subtype": "Вещь — Оружие"}, "оружие"))
+        self.assertFalse(item_matches({"name": "Без подтипа"}, "Союзник"))

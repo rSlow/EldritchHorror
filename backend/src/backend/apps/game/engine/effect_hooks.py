@@ -92,12 +92,17 @@ def apply_monster_trigger(
     *,
     player_id: int,
     rng: Any = None,
+    resume: Any = None,
 ) -> CardEffectRun:
     """Применяет триггер карты монстра (текст на обороте, side=1).
 
     Универсально для `on_spawn`/`on_defeat`/`on_horror_*`/`on_damage_*`/
     `on_health_lost`/`on_sanity_lost`. `player_id` — сыщик в контексте
     (для `on_spawn` — ведущий, для боя — сражающийся).
+
+    `resume` — данные продолжения боя (dict `CombatResume`): передаются в
+    контекст, чтобы шаг `optional` («сбросьте актива-союзника вместо
+    потери здоровья») мог приостановить бой и затем его продолжить.
     """
     card_id = getattr(monster, "card_id", None)
     if card_id is None:
@@ -110,6 +115,7 @@ def apply_monster_trigger(
         monster_token_id=int(monster.token_id),
         location=monster.location_id,
         rng=rng,
+        resume=resume,
     )
     return apply_card_effect(
         game, card, player_id=player_id, trigger=trigger,

@@ -192,8 +192,17 @@
 ущерба → `FightResult.skipped_damage`, `remove_monster` по успеху
 завершает бой победой). После применения потери и сохранения сыщика
 срабатывают `on_health_lost`/`on_sanity_lost`. Лог способностей —
-`FightResult.ability_effects`. Пока поддерживаются автоматические
-способности; «можете сбросить …» (выбор игрока, 3613) — backlog.
+`FightResult.ability_effects`.
+
+**Выбор игрока в способности** (`3613` «можете сбросить 1 актива-союзника
+вместо того, чтобы терять здоровье»): шаг `optional` внутри способности
+ставит `pending_choice(kind="optional")` и **приостанавливает бой**.
+Данные продолжения лежат в `pending.resume` (`CombatResume`: `stage`,
+`token_id`, `loss`); ответ — `POST /games/{code}/reaction`. При согласии
+списывается цена и применяются шаги (обычно `prevent_loss`), при отказе
+потеря применяется как обычно (`combat.resume_after_reaction`).
+Если цены физически не хватает (нет подходящего предмета) — выбор не
+предлагается, потеря применяется сразу.
 
 Движок вызывает `apply_effect(game, effect, ctx)`; `ctx` — модель
 `EffectContext` (кто, где, что выбрал, rng); обычный dict тоже
@@ -280,14 +289,16 @@
   `target_player_id`, `monster_token_id`;
 - для `kind="optional"`: `steps` (сырой DSL-payload), `else_steps`
   («в противном случае»), `cost` — модель `OptionalCost`
-  (`clues`/`focus`/`item_type`), `prompt`;
+  (`clues`/`focus`/`item_type`/`subtype`), `prompt`;
 - для `kind="location"`: `options` (допустимые id локаций), `steps`,
   `prompt`;
 - для `kind="combat"`: `monster_token_id`, `prompt`;
 - `location` — локация события: отложенные шаги (`take_clue`, `move`
   и т.п.) используют её после ответа игрока;
 - `resume` — модель `CombatResume` (бой) или `EffectLossResume` (потеря
-  вне боя) — union по полю `kind`.
+  вне боя) — union по полю `kind`. Заполняется и реакцией, и `optional`
+  способности монстра: после ответа бой продолжается
+  (`combat.resume_after_reaction`).
 
 Найденные карты-реакции — модель `reactions.ReactionOption`
 (`card_id`/`side`/`optional`/`owner_id`); из неё `build_pending`
@@ -312,11 +323,16 @@
 ```
 
 - Цена: `clues`, `focus` или `item_type` (сбросить 1 предмет, напр.
-  `spell`). Какой именно предмет — `choice.card_id` из `/reaction`, иначе
-  берётся последний в корзине.
+  `spell`). `subtype` уточняет признак предмета («Союзник», «оружие»,
+  «Ореол»; нормализацию делает `traits.parse_traits`). Какой именно
+  предмет — `choice.card_id` из `/reaction`, иначе берётся последний
+  подходящий в корзине.
 - **При отказе** применяются `else`-шаги; если цены физически не хватает
-  (нет заклинания/улик) — «В противном случае …» срабатывает сразу.
-- Если pending уже стоит — не перезаписывается.
+  (нет заклинания/улик/предмета нужного подтипа) — «В противном случае …»
+  срабатывает сразу.
+- Если pending уже стоит — не перезаписывается. Исключение — боевой
+  `pending(kind="combat")`: его можно заменить (способность приостанавливает
+  бой, послебоевые шаги засады при этом сохраняются).
 - При согласии: списывается цена, применяются `steps`.
 - Ссылки `$ctx.*` в `steps`/`else` привязываются в момент постановки
   (`bind_ctx`), `$choice.*` — при ответе игрока.
@@ -543,7 +559,7 @@ class EffectContext(BaseModel):
 | `flip_self`       | `apply_back?`                               | Перевернуть карту (лицо/оборот); `apply_back` — сразу применить оборот (откат) |
 | `prevent_loss`    | `amount`                                    | Защита от потери (реакция): уменьшить остаток потери |
 | `roll_die`        | `branches`                                  | Простой бросок d6 (НЕ проверка): ветвление по результату (`min`/`max`; границы могут быть `"half_investigators"` / `"investigators"`) |
-| `optional`        | `cost?`, `steps`, `else?`, `prompt?`        | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional); цена — улики/собранность/предмет; `else` — «В противном случае» |
+| `optional`        | `cost?`, `steps`, `else?`, `prompt?`        | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional); цена — улики/собранность/предмет (`item_type`+`subtype`); `else` — «В противном случае» |
 | `choose_location` | `from?`, `adjacent?`, `locations?`, `player_id?`, `steps`, `prompt?` | Выбор локации игроком: `pending_choice` (kind=location), шаги с `$choice.location` |
 | `grant_action`    | `target`, `modifier?`                       | Передать действие другому сыщику (Этап 3 — заглушка) |
 | `log`             | `message`                                   | Записать в лог применения           |

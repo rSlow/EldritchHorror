@@ -2048,6 +2048,27 @@
           "item_type": "asset",
           "card_external_id": 225
         }
+      ],
+      "extra": [
+        {
+          "trigger": "on_damage_fail",
+          "steps": [
+            {
+              "op": "optional",
+              "prompt": "Сбросить 1 актива-союзника вместо потери здоровья?",
+              "cost": {
+                "item_type": "asset",
+                "subtype": "Союзник"
+              },
+              "steps": [
+                {
+                  "op": "prevent_loss",
+                  "amount": 99
+                }
+              ]
+            }
+          ]
+        }
       ]
     }
   },

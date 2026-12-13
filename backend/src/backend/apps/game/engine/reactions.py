@@ -42,11 +42,12 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from apps.game.engine import effect_models, effects, log_models
+from apps.game.engine import effect_models, effects, log_models, traits
 from apps.game.models import Card, Game
 from apps.game.engine.results import ReactionResolveResult
 from apps.game.engine.state_models import (
     Choice,
+    CombatResume,
     OptionalCost,
     PendingChoice,
     PendingResume,
@@ -244,13 +245,15 @@ def build_optional_pending(
     prompt: str = "",
     resume: PendingResume | dict[str, Any] | None = None,
     location: str | None = None,
+    monster_token_id: int | None = None,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="optional") для шага «можете …».
 
     Игрок отвечает apply=True/False. При согласии применяются `steps`
     (с предварительной оплатой `cost`), при отказе — `else_steps`
     («В противном случае …»). `location` — локация события: отложенные
-    шаги могут её использовать (`take_clue` и т.п.).
+    шаги могут её использовать (`take_clue` и т.п.). `monster_token_id` —
+    монстр события (для продолжения боя после ответа).
     """
     pending = PendingChoice(
         id=uuid.uuid4().hex,
@@ -262,6 +265,7 @@ def build_optional_pending(
         prompt=prompt,
         resume=resume or None,
         location=location,
+        monster_token_id=monster_token_id,
     )
     _store_pending(game, pending)
     return pending
@@ -329,6 +333,16 @@ def _store_pending(game: Game, pending: PendingChoice) -> None:
     state = dict(game.state or {})
     state["pending_choice"] = pending.model_dump()
     game.state = state
+
+
+def store_pending(game: Game, pending: PendingChoice) -> None:
+    """Публичная запись `PendingChoice` в state после правки полей.
+
+    Нужна, когда выбор уже создан, но его данные уточняются (например,
+    боевой pending заменяется выбором способности: переносятся
+    послебоевые шаги и id монстра).
+    """
+    _store_pending(game, pending)
 
 
 def get_pending(game: Game) -> PendingChoice | None:
@@ -477,14 +491,17 @@ def _resolve_optional(
         if cost is not None and cost.item_type is not None:
             bucket = effects._item_bucket(cost.item_type)
             items = getattr(inv.inventory, bucket)
+            candidates = [
+                x for x in items if traits.item_matches(x, cost.subtype)
+            ]
             card_id = getattr(chosen, "card_id", None)
             item = None
             if card_id is not None:
                 card_id = int(card_id)
                 item = next(
-                    (x for x in items if x.card_id == card_id), None)
-            if item is None and items:
-                item = items[-1]
+                    (x for x in candidates if x.card_id == card_id), None)
+            if item is None and candidates:
+                item = candidates[-1]
             if item is None:
                 raise ReactionError("Нечем оплатить цену шага")
             items.remove(item)
@@ -506,10 +523,18 @@ def _resolve_optional(
         except effects.EffectError as e:
             raise ReactionError(str(e))
 
+    prevented = _sum_prevented(log)
+    remaining = 0
+    if isinstance(pending.resume, CombatResume):
+        # Продолжение боя: сколько потери применить после ответа.
+        # `prevent_loss` в шагах согласия снимает потерю целиком.
+        remaining = max(0, int(pending.resume.loss) - prevented)
     return ReactionResolveResult(
         pending=pending,
         applied=apply,
         paid=paid,
+        prevented=prevented,
+        remaining=remaining,
         log=log,
     )
 

@@ -223,8 +223,11 @@ def fight_monster(
             EffectTrigger.ON_HORROR_SUCCESS if check.successes
             else EffectTrigger.ON_HORROR_FAIL
         )
-        run, outcome_log = _apply_monster_outcome(
-            game, monster, horror_trigger, player_id, rng)
+        run, outcome_log, choice_pending = _apply_monster_outcome(
+            game, monster, horror_trigger, player_id, rng,
+            resume=_resume_payload(
+                "horror", token_id, loss,
+                skip_damage=result.skipped_damage))
         if run is not None:
             result.ability_effects.append(run)
         prevented = _sum_prevented(outcome_log)
@@ -245,6 +248,16 @@ def fight_monster(
         inv = _inv(game, player_id)
         monster = _find_monster(game, token_id)
 
+        if choice_pending is not None:
+            # Способность предложила выбор («сбросить союзника вместо
+            # потери») — пауза: потерю применим после ответа игрока.
+            result.horror.sanity_lost = loss
+            _save_inv(game, player_id, inv)
+            result.pending_reaction = _pause_for_ability_choice(
+                game, choice_pending, loss=loss,
+                skip_damage=result.skipped_damage)
+            return result
+
         if loss:
             # Реакция «защитить от потери рассудка»? Тогда пауза.
             pending = _maybe_pause_for_reaction(
@@ -261,7 +274,7 @@ def fight_monster(
             inv.sanity = max(0, inv.sanity - loss)
             # Сохраняем потерю ДО способности «если потеряли рассудок»
             _save_inv(game, player_id, inv)
-            run2, _ = _apply_monster_outcome(
+            run2, _, _ = _apply_monster_outcome(
                 game, monster, EffectTrigger.ON_SANITY_LOST,
                 player_id, rng)
             if run2 is not None:
@@ -301,8 +314,9 @@ def fight_monster(
             EffectTrigger.ON_DAMAGE_SUCCESS if check.successes
             else EffectTrigger.ON_DAMAGE_FAIL
         )
-        run, outcome_log = _apply_monster_outcome(
-            game, monster, damage_trigger, player_id, rng)
+        run, outcome_log, choice_pending = _apply_monster_outcome(
+            game, monster, damage_trigger, player_id, rng,
+            resume=_resume_payload("damage", token_id, loss))
         if run is not None:
             result.ability_effects.append(run)
         prevented = _sum_prevented(outcome_log)
@@ -323,6 +337,15 @@ def fight_monster(
         # Каждый успех — рана монстру
         monster.current_health = (
             int(monster.current_health) + check.successes)
+        if choice_pending is not None:
+            # Способность предложила выбор («сбросить союзника вместо
+            # потери») — пауза: раны сохраняем, потерю применим после ответа.
+            result.damage.health_lost = loss
+            _update_monster(game, monster)
+            _save_inv(game, player_id, inv)
+            result.pending_reaction = _pause_for_ability_choice(
+                game, choice_pending, loss=loss)
+            return result
         if loss:
             # Реакция «защитить от потери здоровья»? Тогда пауза.
             pending = _maybe_pause_for_reaction(
@@ -340,7 +363,7 @@ def fight_monster(
             # Сохраняем потерю ДО способности «если потеряли здоровье»
             _save_inv(game, player_id, inv)
             if int(monster.current_health) < int(monster.toughness):
-                run2, _ = _apply_monster_outcome(
+                run2, _, _ = _apply_monster_outcome(
                     game, monster, EffectTrigger.ON_HEALTH_LOST,
                     player_id, rng)
                 if run2 is not None:
@@ -402,7 +425,7 @@ def resume_after_reaction(
             # Сохраняем потерю ДО способности «если потеряли рассудок»
             _save_inv(game, player_id, inv)
             monster = _find_monster(game, token_id)
-            run, _ = _apply_monster_outcome(
+            run, _, _ = _apply_monster_outcome(
                 game, monster, EffectTrigger.ON_SANITY_LOST,
                 player_id, None)
             if run is not None:
@@ -436,7 +459,7 @@ def resume_after_reaction(
             _save_inv(game, player_id, inv)
             monster = _find_monster(game, token_id)
             if int(monster.current_health) < int(monster.toughness):
-                run, _ = _apply_monster_outcome(
+                run, _, _ = _apply_monster_outcome(
                     game, monster, EffectTrigger.ON_HEALTH_LOST,
                     player_id, None)
                 if run is not None:
@@ -489,8 +512,9 @@ def _continue_damage_phase(
         EffectTrigger.ON_DAMAGE_SUCCESS if check.successes
         else EffectTrigger.ON_DAMAGE_FAIL
     )
-    run, outcome_log = _apply_monster_outcome(
-        game, monster, trigger, player_id, None)
+    run, outcome_log, choice_pending = _apply_monster_outcome(
+        game, monster, trigger, player_id, None,
+        resume=_resume_payload("damage", monster.token_id, loss))
     if run is not None:
         result.ability_effects.append(run)
     prevented = _sum_prevented(outcome_log)
@@ -509,12 +533,21 @@ def _continue_damage_phase(
     monster = _find_monster(game, monster.token_id)
 
     monster.current_health = int(monster.current_health) + check.successes
+    if choice_pending is not None:
+        # Способность предложила выбор («сбросить союзника вместо потери») —
+        # пауза: раны сохраняем, потерю применим после ответа игрока.
+        result.damage.health_lost = loss
+        _update_monster(game, monster)
+        _save_inv(game, player_id, inv)
+        result.pending_reaction = _pause_for_ability_choice(
+            game, choice_pending, loss=loss)
+        return result
     if loss:
         inv.health = max(0, inv.health - loss)
         # Сохраняем потерю ДО способности «если потеряли здоровье»
         _save_inv(game, player_id, inv)
         if int(monster.current_health) < int(monster.toughness):
-            run2, _ = _apply_monster_outcome(
+            run2, _, _ = _apply_monster_outcome(
                 game, monster, EffectTrigger.ON_HEALTH_LOST,
                 player_id, None)
             if run2 is not None:
@@ -608,25 +641,83 @@ def _sum_prevented(log: list) -> int:
     return total
 
 
+def _resume_payload(
+    stage: str,
+    token_id: int,
+    loss: int,
+    *,
+    skip_damage: bool = False,
+) -> dict[str, Any]:
+    """Данные продолжения боя для выбора способности монстра.
+
+    Кладётся в контекст (`ctx.resume`) → в `PendingChoice.resume`; после
+    ответа игрока сервис применит остаток потери и завершит контакт.
+    """
+    return {
+        "kind": "combat",
+        "stage": stage,
+        "token_id": token_id,
+        "loss": loss,
+        "skip_damage": skip_damage,
+    }
+
+
+def _pause_for_ability_choice(
+    game: Game,
+    pending: PendingChoice,
+    *,
+    loss: int,
+    skip_damage: bool = False,
+) -> PendingChoice:
+    """Готовит выбор способности монстра к возврату, уточняя остаток потери.
+
+    Способность могла синхронно снять часть потери (`prevent_loss`).
+    В `resume.loss` пишем уже уменьшенную потерю — именно её применит
+    сервис, если игрок откажется от выбора.
+    """
+    from apps.game.engine import reactions
+
+    resume = pending.resume
+    if isinstance(resume, CombatResume):
+        resume.loss = max(0, int(loss))
+        resume.skip_damage = skip_damage
+        pending.resume = resume
+        reactions.store_pending(game, pending)
+    return pending
+
+
 def _apply_monster_outcome(
     game: Game,
     monster: Monster,
     trigger: EffectTrigger,
     player_id: int,
     rng=None,
-) -> tuple[CardEffectRun | None, list]:
+    *,
+    resume: dict[str, Any] | None = None,
+) -> tuple[CardEffectRun | None, list, PendingChoice | None]:
     """Применяет способность монстра по исходу проверки.
 
-    Возвращает (результат-модель | None, лог). Способность применяется ДО
-    потери, поэтому `prevent_loss` может снять часть/всю потерю.
+    Возвращает (результат-модель | None, лог, новый pending). Способность
+    применяется ДО потери, поэтому `prevent_loss` может снять часть/всю
+    потерю. Если способность поставила выбор игрока (`optional` — «можете
+    сбросить актива-союзника…»), бой должен приостановиться: возвращаем
+    этот pending третьим значением.
     """
-    from apps.game.engine import effect_hooks
+    from apps.game.engine import effect_hooks, reactions
 
+    before = reactions.get_pending(game)
     run = effect_hooks.apply_monster_trigger(
-        game, monster, trigger, player_id=player_id, rng=rng)
+        game, monster, trigger, player_id=player_id, rng=rng,
+        resume=resume)
+    after = reactions.get_pending(game)
+    new_pending = None
+    if (after is not None
+            and (before is None or after.id != before.id)
+            and after.kind in ("optional", "reaction", "location")):
+        new_pending = after
     if not (run.applied or run.error):
-        return None, []
-    return run, list(run.log)
+        return None, [], new_pending
+    return run, list(run.log), new_pending
 
 
 def apply_combat_aftermath(

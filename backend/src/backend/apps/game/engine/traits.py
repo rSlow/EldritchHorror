@@ -119,6 +119,37 @@ class ItemTraits(BaseModel):
     def character(self) -> bool:
         return "персонаж" in self.subtypes
 
+    def matches(self, query: str | None) -> bool:
+        """Совпадает ли предмет с подтипом/категорией из фильтра разметки.
+
+        Принимает категорию («Союзник», «Вещь»), подтип в любом написании
+        («Оружие»/«оружие», «Волшебное»/«волшебный») или вид заклинания
+        («Ореол»). Пустой запрос совпадает с любым предметом — так фильтр
+        можно не указывать в разметке.
+        """
+        if not query:
+            return True
+        norm = _normalize_subtype(query)
+        if norm == self.category.strip().lower():
+            return True
+        if self.spell_kind and norm == self.spell_kind.lower():
+            return True
+        return norm in self.subtypes
+
+
+def item_matches(item, query: str | None) -> bool:
+    """Проверяет подтип предмета инвентаря по фильтру разметки.
+
+    Принимает `CardItem` или сырой dict (старые тесты/state). Если у
+    предмета не заполнен `subtype`, он не совпадает с непустым фильтром.
+    """
+    raw = (
+        getattr(item, "subtype", "")
+        if not isinstance(item, dict)
+        else item.get("subtype", "")
+    )
+    return parse_traits(raw).matches(query)
+
 
 def parse_traits(raw: str | None) -> ItemTraits:
     """Разбирает сырой признак карты в `ItemTraits`.

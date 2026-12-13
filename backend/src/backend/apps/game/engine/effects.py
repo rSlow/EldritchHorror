@@ -24,7 +24,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
-from apps.game.engine import combat, effect_models, log_models
+from apps.game.engine import combat, effect_models, log_models, traits
 from apps.game.engine.dice import roll_check
 from apps.game.models import Card, Game
 from apps.game.engine.state import (
@@ -574,7 +574,8 @@ def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
         card_id = card.id
     bucket = _item_bucket(step.item_type)
     name = step.name or (card.name if card is not None else "")
-    item = CardItem(card_id=card_id, name=name)
+    subtype = getattr(card, "subtype", "") if card is not None else ""
+    item = CardItem(card_id=card_id, name=name, subtype=subtype or "")
     getattr(inv.inventory, bucket).append(item)
     _save_inv(game, pid, inv)
     return log_models.GainItemLog(player_id=pid, item=item)
@@ -1690,7 +1691,10 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
     Если цены не хватает:
     - есть `else_steps` → применяем их сразу (по тексту «если не …»);
     - иначе шаг пропускается.
-    Если pending уже стоит — не перезаписываем (пропускаем).
+    Если pending уже стоит — не перезаписываем (пропускаем). Боевой
+    pending (`kind="combat"`) можно заменить: способность монстра во время
+    боя («сбросьте актива-союзника вместо потери здоровья») приостанавливает
+    контакт, сохраняя шаги «если победили / в противном случае».
 
     Возвращает `OptionalLog` (pending/skipped + вложенный лог else).
     """
@@ -1716,10 +1720,12 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
             return _skip_with_else("недостаточно focus")
         if cost.item_type is not None:
             bucket = _item_bucket(cost.item_type)
-            if not getattr(inv.inventory, bucket):
+            items = getattr(inv.inventory, bucket)
+            if not any(traits.item_matches(x, cost.subtype) for x in items):
                 return _skip_with_else("нет предмета для цены")
 
-    if reactions.get_pending(game) is not None:
+    existing = reactions.get_pending(game)
+    if existing is not None and existing.kind != "combat":
         return log_models.OptionalLog(skipped="уже ждём ответа")
 
     pending = reactions.build_optional_pending(
@@ -1731,7 +1737,16 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
         prompt=step.prompt,
         resume=ctx.resume or None,
         location=ctx.location or None,
+        monster_token_id=ctx.monster_token_id,
     )
+    if existing is not None:
+        # Боевой контакт приостановлен: послебоевые шаги и монстр должны
+        # пережить паузу (иначе «если победили / иначе» потеряются).
+        pending.victory_steps = list(existing.victory_steps)
+        pending.otherwise_steps = list(existing.otherwise_steps)
+        if pending.location is None:
+            pending.location = existing.location
+        reactions.store_pending(game, pending)
     return log_models.OptionalLog(
         pending=True, pending_id=pending.id)
 

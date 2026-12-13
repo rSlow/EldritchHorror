@@ -23,8 +23,13 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **481 тест OK**, `manage.py check` чистый.
+- **492 тест OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «3613: выбор игрока (актив-союзник) + подтип предмета» —
+    `optional` в способности монстра приостанавливает бой
+    (`resume` = `CombatResume`), `OptionalCost.subtype`,
+    `CardItem.subtype`, `traits.matches`/`item_matches`;
+  - «Backlog: уточнения по пассивкам и стартовый DSL»;
   - «Колоды и резерв: добор/сброс, do_acquire, публичный state» —
     `Deck.discard`, item-колоды/резерв, `gain_item` из колоды,
     `do_acquire` через резерв;
@@ -562,17 +567,23 @@
 монстров (`on_horror_*`/`on_damage_*`/`on_*_lost`, `skip_damage`);
 `engine/traits.py` (таксономия), предметные колоды/резерв и публичный
 `/state`; `nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
-DSL; **481 тест OK**.
+DSL; **492 тест OK**.
+
+Сделано 14.12.2026 (продолжение): **3613 «выбор игрока»** — `optional`
+монстра приостанавливает бой (`pending.resume` = `CombatResume`), при
+согласии платится цена (`OptionalCost.subtype` — «актив-союзник») и
+применяется `prevent_loss`; `CardItem.subtype` (сырой признак карты),
+`traits.ItemTraits.matches`/`traits.item_matches`; `optional` может
+заменить боевой `pending(kind="combat")`, сохраняя «если победили /
+иначе»; `CombatResumeResult.pending_reaction`.
 
 Что дальше (по убыванию приоритета):
-1. **3613: выбор игрока** («сбросить актив-союзника вместо потери
-   здоровья») + подтип «Союзник» — завершение боевых способностей.
-2. **Колоды, фаза 3** (см. backlog): DSL-фильтры (`subtype`/
+1. **Колоды, фаза 3** (см. backlog): DSL-фильтры (`subtype`/
    `spell_kind`/`max_cost`/`from_reserve`), состояния по категориям,
    уникальные активы/задачи; затем 3614 «возьмите 1 артефакт».
-3. **Очередь `pending_choice`** (сейчас один на партию — см. backlog).
-4. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
-5. **Пассивки сыщиков** (Чарли Кейн, Боб Дженкинс) и стартовые предметы —
+2. **Очередь `pending_choice`** (сейчас один на партию — см. backlog).
+3. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
+4. **Пассивки сыщиков** (Чарли Кейн, Боб Дженкинс) и стартовые предметы —
    см. backlog.
 
 Сделано (13.12.2026): результаты боя (`FightResult`,
@@ -883,14 +894,17 @@ TurnState` (`state` остаётся JSON-границей).
   `MoveClueTests` (3), `NearestTypeTests` (4), `EnumValidationTests` (5),
   `ContactMarkupTests` (18), `CloseGateTests` (2),
   `OnSpawnTests` (4), `MonsterAbilitiesTests` (7), `test_ctx_set` (1).
-- `test_traits` (10): таксономия предметов/состояний.
+- `test_traits` (10): таксономия предметов/состояний; `TraitMatchesTests`
+  (5): `matches`/`item_matches` для фильтров по подтипу.
 - `test_decks` (8), `test_public_state` (3): колоды/резерв/сброс и
   публичный вид состояния.
 - `test_combat`: `AmbushCombatTests` (2) + сохранение reaction-pending
-  в `/fight` (1) + `AftermathTests` (4) + `DefeatEffectsTests` (4).
+  в `/fight` (1) + `AftermathTests` (4) + `DefeatEffectsTests` (4) +
+  `MitigationChoiceTests` (6): пауза боя на выбор способности (3613),
+  сброс союзника/отказ/нет цены/через сервис/послебоевые шаги засады.
 - `test_reactions`: `LocationChoiceTests` (4).
 - `test_mythos`: `ReckoningMarkupTests` (20), `OnSpawnMarkupTests` (2).
-- Итого **481 тест OK**.
+- Итого **492 тест OK**.
 
 ## ВАЖНО (окружение)
 

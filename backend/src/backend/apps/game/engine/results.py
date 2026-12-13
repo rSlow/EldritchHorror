@@ -107,6 +107,8 @@ class CombatResumeResult(ResultBase):
     damage: CombatCheckResult | None = None
     defeat_effects: "CardEffectRun | None" = None
     ability_effects: list["CardEffectRun"] = Field(default_factory=list)
+    # Бой снова приостановлен (выбор способности монстра), контакт не завершён
+    pending_reaction: "PendingChoice | None" = None
 
 
 class CombatAftermathResult(ResultBase):
