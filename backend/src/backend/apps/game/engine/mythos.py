@@ -35,6 +35,15 @@ from apps.game.models import Card, Game
 from apps.game.engine.state import load_game_state, save_game_state
 from apps.game.engine.state_models import ClueOnBoard, GameState, Gate, Monster
 from apps.game.engine.state_models import MythosCardRef, OngoingCard
+from apps.game.engine.results import (
+    CluesResult,
+    DoomResult,
+    GateResult,
+    MythosCardInfo,
+    OmenResult,
+    ResolveMythosResult,
+    SurgeResult,
+)
 from apps.game.engine.triggers import EffectTrigger
 
 # Знаки (символы) круга знамений. Порядок — по часовой стрелке.
@@ -95,7 +104,7 @@ def is_awakened(game: Game) -> bool:
     return bool((game.state or {}).get("ancient_awakened", False))
 
 
-def modify_doom(game: Game, amount: int) -> dict[str, Any]:
+def modify_doom(game: Game, amount: int) -> DoomResult:
     """Меняет безысходность с учётом правил пробуждения.
 
     - Повышение: doom += amount (не выше стартового значения).
@@ -103,7 +112,7 @@ def modify_doom(game: Game, amount: int) -> dict[str, Any]:
       понижать нельзя.
     - Достиг нуля → Древний пробуждается (флаг ancient_awakened).
 
-    Возвращает {"doom": int, "awakened": bool, "delta": int}.
+    Возвращает `DoomResult` (doom/awakened/delta).
     """
     state = _state(game)
     current = state.doom
@@ -123,7 +132,7 @@ def modify_doom(game: Game, amount: int) -> dict[str, Any]:
         awakened = True
     _save_state(game, state)
 
-    return {"doom": new_doom, "awakened": awakened, "delta": amount}
+    return DoomResult(doom=new_doom, awakened=awakened, delta=amount)
 
 
 # ---------------------------------------------------------------------------
@@ -141,13 +150,13 @@ def omen_symbol(game: Game) -> str:
     return OMEN_SYMBOLS[omen_index(game) % len(OMEN_SYMBOLS)]
 
 
-def advance_omen(game: Game, steps: int = 1) -> dict[str, Any]:
+def advance_omen(game: Game, steps: int = 1) -> OmenResult:
     """Сдвигает жетон знамений на steps делений по кругу.
 
     За каждые открытые врата с тем же знаком, что и НОВОЕ положение
     жетона, повышается безысходность на 1.
 
-    Возвращает {"omen": int, "symbol": str, "doom": int, "gates": int}.
+    Возвращает `OmenResult` (omen/symbol/doom/gates).
     """
     state = _state(game)
     idx = (state.omen + steps) % len(OMEN_SYMBOLS)
@@ -156,16 +165,16 @@ def advance_omen(game: Game, steps: int = 1) -> dict[str, Any]:
 
     symbol = OMEN_SYMBOLS[idx]
     matching = [g for g in state.gates if g.symbol == symbol]
-    doom_result = {"doom": state.doom, "awakened": False}
+    doom_result = DoomResult(doom=state.doom)
     if matching:
         doom_result = modify_doom(game, len(matching))
 
-    return {
-        "omen": idx,
-        "symbol": symbol,
-        "doom": doom_result["doom"],
-        "gates": len(matching),
-    }
+    return OmenResult(
+        omen=idx,
+        symbol=symbol,
+        doom=doom_result.doom,
+        gates=len(matching),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -183,7 +192,7 @@ def open_gate(
     *,
     symbol: str | None = None,
     rng: random.Random | None = None,
-) -> dict[str, Any]:
+) -> GateResult:
     """Открывает врата в локации и выкладывает монстра.
 
     Если стопка и сброс врат пусты — вместо открытия +1 doom (по
@@ -191,13 +200,12 @@ def open_gate(
     врата есть, пока не исчерпан пул (упрощение — открываем всегда, но
     проверяем флаг gates_exhausted в state).
 
-    Возвращает {"location", "symbol", "monster_token_id", "doom"}.
+    Возвращает `GateResult` (location_id/symbol/monster_token_id/doom).
     """
     state = _state(game)
     if state.gates_exhausted:
         res = modify_doom(game, 1)
-        return {"location": location, "symbol": None,
-                "monster_token_id": None, "doom": res["doom"]}
+        return GateResult(location_id=location, doom=res.doom)
 
     symbol = symbol or omen_symbol(game)
     state.gates.append(Gate(location_id=location, symbol=symbol))
@@ -209,12 +217,12 @@ def open_gate(
     state.monsters = _dump_monsters(monsters)
     _save_state(game, state)
 
-    return {
-        "location": location,
-        "symbol": symbol,
-        "monster_token_id": token_id,
-        "doom": state.doom,
-    }
+    return GateResult(
+        location_id=location,
+        symbol=symbol,
+        monster_token_id=token_id,
+        doom=state.doom,
+    )
 
 
 def _draw_monster_card(
@@ -276,10 +284,12 @@ def _make_monster(
 # ---------------------------------------------------------------------------
 
 
-def monster_surge(game: Game, *, rng: random.Random | None = None) -> dict[str, Any]:
+def monster_surge(
+    game: Game, *, rng: random.Random | None = None
+) -> SurgeResult:
     """Наплыв: к каждым вратам со знаком текущего знамения приходит монстр.
 
-    Возвращает {"symbol": str, "spawned": [token_id, ...]}.
+    Возвращает `SurgeResult` (symbol/spawned).
     """
     state = _state(game)
     symbol = omen_symbol(game)
@@ -294,7 +304,7 @@ def monster_surge(game: Game, *, rng: random.Random | None = None) -> dict[str, 
     state.monsters = _dump_monsters(monsters)
     _save_state(game, state)
 
-    return {"symbol": symbol, "spawned": spawned}
+    return SurgeResult(symbol=symbol, spawned=spawned)
 
 
 # ---------------------------------------------------------------------------
@@ -304,10 +314,10 @@ def monster_surge(game: Game, *, rng: random.Random | None = None) -> dict[str, 
 
 def place_clues(
     game: Game, count: int = CLUES_PER_MYTHOS, *, rng: random.Random | None = None
-) -> dict[str, Any]:
+) -> CluesResult:
     """Выкладывает улики в случайные локации без улики.
 
-    Возвращает {"placed": [location, ...]}.
+    Возвращает `CluesResult` (placed — id локаций).
     """
     state = _state(game)
     rng = rng or random.Random()
@@ -322,7 +332,7 @@ def place_clues(
         placed.append(loc)
     state.clues_on_board = clues
     _save_state(game, state)
-    return {"placed": placed}
+    return CluesResult(placed=placed)
 
 
 # ---------------------------------------------------------------------------
@@ -358,7 +368,7 @@ def resolve_mythos(
     game: Game,
     *,
     rng: random.Random | None = None,
-) -> dict[str, Any]:
+) -> ResolveMythosResult:
     """Разыгрывает верхнюю карту Мифа (весь цикл слева направо).
 
     Шаги:
@@ -371,8 +381,8 @@ def resolve_mythos(
     7. Текст: применяет эффект карты (on_mythos); Слух/Процесс остаются
        в игре, Событие — в сброс.
 
-    Возвращает {card, omen, reckoning, gate, surge, clues, text, log,
-    effect_errors}.
+    Возвращает `ResolveMythosResult` (вложенные модели omen/reckoning/
+    gate/surge/clues + card/text/log/effect_errors).
     Меняет Game.state в памяти; сохранение и broadcast — в сервисе.
     """
     rng = rng or random.Random()
@@ -410,22 +420,22 @@ def resolve_mythos(
     if kind in ("Процесс", "Процесс — слух"):
         _register_ongoing(game, card, kind)
 
-    return {
-        "card": {"id": card.id, "name": card.name, "kind": kind},
-        "omen": omen,
-        "reckoning": reckoning,
-        "gate": gate,
-        "surge": surge,
-        "clues": clues,
-        "text": _card_text(card),
-        "log": res["log"],
-        "effect_errors": [res["error"]] if res["error"] else [],
-    }
+    return ResolveMythosResult(
+        card=MythosCardInfo(id=card.id, name=card.name, kind=kind),
+        omen=omen,
+        reckoning=reckoning,
+        gate=gate,
+        surge=surge,
+        clues=clues,
+        text=_card_text(card),
+        log=res["log"],
+        effect_errors=[res["error"]] if res["error"] else [],
+    )
 
 
 def _open_random_gate(
     game: Game, *, rng: random.Random | None = None
-) -> dict[str, Any] | None:
+) -> GateResult | None:
     """Открывает врата в случайной локации без врат (если есть куда)."""
     state = _state(game)
     rng = rng or random.Random()

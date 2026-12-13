@@ -7,6 +7,11 @@ import random
 from django.test import TestCase
 
 from apps.game.engine import mythos
+from apps.game.engine.results import (
+    DoomResult,
+    GateResult,
+    ResolveMythosResult,
+)
 from apps.game.models import Card, Game, Player
 from apps.game.tests.test_helpers import make_condition_cards, condition_deck
 from apps.users.models import User
@@ -80,33 +85,34 @@ class MythosTestBase(TestCase):
 class DoomTests(MythosTestBase):
     def test_increase(self):
         res = mythos.modify_doom(self.game, 2)
-        self.assertEqual(res["doom"], 17)
-        self.assertFalse(res["awakened"])
+        self.assertIsInstance(res, DoomResult)
+        self.assertEqual(res.doom, 17)
+        self.assertFalse(res.awakened)
 
     def test_decrease(self):
         res = mythos.modify_doom(self.game, -3)
-        self.assertEqual(res["doom"], 12)
+        self.assertEqual(res.doom, 12)
 
     def test_not_below_zero(self):
         res = mythos.modify_doom(self.game, -100)
-        self.assertEqual(res["doom"], 0)
+        self.assertEqual(res.doom, 0)
 
     def test_awakening_at_zero(self):
         res = mythos.modify_doom(self.game, -15)
-        self.assertEqual(res["doom"], 0)
-        self.assertTrue(res["awakened"])
+        self.assertEqual(res.doom, 0)
+        self.assertTrue(res.awakened)
         self.assertTrue(mythos.is_awakened(self.game))
 
     def test_no_decrease_after_awakening(self):
         mythos.modify_doom(self.game, -15)  # пробуждение
         res = mythos.modify_doom(self.game, -5)
-        self.assertEqual(res["doom"], 0)
-        self.assertEqual(res["delta"], 0)
+        self.assertEqual(res.doom, 0)
+        self.assertEqual(res.delta, 0)
 
     def test_increase_after_awakening_allowed(self):
         mythos.modify_doom(self.game, -15)
         res = mythos.modify_doom(self.game, 3)
-        self.assertEqual(res["doom"], 3)
+        self.assertEqual(res.doom, 3)
 
 
 class OmenTests(MythosTestBase):
@@ -120,47 +126,48 @@ class OmenTests(MythosTestBase):
 
     def test_advance_no_gates_no_doom(self):
         res = mythos.advance_omen(self.game, 1)
-        self.assertEqual(res["doom"], 15)
-        self.assertEqual(res["gates"], 0)
+        self.assertEqual(res.doom, 15)
+        self.assertEqual(res.gates, 0)
 
     def test_advance_matching_gate_raises_doom(self):
         # после сдвига на 1 знак станет "жёлтый"
         self.add_gate("arkham", "жёлтый")
         res = mythos.advance_omen(self.game, 1)
-        self.assertEqual(res["symbol"], "жёлтый")
-        self.assertEqual(res["gates"], 1)
-        self.assertEqual(res["doom"], 16)
+        self.assertEqual(res.symbol, "жёлтый")
+        self.assertEqual(res.gates, 1)
+        self.assertEqual(res.doom, 16)
 
     def test_advance_multiple_matching_gates(self):
         self.add_gate("arkham", "жёлтый")
         self.add_gate("london", "жёлтый")
         res = mythos.advance_omen(self.game, 1)
-        self.assertEqual(res["doom"], 17)
+        self.assertEqual(res.doom, 17)
 
     def test_non_matching_gate_ignored(self):
         self.add_gate("arkham", "синий")
         res = mythos.advance_omen(self.game, 1)
-        self.assertEqual(res["doom"], 15)
+        self.assertEqual(res.doom, 15)
 
 
 class GateTests(MythosTestBase):
     def test_open_gate_adds_gate_and_monster(self):
         res = mythos.open_gate(self.game, "arkham", symbol="синий")
-        self.assertEqual(res["symbol"], "синий")
+        self.assertIsInstance(res, GateResult)
+        self.assertEqual(res.symbol, "синий")
         self.assertEqual(len(self.state()["gates"]), 1)
         self.assertEqual(len(self.state()["monsters"]), 1)
         self.assertEqual(self.state()["monsters"][0]["location_id"], "arkham")
 
     def test_open_gate_uses_omen_symbol(self):
         res = mythos.open_gate(self.game, "arkham")
-        self.assertEqual(res["symbol"], mythos.omen_symbol(self.game))
+        self.assertEqual(res.symbol, mythos.omen_symbol(self.game))
 
     def test_gates_exhausted_raises_doom(self):
         self.state()["gates_exhausted"] = True
         self.game.save(update_fields=["state"])
         res = mythos.open_gate(self.game, "arkham")
-        self.assertIsNone(res["monster_token_id"])
-        self.assertEqual(res["doom"], 16)
+        self.assertIsNone(res.monster_token_id)
+        self.assertEqual(res.doom, 16)
         self.assertEqual(len(self.state()["gates"]), 0)
 
 
@@ -169,27 +176,27 @@ class SurgeTests(MythosTestBase):
         self.add_gate("arkham", "зелёный")  # текущий знак — зелёный
         self.add_gate("london", "синий")
         res = mythos.monster_surge(self.game)
-        self.assertEqual(res["symbol"], "зелёный")
-        self.assertEqual(len(res["spawned"]), 1)
+        self.assertEqual(res.symbol, "зелёный")
+        self.assertEqual(len(res.spawned), 1)
         self.assertEqual(len(self.state()["monsters"]), 1)
         self.assertEqual(self.state()["monsters"][0]["location_id"], "arkham")
 
     def test_surge_no_gates(self):
         res = mythos.monster_surge(self.game)
-        self.assertEqual(res["spawned"], [])
+        self.assertEqual(res.spawned, [])
 
 
 class ClueTests(MythosTestBase):
     def test_place_clues(self):
         res = mythos.place_clues(self.game, 2, rng=random.Random(1))
-        self.assertEqual(len(res["placed"]), 2)
+        self.assertEqual(len(res.placed), 2)
         self.assertEqual(len(self.state()["clues_on_board"]), 2)
 
     def test_place_clues_avoids_occupied(self):
         self.state()["clues_on_board"].append({"location": "arkham"})
         self.game.save(update_fields=["state"])
         res = mythos.place_clues(self.game, 10, rng=random.Random(1))
-        self.assertNotIn("arkham", res["placed"])
+        self.assertNotIn("arkham", res.placed)
 
 
 class ResolveMythosTests(MythosTestBase):
@@ -200,9 +207,10 @@ class ResolveMythosTests(MythosTestBase):
     def test_full_cycle(self):
         self.make_mythos_card("Событие 1", kind="Событие")
         res = mythos.resolve_mythos(self.game, rng=random.Random(1))
-        self.assertEqual(res["card"]["name"], "Событие 1")
-        self.assertEqual(res["omen"]["symbol"], "жёлтый")
-        self.assertIsNotNone(res["gate"])
+        self.assertIsInstance(res, ResolveMythosResult)
+        self.assertEqual(res.card.name, "Событие 1")
+        self.assertEqual(res.omen.symbol, "жёлтый")
+        self.assertIsNotNone(res.gate)
         self.assertEqual(len(self.state()["gates"]), 1)
         self.assertEqual(len(self.state()["clues_on_board"]), 1)
         self.assertEqual(self.state()["mythos_index"], 1)
@@ -231,7 +239,7 @@ class ResolveMythosTests(MythosTestBase):
         res = mythos.resolve_mythos(self.game, rng=random.Random(1))
         # doom: +2 от эффекта (знамение без врат не меняет doom)
         self.assertEqual(self.state()["doom"], 17)
-        self.assertEqual(res["effect_errors"], [])
+        self.assertEqual(res.effect_errors, [])
 
     def test_ignores_other_trigger(self):
         effect = {"trigger": "on_rest", "steps": [
@@ -245,7 +253,7 @@ class ResolveMythosTests(MythosTestBase):
         self.add_gate("arkham", "синий")
         self.make_mythos_card("Событие")
         res = mythos.resolve_mythos(self.game, rng=random.Random(1))
-        self.assertNotEqual(res["gate"]["location"], "arkham")
+        self.assertNotEqual(res.gate.location_id, "arkham")
 
 
 class RealMonsterTests(MythosTestBase):
@@ -275,7 +283,7 @@ class RealMonsterTests(MythosTestBase):
         self.assertEqual(m["name"], "Глубоководный")
         self.assertEqual(m["toughness"], 2)
         self.assertFalse(m["epic"])
-        self.assertEqual(res["monster_token_id"], m["token_id"])
+        self.assertEqual(res.monster_token_id, m["token_id"])
 
     def test_surge_spawns_real_monsters(self):
         c1 = self.make_monster_card("Гуль", 1)
@@ -335,8 +343,8 @@ class ReckoningTests(MythosTestBase):
         res = mythos.resolve_mythos(self.game, rng=random.Random(1))
         after = self.state()["investigators"][str(self.player.id)]["sanity"]
         self.assertEqual(after, before - 1)
-        self.assertTrue(any(a["source"] == "monster"
-                            for a in res["reckoning"]["applied"]))
+        self.assertTrue(any(a.source == "monster"
+                            for a in res.reckoning.applied))
 
     def test_ancient_reckoning_applies(self):
         effect = {"trigger": "on_reckoning", "steps": [
@@ -349,8 +357,8 @@ class ReckoningTests(MythosTestBase):
         res = mythos.resolve_mythos(self.game, rng=random.Random(1))
         # +1 от расплаты Древнего (знамение без врат doom не меняет)
         self.assertEqual(self.state()["doom"], before + 1)
-        self.assertTrue(any(a["source"] == "ancient"
-                            for a in res["reckoning"]["applied"]))
+        self.assertTrue(any(a.source == "ancient"
+                            for a in res.reckoning.applied))
 
     def test_condition_reckoning_applies(self):
         effect = {"trigger": "on_reckoning", "steps": [
@@ -376,14 +384,14 @@ class ReckoningTests(MythosTestBase):
         res = mythos.resolve_mythos(self.game, rng=random.Random(1))
         inv = self.state()["investigators"][str(self.player.id)]
         self.assertEqual(len(inv["inventory"]["clues"]), before + 1)
-        self.assertTrue(any(a["source"] == "inventory"
-                            for a in res["reckoning"]["applied"]))
+        self.assertTrue(any(a.source == "inventory"
+                            for a in res.reckoning.applied))
 
     def test_no_reckoning_when_no_sources(self):
         self.make_mythos_card("Событие")
         res = mythos.resolve_mythos(self.game, rng=random.Random(1))
-        self.assertEqual(res["reckoning"]["applied"], [])
-        self.assertEqual(res["reckoning"]["errors"], [])
+        self.assertEqual(res.reckoning.applied, [])
+        self.assertEqual(res.reckoning.errors, [])
 
 
 class ReckoningMarkupTests(MythosTestBase):

@@ -725,9 +725,11 @@ def resolve_mythos(user, game: Game) -> dict[str, Any]:
         raise LobbyError(str(e))
 
     game.save(update_fields=["state"])
-    log(game, f"{user.name}: карта Мифа «{result['card']['name']}»")
-    broadcast_game_update(game, {"action": "mythos_resolved", "result": result})
-    return result
+    log(game, f"{user.name}: карта Мифа «{result.card.name}»")
+    payload = result.model_dump()
+    broadcast_game_update(game, {
+        "action": "mythos_resolved", "result": payload})
+    return payload
 
 
 @transaction.atomic

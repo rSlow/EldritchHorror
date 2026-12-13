@@ -90,3 +90,109 @@ class EffectLossResult(BaseModel):
     event: str
     remaining_loss: int
     defeated: bool = False
+
+
+class EffectRunError(BaseModel):
+    """Ошибка применения эффекта карты (для результатов-агрегатов)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    card_id: int | None = None
+    source: str | None = None
+    error: str = ""
+
+
+class ReckoningEntry(BaseModel):
+    """Источник, чей on_reckoning-эффект применился (Расплата)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    source: str
+    card_id: int | None = None
+    name: str | None = None
+    player_id: int | None = None
+
+
+class ReckoningResult(BaseModel):
+    """Результат Расплаты (`effect_hooks.apply_reckoning`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    applied: list[ReckoningEntry] = Field(default_factory=list)
+    log: list[dict[str, Any]] = Field(default_factory=list)
+    errors: list[EffectRunError] = Field(default_factory=list)
+
+
+class DoomResult(BaseModel):
+    """Результат изменения безысходности (`mythos.modify_doom`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    doom: int
+    awakened: bool = False
+    delta: int = 0
+
+
+class OmenResult(BaseModel):
+    """Результат сдвига знамения (`mythos.advance_omen`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    omen: int
+    symbol: str
+    doom: int
+    gates: int = 0
+
+
+class GateResult(BaseModel):
+    """Результат открытия врат (`mythos.open_gate`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    location_id: str
+    symbol: str | None = None
+    monster_token_id: int | None = None
+    doom: int = 0
+
+
+class SurgeResult(BaseModel):
+    """Результат наплыва монстров (`mythos.monster_surge`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    symbol: str
+    spawned: list[int] = Field(default_factory=list)
+
+
+class CluesResult(BaseModel):
+    """Результат выкладывания улик (`mythos.place_clues`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    placed: list[str] = Field(default_factory=list)
+
+
+class MythosCardInfo(BaseModel):
+    """Карта Мифа, которую разыграли (id/имя/признак)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: int
+    name: str
+    kind: str = ""
+
+
+class ResolveMythosResult(BaseModel):
+    """Результат полного розыгрыша карты Мифа (`mythos.resolve_mythos`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    card: MythosCardInfo
+    omen: OmenResult
+    reckoning: ReckoningResult
+    gate: GateResult | None = None
+    surge: SurgeResult
+    clues: CluesResult
+    text: str = ""
+    log: list[dict[str, Any]] = Field(default_factory=list)
+    effect_errors: list[str] = Field(default_factory=list)

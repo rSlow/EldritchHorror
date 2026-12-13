@@ -304,12 +304,14 @@ union `Step` по `op` (35 операций), union `Condition` по `type` (18 
 **Осталось:** (1) после миграции разметки включить `extra="forbid"` в
 `StepBase`/`EffectSide`/`CardEffect`; (2) `choice` и оставшиеся
 result-словари (`fight_monster`, действия, записи лога эффектов).
-Сделано следом (13.12.2026): `PendingChoice.cost` → `OptionalCost`,
-`resume` → union `CombatResume`/`EffectLossResume` по `kind`; результаты
-реакций/продолжения боя — `ReactionResolveResult`, `CombatResumeResult`,
-`CombatCheckResult`, `EffectLossResult` (`engine/results.py`); хуки/
-реакции читают метаданные через `SideMeta` (`read_side_meta`),
-`effects._side_effect` удалён.
+Сделано следом (13.12.2026): результаты Мифа/Расплаты — модели
+(`DoomResult`/`OmenResult`/`GateResult`/`SurgeResult`/`CluesResult`/
+`ResolveMythosResult`, `ReckoningResult`); `PendingChoice.cost` →
+`OptionalCost`, `resume` → union `CombatResume`/`EffectLossResume` по
+`kind`; результаты реакций/продолжения боя — `ReactionResolveResult`,
+`CombatResumeResult`, `CombatCheckResult`, `EffectLossResult`
+(`engine/results.py`); хуки/реакции читают метаданные через `SideMeta`
+(`read_side_meta`), `effects._side_effect` удалён.
 
 **Проблема.** Эффекты карт (`Card.effect`) и шаги `steps` — произвольные
 dict: `{"op": "restore", ...}`. Нет статической проверки полей, опечатки

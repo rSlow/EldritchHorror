@@ -936,7 +936,7 @@ def _op_open_gate(
         symbol=step.symbol,
         rng=ctx.rng,
     )
-    return {"op": "open_gate", **res}
+    return {"op": "open_gate", **res.model_dump()}
 
 
 def _op_start_combat(

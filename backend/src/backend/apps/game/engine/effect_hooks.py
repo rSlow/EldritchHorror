@@ -20,6 +20,11 @@ from __future__ import annotations
 from typing import Any
 
 from apps.game.engine import effect_models, effects
+from apps.game.engine.results import (
+    EffectRunError,
+    ReckoningEntry,
+    ReckoningResult,
+)
 from apps.game.models import Card, Game
 from apps.game.engine.state import load_game_state
 from apps.game.engine.triggers import EffectTrigger
@@ -133,7 +138,7 @@ def apply_reckoning(
     game: Game,
     *,
     rng: Any = None,
-) -> dict[str, Any]:
+) -> ReckoningResult:
     """Расплата: применяет эффекты on_reckoning всех источников на поле.
 
     По правилам в фазе Мифа (шаг «Расплата») срабатывает всё с красным
@@ -143,13 +148,13 @@ def apply_reckoning(
     Для каждого источника берётся его карта (Card.effect) и применяется
     сторона с trigger="on_reckoning".
 
-    Возвращает {"applied": [источник...], "log": [...], "errors": [...]}.
-    Меняет Game.state в памяти; сохранение/broadcast — в сервисе.
+    Возвращает `ReckoningResult` (модель). Меняет Game.state в памяти;
+    сохранение/broadcast — в сервисе.
     """
     state = load_game_state(game)
-    applied: list[dict[str, Any]] = []
+    applied: list[ReckoningEntry] = []
     log: list[dict[str, Any]] = []
-    errors: list[dict[str, Any]] = []
+    errors: list[EffectRunError] = []
 
     def _run(
         card_id: int | None, *, source: str, ctx: effects.EffectContext
@@ -164,11 +169,11 @@ def apply_reckoning(
             side=0, ctx=ctx,
         )
         if res["error"]:
-            errors.append({"source": source, "card_id": card_id,
-                           "error": res["error"]})
+            errors.append(EffectRunError(
+                source=source, card_id=card_id, error=res["error"]))
         elif res["applied"]:
-            applied.append({"source": source, "card_id": card_id,
-                            "name": card.name})
+            applied.append(ReckoningEntry(
+                source=source, card_id=card_id, name=card.name))
             log.extend(res["log"])
 
     # 1) Монстры на поле (по card_id)
@@ -198,9 +203,9 @@ def apply_reckoning(
             ctx=effects.EffectContext(rng=rng),
         )
         for cid in res["applied"]:
-            applied.append({"source": "inventory", "card_id": cid,
-                            "player_id": int(pid)})
+            applied.append(ReckoningEntry(
+                source="inventory", card_id=cid, player_id=int(pid)))
         log.extend(res["log"])
-        errors.extend(res["errors"])
+        errors.extend(EffectRunError(**err) for err in res["errors"])
 
-    return {"applied": applied, "log": log, "errors": errors}
+    return ReckoningResult(applied=applied, log=log, errors=errors)

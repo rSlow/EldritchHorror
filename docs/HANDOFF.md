@@ -329,6 +329,14 @@
   `mythos`/`reactions` передают константы вместо строк.
   `test_effects.EffectTriggerEnumTests` (+5). Всего **297 тестов**.
 
+- Готово (результаты Мифа/Расплаты): `mythos.modify_doom/advance_omen/
+  open_gate/monster_surge/place_clues/resolve_mythos` возвращают модели
+  (`DoomResult`, `OmenResult`, `GateResult`, `SurgeResult`, `CluesResult`,
+  `ResolveMythosResult` + `MythosCardInfo`); `effect_hooks.apply_reckoning`
+  → `ReckoningResult` (`ReckoningEntry`/`EffectRunError`). Сервис
+  `resolve_mythos` отдаёт JSON через `model_dump()`. Тесты переведены на
+  атрибуты (+проверки типов). Всего **338 тестов**.
+
 - Готово (location_id): локации в state — стабильные id; JSON-ключ —
   `location_id` (старый `location` принимается только на чтение через
   `validation_alias` — совместимость legacy-состояний).
@@ -486,8 +494,8 @@
 **Следующий шаг — оставшиеся result-словари и `choice`** (см.
 `docs/backlog.md`, раздел «DSL эффектов → pydantic-модели», блок
 «Осталось»): `fight_monster` (результат боя), результаты действий,
-записи лога эффектов, `choice`. Затем включить `extra="forbid"` в
-моделях DSL после миграции разметки.
+записи лога эффектов, `choice` (результаты Мифа/Расплаты уже модели).
+Затем включить `extra="forbid"` в моделях DSL после миграции разметки.
 
 После этого — продолжить разметку эффектов:
 - остальные карты core с `[Расплата]` (сложные: 3611 Пёс Тиндалоса,
