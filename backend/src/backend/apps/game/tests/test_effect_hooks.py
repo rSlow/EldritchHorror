@@ -30,7 +30,7 @@ class HookTestBase(TestCase):
 
     def _inv(self, location):
         return {
-            "card_id": None, "name": "Test", "location": location,
+            "card_id": None, "name": "Test", "location_id": location,
             "health": 3, "max_health": 5, "sanity": 3, "max_sanity": 5,
             "skills": {"Знания": 2, "Общение": 3, "Внимание": 2, "Сила": 2, "Воля": 2},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
@@ -159,7 +159,7 @@ class AcquireActionEffectTests(HookTestBase):
 class CombatEffectTests(HookTestBase):
     def _add_monster(self, token_id, location, toughness=5):
         self.game.state["monsters"].append({
-            "token_id": token_id, "name": "Гуль", "location": location,
+            "token_id": token_id, "name": "Гуль", "location_id": location,
             "toughness": toughness, "current_health": 0,
             "horror": None, "damage": None, "epic": False, "abilities": [],
         })
@@ -194,7 +194,7 @@ class SpecialPlayTests(HookTestBase):
 
     def _add_monster(self, token_id, location, toughness=5):
         self.game.state["monsters"].append({
-            "token_id": token_id, "name": "Гуль", "location": location,
+            "token_id": token_id, "name": "Гуль", "location_id": location,
             "toughness": toughness, "current_health": 0,
             "horror": None, "damage": None, "epic": False, "abilities": [],
         })

@@ -237,10 +237,10 @@ dict и копирует модель (изоляция мутаций, как �
 `Expedition`/`Ruins`/`OngoingCard`. `GameState.world` — индекс по id
 (`WorldLocation.name` для UI), legacy-состояния с именами нормализуются
 валидатором. Хелперы `resolve_location_id`/`location_name` (`state.py`)
-— перевод имя↔id на границе (API/разметка/логи). JSON-ключ поля в state
-исторически `location` (`serialization_alias`) для совместимости;
-значение — id. `actions`/`encounters`/`effects`/`mythos`/`combat` —
-на id; разметка эффектов может использовать имена (резолвятся).
+— перевод имя↔id на границе (API/разметка/логи). JSON-ключ в state —
+`location_id`; старый `location` принимается на чтение
+(`validation_alias`). `actions`/`encounters`/`effects`/`mythos`/`combat`
+— на id; разметка эффектов может использовать имена (резолвятся).
 
 **Проблема.** В `state` локации хранятся по ИМЕНИ (`"Аркхэм"`), а граф
 путей (`paths`) и `world` — по `id`. Поэтому в `actions.py` идёт

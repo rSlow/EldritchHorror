@@ -329,9 +329,9 @@
   `mythos`/`reactions` передают константы вместо строк.
   `test_effects.EffectTriggerEnumTests` (+5). Всего **297 тестов**.
 
-- Готово (location_id): локации в state — стабильные id (`location_id`
-  в моделях; JSON-ключ исторически `location` через
-  `serialization_alias` — совместимость со старыми состояниями).
+- Готово (location_id): локации в state — стабильные id; JSON-ключ —
+  `location_id` (старый `location` принимается только на чтение через
+  `validation_alias` — совместимость legacy-состояний).
   `GameState.world` — индекс по id (`WorldLocation.name` для UI/логов);
   legacy-состояния с именами нормализуются валидатором `GameState` по
   карте мира. `resolve_location_id`/`location_name` (`state.py`) —

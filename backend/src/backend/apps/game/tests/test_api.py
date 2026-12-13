@@ -38,7 +38,7 @@ class ApiTestBase(TestCase):
 
     def _inv(self, location):
         return {
-            "card_id": None, "name": "Test", "location": location,
+            "card_id": None, "name": "Test", "location_id": location,
             "health": 3, "max_health": 5, "sanity": 3, "max_sanity": 5,
             "skills": {"Знания": 2, "Общение": 3, "Внимание": 2, "Сила": 3, "Воля": 3},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
@@ -116,7 +116,7 @@ class LocalMoveApiTests(ApiTestBase):
             "cairo": {"id": "cairo", "type": "city"},
             "pyramids": {"id": "pyramids", "type": "wild"},
         }
-        self.game.state["investigators"][str(self.players[0].id)]["location"] = "cairo"
+        self.game.state["investigators"][str(self.players[0].id)]["location_id"] = "cairo"
         self.game.save()
         r = self.post("/api/game/games/API001/local-move",
                       {"to_location": "pyramids"}, 0)

@@ -34,7 +34,7 @@ class EffectsTestBase(TestCase):
 
     def _inv(self, location):
         return {
-            "card_id": None, "name": "Test", "location": location,
+            "card_id": None, "name": "Test", "location_id": location,
             "health": 3, "max_health": 5, "sanity": 3, "max_sanity": 5,
             "skills": {"Знания": 2, "Общение": 3, "Внимание": 2, "Сила": 2, "Воля": 2},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
@@ -112,7 +112,7 @@ class MoveDelayTests(EffectsTestBase):
     def test_move(self):
         eff = {"steps": [{"op": "move", "target": "self", "to_location": "rome"}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(self.inv(1)["location"], "rome")
+        self.assertEqual(self.inv(1)["location_id"], "rome")
 
     def test_delay(self):
         eff = {"steps": [{"op": "delay", "target": "self"}]}
@@ -173,7 +173,7 @@ class ConditionTests(EffectsTestBase):
 class MonsterTests(EffectsTestBase):
     def _add_monster(self, token_id, location, toughness=2, epic=False):
         self.game.state["monsters"].append({
-            "token_id": token_id, "name": "Гуль", "location": location,
+            "token_id": token_id, "name": "Гуль", "location_id": location,
             "toughness": toughness, "current_health": 0,
             "horror": None, "damage": None, "epic": epic, "abilities": [],
         })
@@ -260,7 +260,7 @@ class ResolveTests(EffectsTestBase):
     def test_resolve_choice_location(self):
         eff = {"steps": [{"op": "move", "target": "self", "to_location": "$choice.location"}]}
         effects.apply_effect(self.game, eff, {"player_id": 1, "choice": {"location": "cairo"}})
-        self.assertEqual(self.inv(1)["location"], "cairo")
+        self.assertEqual(self.inv(1)["location_id"], "cairo")
 
     def test_resolve_ctx_monster(self):
         self.game.state["monsters"].append({
@@ -436,7 +436,7 @@ class RollbackTests(EffectsTestBase):
 
     def _add_monster(self, token_id, location, toughness=5):
         self.game.state["monsters"].append({
-            "token_id": token_id, "name": "Гуль", "location": location,
+            "token_id": token_id, "name": "Гуль", "location_id": location,
             "toughness": toughness, "current_health": 0,
             "horror": None, "damage": None, "epic": False, "abilities": [],
         })
@@ -747,7 +747,7 @@ class HealMoveMonsterTests(EffectsTestBase):
 
     def _add_monster(self, token_id, location, toughness=5, current_health=0):
         self.game.state["monsters"].append({
-            "token_id": token_id, "name": "Гуль", "location": location,
+            "token_id": token_id, "name": "Гуль", "location_id": location,
             "toughness": toughness, "current_health": current_health,
             "horror": None, "damage": None, "epic": False, "abilities": [],
         })
@@ -775,13 +775,13 @@ class HealMoveMonsterTests(EffectsTestBase):
         self._add_monster(7, "arkham")
         eff = {"steps": [{"op": "move_monster", "token_id": 7, "to_location": "london"}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(self.game.state["monsters"][0]["location"], "london")
+        self.assertEqual(self.game.state["monsters"][0]["location_id"], "london")
 
     def test_move_monster_from_ctx(self):
         self._add_monster(7, "arkham")
         eff = {"steps": [{"op": "move_monster", "to_location": "london"}]}
         effects.apply_effect(self.game, eff, {"player_id": 1, "monster_token_id": 7})
-        self.assertEqual(self.game.state["monsters"][0]["location"], "london")
+        self.assertEqual(self.game.state["monsters"][0]["location_id"], "london")
 
 
 class NearestLocationTests(EffectsTestBase):

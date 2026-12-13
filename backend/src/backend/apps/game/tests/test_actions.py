@@ -43,7 +43,7 @@ class ActionsTestBase(TestCase):
 
     def _inv(self, location):
         return {
-            "card_id": None, "name": "Test", "location": location,
+            "card_id": None, "name": "Test", "location_id": location,
             "health": 3, "max_health": 5, "sanity": 3, "max_sanity": 5,
             "skills": {"Знания": 2, "Общение": 3, "Внимание": 2, "Сила": 2, "Воля": 2},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
@@ -77,13 +77,13 @@ class RestTests(ActionsTestBase):
     def test_rest_dreamlands_by_clue(self):
         actions.do_rest(self.game, self.players[0].id, enter_dreamlands=True, spend_clue=True)
         inv = self.inv(0)
-        self.assertEqual(inv["location"], "enchanted-wood")
+        self.assertEqual(inv["location_id"], "enchanted-wood")
         self.assertEqual(len(inv["inventory"]["clues"]), 1)
 
 
 class AcquireTests(ActionsTestBase):
     def test_acquire_not_in_city(self):
-        self.inv(0)["location"] = "amazon"
+        self.inv(0)["location_id"] = "amazon"
         with self.assertRaises(actions.ActionError):
             actions.do_acquire(self.game, self.players[0].id)
 
@@ -92,7 +92,7 @@ class AcquireTests(ActionsTestBase):
         self.game.state["world"] = {
             "phnom-penh": {"id": "phnom-penh", "type": "city"},
         }
-        self.inv(0)["location"] = "phnom-penh"
+        self.inv(0)["location_id"] = "phnom-penh"
         res = actions.do_acquire(
             self.game, self.players[0].id, rng=random.Random(1)
         )
@@ -138,7 +138,7 @@ class TradeTests(ActionsTestBase):
         self.assertIn("train", [t["transport"] for t in self.inv(1)["inventory"]["tickets"]])
 
     def test_trade_different_location_blocked(self):
-        self.inv(1)["location"] = "london"
+        self.inv(1)["location_id"] = "london"
         with self.assertRaises(actions.ActionError):
             actions.do_trade(self.game, self.players[0].id, to_player_id=self.players[1].id,
                              items=[actions.TradeItem(type="clue", value=1)])
@@ -174,7 +174,7 @@ class TravelTests(ActionsTestBase):
         self.game.save(update_fields=["state"])
         res = actions.do_travel(
             self.game, self.players[0].id, to_location="london", ticket="ship")
-        self.assertEqual(self.inv(0)["location"], "london")
+        self.assertEqual(self.inv(0)["location_id"], "london")
         self.assertNotIn("ship", self.inv(0)["inventory"]["tickets"])
         self.assertEqual(res["ticket_used"], "ship")
         self.assertEqual(res["path_type"], "ship")
@@ -182,10 +182,10 @@ class TravelTests(ActionsTestBase):
     def test_travel_without_ticket_on_path(self):
         # Клетка 4 связана с Клеткой 5 тропой — без билета можно.
         # Ставим сыщика в Клетку 4.
-        self.inv(0)["location"] = "space-4"
+        self.inv(0)["location_id"] = "space-4"
         self.game.save(update_fields=["state"])
         actions.do_travel(self.game, self.players[0].id, to_location="space-5")
-        self.assertEqual(self.inv(0)["location"], "space-5")
+        self.assertEqual(self.inv(0)["location_id"], "space-5")
 
     def test_travel_without_ticket_on_train_blocked(self):
         # Клетка 5 — путь поезда, без билета нельзя
@@ -233,16 +233,16 @@ class LocalMoveTests(ActionsTestBase):
         self.game.save(update_fields=["state"])
 
     def test_local_move_works(self):
-        self.inv(0)["location"] = "cairo"
+        self.inv(0)["location_id"] = "cairo"
         self.game.save(update_fields=["state"])
         res = actions.do_local_move(
             self.game, self.players[0].id, to_location="pyramids")
-        self.assertEqual(self.inv(0)["location"], "pyramids")
+        self.assertEqual(self.inv(0)["location_id"], "pyramids")
         self.assertEqual(res["path_type"], "local")
         self.assertTrue(self.inv(0)["local_paths_used"])
 
     def test_local_move_once_per_round(self):
-        self.inv(0)["location"] = "cairo"
+        self.inv(0)["location_id"] = "cairo"
         self.game.save(update_fields=["state"])
         actions.do_local_move(
             self.game, self.players[0].id, to_location="pyramids")
@@ -251,7 +251,7 @@ class LocalMoveTests(ActionsTestBase):
                 self.game, self.players[0].id, to_location="cairo")
 
     def test_local_move_reset_next_round(self):
-        self.inv(0)["location"] = "cairo"
+        self.inv(0)["location_id"] = "cairo"
         self.game.save(update_fields=["state"])
         actions.do_local_move(
             self.game, self.players[0].id, to_location="pyramids")
@@ -260,7 +260,7 @@ class LocalMoveTests(ActionsTestBase):
         # Теперь снова можно
         actions.do_local_move(
             self.game, self.players[0].id, to_location="cairo")
-        self.assertEqual(self.inv(0)["location"], "cairo")
+        self.assertEqual(self.inv(0)["location_id"], "cairo")
 
     def test_local_move_not_local_path_blocked(self):
         # Аркхэм — Лондон кораблём, не местный путь
@@ -269,14 +269,14 @@ class LocalMoveTests(ActionsTestBase):
                 self.game, self.players[0].id, to_location="london")
 
     def test_local_move_not_neighbor_blocked(self):
-        self.inv(0)["location"] = "cairo"
+        self.inv(0)["location_id"] = "cairo"
         self.game.save(update_fields=["state"])
         with self.assertRaises(actions.ActionError):
             actions.do_local_move(
                 self.game, self.players[0].id, to_location="arkham")
 
     def test_local_move_delayed_blocked(self):
-        self.inv(0)["location"] = "cairo"
+        self.inv(0)["location_id"] = "cairo"
         self.inv(0)["delayed"] = True
         self.game.save(update_fields=["state"])
         with self.assertRaises(actions.ActionError):
@@ -284,7 +284,7 @@ class LocalMoveTests(ActionsTestBase):
                 self.game, self.players[0].id, to_location="pyramids")
 
     def test_local_move_same_location_blocked(self):
-        self.inv(0)["location"] = "cairo"
+        self.inv(0)["location_id"] = "cairo"
         self.game.save(update_fields=["state"])
         with self.assertRaises(actions.ActionError):
             actions.do_local_move(
@@ -292,7 +292,7 @@ class LocalMoveTests(ActionsTestBase):
 
     def test_local_move_does_not_consume_action(self):
         # Перемещение по местному пути не регистрируется как действие
-        self.inv(0)["location"] = "cairo"
+        self.inv(0)["location_id"] = "cairo"
         self.game.save(update_fields=["state"])
         actions.do_local_move(
             self.game, self.players[0].id, to_location="pyramids")

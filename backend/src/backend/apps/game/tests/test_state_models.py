@@ -15,6 +15,7 @@ from apps.game.engine.state import (
     location_name,
     resolve_location_id,
     save_game_state,
+    save_investigator,
 )
 from apps.game.engine.state_models import (
     Deck,
@@ -122,3 +123,16 @@ class CollectionKeyTests(TestCase):
         self.assertEqual(resolve_location_id(world, "arkham"), "arkham")
         self.assertEqual(location_name(world, "arkham"), "Аркхэм")
         self.assertEqual(location_name(world, "unknown"), "unknown")
+
+    def test_legacy_location_key_accepted_on_read(self):
+        """Старый ключ `location` читается (алиас), но поле — location_id."""
+        inv = InvestigatorState.model_validate({"location": "arkham"})
+        self.assertEqual(inv.location_id, "arkham")
+
+    def test_save_writes_location_id_key(self):
+        """save_investigator пишет JSON-ключ `location_id`, не `location`."""
+        self.game.state = {"investigators": {"1": {"location": "arkham"}}}
+        save_investigator(self.game, 1, InvestigatorState(location_id="london"))
+        raw = self.game.state["investigators"]["1"]
+        self.assertEqual(raw["location_id"], "london")
+        self.assertNotIn("location", raw)

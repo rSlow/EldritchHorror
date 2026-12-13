@@ -179,7 +179,7 @@ class ClueItem(TokenItem):
     """Улика: жетон с id локации, куда она выкладывается."""
 
     location_id: str = Field(
-        validation_alias=LOCATION_ALIAS, serialization_alias="location"
+        validation_alias=LOCATION_ALIAS
     )
 
 
@@ -324,7 +324,7 @@ class InvestigatorState(BaseModel):
 
     card_id: int | None = None
     name: str = ""
-    location_id: str = Field(default="", validation_alias=LOCATION_ALIAS, serialization_alias="location")
+    location_id: str = Field(default="", validation_alias=LOCATION_ALIAS)
     health: int = 0
     max_health: int = 0
     sanity: int = 0
@@ -365,7 +365,7 @@ class Monster(BaseModel):
     token_id: int = 0
     card_id: int | None = None
     name: str = ""
-    location_id: str = Field(default="", validation_alias=LOCATION_ALIAS, serialization_alias="location")
+    location_id: str = Field(default="", validation_alias=LOCATION_ALIAS)
     toughness: int = 1
     current_health: int = 0
     horror: MonsterCheck | None = None
@@ -382,7 +382,7 @@ class Gate(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    location_id: str = Field(validation_alias=LOCATION_ALIAS, serialization_alias="location")
+    location_id: str = Field(validation_alias=LOCATION_ALIAS)
     symbol: str = ""
 
 
@@ -391,7 +391,7 @@ class ClueOnBoard(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    location_id: str = Field(validation_alias=LOCATION_ALIAS, serialization_alias="location")
+    location_id: str = Field(validation_alias=LOCATION_ALIAS)
 
 
 class TurnState(BaseModel):
@@ -530,7 +530,7 @@ class Expedition(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    location_id: str = Field(default="", validation_alias=LOCATION_ALIAS, serialization_alias="location")
+    location_id: str = Field(default="", validation_alias=LOCATION_ALIAS)
 
 
 class Ruins(BaseModel):
@@ -538,7 +538,7 @@ class Ruins(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    location_id: str = Field(default="", validation_alias=LOCATION_ALIAS, serialization_alias="location")
+    location_id: str = Field(default="", validation_alias=LOCATION_ALIAS)
 
 
 class OngoingCard(BaseModel):
@@ -552,7 +552,7 @@ class OngoingCard(BaseModel):
     card_id: int
     name: str = ""
     kind: str = ""
-    location_id: str = Field(default="", validation_alias=LOCATION_ALIAS, serialization_alias="location")
+    location_id: str = Field(default="", validation_alias=LOCATION_ALIAS)
 
 
 class MythosCardRef(BaseModel):

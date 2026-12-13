@@ -31,7 +31,7 @@ class CombatTestBase(TestCase):
 
     def _inv(self, location):
         return {
-            "card_id": None, "name": "Test", "location": location,
+            "card_id": None, "name": "Test", "location_id": location,
             "health": 5, "max_health": 5, "sanity": 5, "max_sanity": 5,
             "skills": {"Знания": 2, "Общение": 2, "Внимание": 2, "Сила": 3, "Воля": 3},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},

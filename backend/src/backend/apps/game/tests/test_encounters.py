@@ -46,7 +46,7 @@ class EncounterTestBase(TestCase):
 
     def _inv(self, location):
         return {
-            "card_id": None, "name": "Test", "location": location,
+            "card_id": None, "name": "Test", "location_id": location,
             "health": 5, "max_health": 5, "sanity": 5, "max_sanity": 5,
             "skills": {"Знания": 2, "Общение": 2, "Внимание": 2, "Сила": 3, "Воля": 3},
             "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0, "Сила": 0, "Воля": 0},
@@ -60,12 +60,12 @@ class EncounterTestBase(TestCase):
         return self.game.state["investigators"][str(self.player.id)]
 
     def set_location(self, location):
-        self.inv()["location"] = location
+        self.inv()["location_id"] = location
         self.game.save(update_fields=["state"])
 
     def add_monster(self, token_id=1, location="arkham", epic=False):
         self.game.state["monsters"].append({
-            "token_id": token_id, "name": "Гуль", "location": location,
+            "token_id": token_id, "name": "Гуль", "location_id": location,
             "toughness": 2, "current_health": 0,
             "horror": None, "damage": None, "epic": epic, "abilities": [],
         })
@@ -416,7 +416,7 @@ class ResolveEncounterTests(EncounterTestBase):
         encounters.resolve_encounter(
             self.game, self.player.id, "america",
             choice={"location": "london"})
-        self.assertEqual(self.inv()["location"], "london")
+        self.assertEqual(self.inv()["location_id"], "london")
 
     def test_effect_error_reported(self):
         # Кривой эффект не роняет розыгрыш, а попадает в effect_errors

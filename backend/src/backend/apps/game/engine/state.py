@@ -16,7 +16,7 @@
         "<player_id>": {
             "card_id": 1,                 # id листа сыщика
             "name": "Акачи Оньеле",
-            "location": "south-africa",   # id локации (имя — в world)
+            "location_id": "south-africa",   # id локации (имя — в world)
             "health": 5,                  # текущее здоровье
             "max_health": 5,              # максимум здоровья
             "sanity": 7,                  # текущий рассудок
