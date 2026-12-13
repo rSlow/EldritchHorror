@@ -75,6 +75,7 @@ OPS = (
     "open_gate",
     "start_combat",
     "ambush",
+    "choose_location",
     "modify_doom",
     "place_clue",
     "discard_clue",
@@ -257,6 +258,24 @@ def _resolve_params(
     params: dict[str, Any], ctx: EffectContext
 ) -> dict[str, Any]:
     return {k: _resolve(v, ctx) for k, v in params.items()}
+
+
+def bind_ctx(value: Any, ctx: EffectContext) -> Any:
+    """Заменяет ссылки ``$ctx.x`` значениями контекста (рекурсивно).
+
+    Нужно для отложенных шагов (`optional`/`choose_location`): они
+    применяются позже, когда исходного контекста уже нет. Ссылки
+    `$choice.*` НЕ трогаем — их разрешит ответ игрока.
+    """
+    if isinstance(value, str):
+        if value.startswith("$ctx."):
+            return _resolve(value, ctx)
+        return value
+    if isinstance(value, list):
+        return [bind_ctx(item, ctx) for item in value]
+    if isinstance(value, dict):
+        return {key: bind_ctx(item, ctx) for key, item in value.items()}
+    return value
 
 
 # ---------------------------------------------------------------------------
@@ -1243,6 +1262,67 @@ def _op_ambush(
     )
 
 
+def _op_choose_location(
+    game, step: effect_models.ChooseLocationStep, ctx: EffectContext
+):
+    """Игрок выбирает локацию; шаги применяются после ответа.
+
+    Варианты: явный список `locations` или соседние локации от `from`
+    (по умолчанию ctx.location), отфильтрованные по карте мира. Ставит
+    `pending_choice(kind="location")`; ответ — `/reaction` с `location`.
+
+    Ссылки `$ctx.*` в отложенных шагах заменяются значениями СЕЙЧАС
+    (`bind_ctx`) — при ответе контекста эффекта уже нет; `$choice.location`
+    подставится при применении.
+
+    Кто выбирает: `player_id` (обычно ближайший сыщик), иначе
+    ctx.player_id; если это не сыщик партии (напр. Расплата с
+    player_id=0) — первый сыщик (наименьший id).
+    """
+    from apps.game.engine import paths, reactions
+
+    state = _state(game)
+    base = resolve_location_id(
+        state.world, _resolve(step.from_location, ctx) or ctx.location)
+    if step.locations:
+        options = [
+            resolve_location_id(state.world, loc) for loc in step.locations
+        ]
+    elif step.adjacent and base:
+        options = [edge["to"] for edge in paths.neighbors(base)]
+    else:
+        options = []
+    options = [loc for loc in options if loc]
+    if state.world:
+        options = [loc for loc in options if loc in state.world]
+    options = list(dict.fromkeys(options))  # без повторов, порядок сохранён
+
+    raw_pid = _resolve(step.player_id, ctx)
+    if raw_pid is None:
+        raw_pid = ctx.player_id
+    pid = int(raw_pid) if raw_pid else None
+    if pid is None or pid not in state.investigators:
+        pid = min(state.investigators) if state.investigators else None
+    if pid is None:
+        raise EffectError("Не указан сыщик для выбора локации")
+
+    if not options:
+        return log_models.ChooseLocationLog(skipped="нет вариантов")
+    existing = reactions.get_pending(game)
+    if existing is not None:
+        return log_models.ChooseLocationLog(
+            options=options, pending_id=existing.id,
+            skipped="уже ждём ответа")
+
+    steps = [bind_ctx(s.model_dump(), ctx) for s in step.steps]
+    pending = reactions.build_location_pending(
+        game, player_id=pid, options=options, steps=steps,
+        prompt=step.prompt,
+    )
+    return log_models.ChooseLocationLog(
+        options=options, pending=True, pending_id=pending.id)
+
+
 def _op_modify_doom(game, step: effect_models.ModifyDoomStep, ctx: EffectContext):
     state = _state(game)
     amount = step.amount
@@ -1444,7 +1524,7 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
     pending = reactions.build_optional_pending(
         game,
         player_id=pid,
-        steps=[s.model_dump() for s in step.steps],
+        steps=[bind_ctx(s.model_dump(), ctx) for s in step.steps],
         cost=cost.model_dump(exclude_none=True) if cost else {},
         prompt=step.prompt,
         resume=ctx.resume or None,
@@ -1497,6 +1577,7 @@ _HANDLERS = {
     "open_gate": _op_open_gate,
     "start_combat": _op_start_combat,
     "ambush": _op_ambush,
+    "choose_location": _op_choose_location,
     "modify_doom": _op_modify_doom,
     "place_clue": _op_place_clue,
     "discard_clue": _op_discard_clue,

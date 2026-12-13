@@ -293,6 +293,16 @@ class AmbushLog(LogEntryBase):
     pending_id: str | None = None
 
 
+class ChooseLocationLog(LogEntryBase):
+    """op=choose_location: постановка выбора локации игроком."""
+
+    op: Literal["choose_location"] = "choose_location"
+    options: list[str] = Field(default_factory=list)
+    pending: bool = False
+    pending_id: str | None = None
+    skipped: str | None = None
+
+
 class ModifyDoomLog(LogEntryBase):
     """op=modify_doom: изменение безысходности."""
 
@@ -399,6 +409,7 @@ LOG_MODELS = (
     OpenGateLog,
     StartCombatLog,
     AmbushLog,
+    ChooseLocationLog,
     ModifyDoomLog,
     PlaceClueLog,
     DiscardClueLog,

@@ -216,7 +216,7 @@
 
 Модуль: `apps/game/engine/reactions.py` (`find_reactions`,
 `find_reactions_for_target`, `build_pending`, `resolve`,
-`make_loss_guard`). Тесты: `apps/game/tests/test_reactions.py` (28).
+`make_loss_guard`). Тесты: `apps/game/tests/test_reactions.py` (31).
 
 ## Ожидающий выбор (`pending_choice`)
 
@@ -229,6 +229,8 @@
 |------------|-------------------------------------------|--------------|
 | `reaction` | Реакция `on_event` (защита от потери)     | применить/отказаться |
 | `optional` | Необязательный шаг `op=optional` («можете …») | согласиться/отказаться |
+| `location` | Выбор локации `op=choose_location`        | `location` (id из `options`) |
+| `combat`   | Немедленный бой из эффекта                | через `POST /fight` |
 | `grant`    | Передача действия (Этап 3)                | согласиться/отказаться |
 
 Поля модели:
@@ -237,14 +239,17 @@
   `target_player_id`, `monster_token_id`;
 - для `kind="optional"`: `steps` (сырой DSL-payload), `cost` — модель
   `OptionalCost`, `prompt`;
+- для `kind="location"`: `options` (допустимые id локаций), `steps`,
+  `prompt`;
+- для `kind="combat"`: `monster_token_id`, `prompt`;
 - `resume` — модель `CombatResume` (бой) или `EffectLossResume` (потеря
   вне боя) — union по полю `kind`.
 
 Найденные карты-реакции — модель `reactions.ReactionOption`
 (`card_id`/`side`/`optional`/`owner_id`); из неё `build_pending`
 собирает `PendingChoice`. Ответ — `POST /games/{code}/reaction`
-(`reaction_id`, `apply`). `reactions.get_pending` читает
-`pending_choice` (или старый `pending_reaction`) и валидирует dict
+(`reaction_id`, `apply`, для выбора локации — `location`).
+`reactions.get_pending` читает `pending_choice` и валидирует dict
 в модель; `resolve` диспетчеризует по `kind`.
 
 ### `op=optional` — «можете потратить 1 улику, чтобы …»
@@ -259,6 +264,30 @@
 - Если цены не хватает — шаг **не предлагается** (пропускается).
 - Если pending уже стоит — не перезаписывается.
 - При согласии: списывается цена, применяются `steps`.
+
+### `op=choose_location` — выбор локации игроком
+
+```jsonc
+{"op": "choose_location",
+ "from": "$ctx.location",        // базовая локация (по умолчанию ctx.location)
+ "player_id": "$ctx.victim",     // кто выбирает (по умолчанию ctx.player_id)
+ "prompt": "Выберите соседнюю локацию",
+ "steps": [
+   {"op": "move", "target": "$ctx.victim", "to_location": "$choice.location"},
+   {"op": "move_monster", "token_id": "$ctx.monster_token_id",
+    "to_location": "$choice.location"},
+   {"op": "delay", "target": "$ctx.victim"}
+ ]}
+```
+
+- Варианты — соседние локации от `from` (по карте мира) или явный
+  список `locations`.
+- Ставит `pending_choice(kind="location")`; ответ —
+  `POST /games/{code}/reaction` с `location`.
+- Ссылки `$ctx.*` в отложенных `steps` заменяются значениями **в момент
+  постановки** выбора (`effects.bind_ctx`), `$choice.location` —
+  подставляется при ответе. Это же касается `op=optional`.
+- Если вариантов нет или pending уже стоит — шаг пропускается (лог).
 
 ### `op=roll_die` — простой бросок кубика
 
@@ -392,6 +421,7 @@ class EffectContext(BaseModel):
 | `prevent_loss`    | `amount`                                    | Защита от потери (реакция): уменьшить остаток потери |
 | `roll_die`        | `branches`                                  | Простой бросок d6 (НЕ проверка): ветвление по результату (`min`/`max`; границы могут быть `"half_investigators"` / `"investigators"`) |
 | `optional`        | `cost?`, `steps`, `prompt?`                 | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional), игрок решает |
+| `choose_location` | `from?`, `adjacent?`, `locations?`, `player_id?`, `steps`, `prompt?` | Выбор локации игроком: `pending_choice` (kind=location), шаги с `$choice.location` |
 | `grant_action`    | `target`, `modifier?`                       | Передать действие другому сыщику (Этап 3 — заглушка) |
 | `log`             | `message`                                   | Записать в лог применения           |
 

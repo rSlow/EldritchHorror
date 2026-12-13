@@ -273,6 +273,32 @@ def build_combat_pending(
     return pending
 
 
+def build_location_pending(
+    game: Game,
+    *,
+    player_id: int,
+    options: list[str],
+    steps: list[dict[str, Any]],
+    prompt: str = "",
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="location") — выбор локации игроком.
+
+    `options` — допустимые локации (стабильные id из карты мира),
+    `steps` — шаги, которые применятся после ответа с
+    `$choice.location` (ссылки `$ctx.*` уже привязаны к значениям).
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="location",
+        player_id=player_id,
+        options=list(options),
+        steps=list(steps or []),
+        prompt=prompt,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
 def _store_pending(game: Game, pending: PendingChoice) -> None:
     """Сохраняет PendingChoice в Game.state (JSON-dict, не модель)."""
     state = dict(game.state or {})
@@ -306,12 +332,14 @@ def resolve(
     apply: bool,
     *,
     rng=None,
+    location: str | None = None,
 ) -> dict[str, Any]:
-    """Разрешает ожидающий выбор (reaction/optional/grant).
+    """Разрешает ожидающий выбор (reaction/optional/grant/location).
 
     Диспетчеризует по `pending.kind`:
     - "reaction" — применить/отказаться от реакции (защита от потери);
     - "optional" — согласиться/отказаться от необязательного шага;
+    - "location" — выбранная локация (`location`);
     - "grant"    — (Этап 3) передача действия.
 
     Возвращает `ReactionResolveResult` (модель). `remaining` — сколько
@@ -326,6 +354,8 @@ def resolve(
         raise ReactionError("Выбор может разрешить только его владелец")
 
     kind = pending.kind
+    if kind == "location":
+        return _resolve_location(game, pending, location, rng=rng)
     if kind == "optional":
         return _resolve_optional(game, pending, apply, rng=rng)
     if kind == "grant":
@@ -420,6 +450,37 @@ def _resolve_optional(
         paid=paid,
         log=log,
     )
+
+
+def _resolve_location(
+    game: Game, pending: PendingChoice, location: str | None, *, rng=None
+) -> ReactionResolveResult:
+    """Применяет выбранную игроком локацию (kind="location").
+
+    Проверяет, что локация из `pending.options` (принимает и имя, и id),
+    затем применяет отложенные шаги с `$choice.location`.
+    """
+    if not location:
+        raise ReactionError("Не выбрана локация")
+    from apps.game.engine.state import load_game_state, resolve_location_id
+
+    chosen = resolve_location_id(load_game_state(game).world, location)
+    if chosen not in pending.options:
+        raise ReactionError("Недопустимая локация")
+
+    ctx = effects.EffectContext(
+        player_id=pending.player_id,
+        choice={"location": chosen},
+        rng=rng,
+    )
+    try:
+        log = effects.apply_steps(game, pending.steps, ctx)
+    except effects.EffectError as e:
+        raise ReactionError(str(e))
+
+    clear_pending(game)
+    return ReactionResolveResult(
+        pending=pending, applied=True, log=log)
 
 
 def _resolve_grant(

@@ -747,7 +747,8 @@ def resolve_mythos(user, game: Game) -> dict[str, Any]:
 
 @transaction.atomic
 def resolve_reaction(
-    user, game: Game, reaction_id: str, apply: bool
+    user, game: Game, reaction_id: str, apply: bool,
+    *, location: str | None = None,
 ) -> dict[str, Any]:
     """Разрешает ожидающую реакцию (применить/отказаться) и продолжает.
 
@@ -761,7 +762,8 @@ def resolve_reaction(
     _require_in_progress(game)
     player = _player_of(game, user)
     try:
-        res = reactions.resolve(game, player.id, reaction_id, apply)
+        res = reactions.resolve(
+            game, player.id, reaction_id, apply, location=location)
     except reactions.ReactionError as e:
         raise LobbyError(str(e))
 
@@ -784,7 +786,8 @@ def resolve_reaction(
     game.save(update_fields=["state"])
     kind = pending.kind
     label = {"reaction": "реакция", "optional": "необязательный шаг",
-             "grant": "передача действия"}.get(kind, "выбор")
+             "grant": "передача действия", "location": "выбор локации"}.get(
+                 kind, "выбор")
     log(game, f"{user.name}: {label} {'применён' if apply else 'отклонён'}")
     # API/WebSocket получают JSON — модели конвертируем в dict.
     payload = {

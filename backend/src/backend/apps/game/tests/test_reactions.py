@@ -437,3 +437,41 @@ class PendingChoiceModelTests(ReactionTestBase):
         """kind ограничен Literal — опечатка ловится валидацией."""
         with self.assertRaises(ValidationError):
             PendingChoice(id="x", kind="unknown", player_id=1)
+
+
+class LocationChoiceTests(ReactionTestBase):
+    """pending kind="location": выбор локации и применение шагов."""
+
+    def _pending(self, steps):
+        return reactions.build_location_pending(
+            self.game, player_id=1, options=["arkham", "london"],
+            steps=steps, prompt="Куда?")
+
+    def test_resolve_moves_to_chosen_location(self):
+        pending = self._pending([
+            {"op": "move", "target": "self",
+             "to_location": "$choice.location"},
+        ])
+        res = reactions.resolve(
+            self.game, 1, pending.id, apply=True, location="london")
+        self.assertTrue(res.applied)
+        self.assertEqual(self.inv()["location_id"], "london")
+        self.assertIsNone(reactions.get_pending(self.game))
+
+    def test_invalid_location_rejected(self):
+        pending = self._pending([])
+        with self.assertRaises(reactions.ReactionError):
+            reactions.resolve(
+                self.game, 1, pending.id, apply=True, location="paris")
+        self.assertIsNotNone(reactions.get_pending(self.game))
+
+    def test_missing_location_rejected(self):
+        pending = self._pending([])
+        with self.assertRaises(reactions.ReactionError):
+            reactions.resolve(self.game, 1, pending.id, apply=True)
+
+    def test_only_owner_can_choose(self):
+        pending = self._pending([])
+        with self.assertRaises(reactions.ReactionError):
+            reactions.resolve(
+                self.game, 2, pending.id, apply=True, location="london")

@@ -474,6 +474,34 @@ class MoveTowardStep(StepBase):
     distance: int = 1
 
 
+class ChooseLocationStep(StepBase):
+    """Игрок выбирает локацию; шаги применяются после выбора (op=choose_location).
+
+    Ставит `pending_choice(kind="location")`; ответ игрока —
+    `POST /games/{code}/reaction` с `location`. В отложенных шагах
+    доступна ссылка `$choice.location`; ссылки `$ctx.*` в них
+    заменяются значениями В МОМЕНТ постановки выбора (см.
+    `effects.bind_ctx`).
+
+    Параметры:
+        from?      — базовая локация (по умолчанию ctx.location);
+        adjacent?  — варианты = соседние локации базовой (по умолчанию);
+        locations? — явный список вариантов (имена или id), приоритетнее;
+        player_id? — кто выбирает (по умолчанию ctx.player_id, иначе
+                     первый сыщик партии — напр. Расплата монстра);
+        prompt?    — текст вопроса игроку;
+        steps      — что применить с `$choice.location`.
+    """
+
+    op: Literal["choose_location"] = "choose_location"
+    from_location: str | None = Field(default=None, alias="from")
+    adjacent: bool = True
+    locations: list[str] = Field(default_factory=list)
+    player_id: Ref | None = None
+    prompt: str = ""
+    steps: list["Step"] = Field(default_factory=list)
+
+
 class AmbushStep(StepBase):
     """Монстр нападает из засады на сыщика (op=ambush).
 
@@ -625,6 +653,7 @@ STEP_MODELS = (
     OpenGateStep,
     StartCombatStep,
     AmbushStep,
+    ChooseLocationStep,
     ModifyDoomStep,
     PlaceClueStep,
     DiscardClueStep,
@@ -684,6 +713,7 @@ for _model in (
     ForEachInvestigatorStep,
     OptionalStep,
     RollDieStep,
+    ChooseLocationStep,
 ):
     _model.model_rebuild()
 

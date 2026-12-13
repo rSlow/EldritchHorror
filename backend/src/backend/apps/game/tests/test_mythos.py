@@ -688,3 +688,30 @@ class ReckoningMarkupTests(MythosTestBase):
         self._resolve_rec()
         names = [m["name"] for m in self.state()["monsters"]]
         self.assertEqual(names, ["Орда зомби"])
+
+    def test_3626_night_gaunt_asks_adjacent_location(self):
+        card = self.make_card("Ночной призрак", "Монстр", self._load_effect(3626))
+        self._monster(card, location="arkham")
+        self._resolve_rec()
+        pending = reactions.get_pending(self.game)
+        self.assertIsNotNone(pending)
+        self.assertEqual(pending.kind, "location")
+        self.assertEqual(pending.player_id, self.player.id)
+        # Соседи Аркхэма из world теста: только Лондон
+        self.assertEqual(pending.options, ["london"])
+
+        reactions.resolve(
+            self.game, self.player.id, pending.id, apply=True,
+            location="london")
+        inv = self.state()["investigators"][str(self.player.id)]
+        self.assertEqual(inv["location_id"], "london")
+        self.assertTrue(inv["delayed"])
+        self.assertEqual(self.state()["monsters"][0]["location_id"], "london")
+        self.assertIsNone(reactions.get_pending(self.game))
+
+    def test_3626_night_gaunt_moves_monster_toward_investigator(self):
+        card = self.make_card("Ночной призрак", "Монстр", self._load_effect(3626))
+        self._monster(card, location="london")
+        self._resolve_rec()
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(self.state()["monsters"][0]["location_id"], "arkham")

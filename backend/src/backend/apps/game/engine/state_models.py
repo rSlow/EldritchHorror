@@ -427,7 +427,9 @@ class PendingChoice(BaseModel):
       `steps` (что применить при согласии), `cost` (цена), `prompt`;
     - `kind="grant"` — передача действия (Этап 3, заглушка);
     - `kind="combat"` — немедленный бой из эффекта: `monster_token_id`,
-      `player_id`; разрешается через `/fight`, а не `resolve`.
+      `player_id`; разрешается через `/fight`, а не `resolve`;
+    - `kind="location"` — выбор локации игроком: `options` (допустимые
+      id), `steps` (что применить с `$choice.location`), `prompt`.
 
     `resume` — данные продолжения после ответа:
     - бой: `{"stage": "horror"|"damage", "token_id": ..., "loss": ...}`;
@@ -440,7 +442,9 @@ class PendingChoice(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     id: str
-    kind: Literal["reaction", "optional", "grant", "combat"] = "reaction"
+    kind: Literal["reaction", "optional", "grant", "combat", "location"] = (
+        "reaction"
+    )
     player_id: int
     card_id: int | None = None
     side: int = 0
@@ -453,6 +457,8 @@ class PendingChoice(BaseModel):
     steps: list[dict[str, Any]] = Field(default_factory=list)
     cost: OptionalCost | None = None
     prompt: str = ""
+    # kind="location": допустимые локации (стабильные id из world)
+    options: list[str] = Field(default_factory=list)
     # Данные продолжения (см. docstring класса)
     resume: PendingResume | None = None
 

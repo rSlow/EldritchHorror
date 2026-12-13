@@ -706,5 +706,68 @@
         }
       ]
     }
+  },
+  "3626": {
+    "back": {
+      "trigger": "on_reckoning",
+      "steps": [
+        {
+          "op": "nearest_location",
+          "target_kind": "investigator",
+          "from": "$ctx.location",
+          "store_player_as": "victim"
+        },
+        {
+          "op": "if",
+          "condition": {
+            "type": "all",
+            "of": [
+              {
+                "type": "ctx_set",
+                "field": "victim"
+              },
+              {
+                "type": "in_location",
+                "location": "$ctx.location",
+                "target": "$ctx.victim"
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "choose_location",
+              "from": "$ctx.location",
+              "player_id": "$ctx.victim",
+              "prompt": "Выберите соседнюю локацию",
+              "steps": [
+                {
+                  "op": "move",
+                  "target": "$ctx.victim",
+                  "to_location": "$choice.location"
+                },
+                {
+                  "op": "move_monster",
+                  "token_id": "$ctx.monster_token_id",
+                  "to_location": "$choice.location"
+                },
+                {
+                  "op": "delay",
+                  "target": "$ctx.victim"
+                }
+              ]
+            }
+          ],
+          "else": [
+            {
+              "op": "move_toward",
+              "target_kind": "monster",
+              "token_id": "$ctx.monster_token_id",
+              "toward_player_id": "$ctx.victim",
+              "distance": 2
+            }
+          ]
+        }
+      ]
+    }
   }
 }

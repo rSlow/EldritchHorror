@@ -511,6 +511,8 @@ class TransferLeadIn(Schema):
 class ReactionIn(Schema):
     reaction_id: str
     apply: bool = True
+    # kind="location": выбранная локация (id или имя из карты мира)
+    location: str | None = None
 
 
 class EncounterIn(Schema):
@@ -594,7 +596,8 @@ def resolve_reaction(request, code: str, payload: ReactionIn):
     game = _get_game(code)
     try:
         result = services.resolve_reaction(
-            request.user, game, payload.reaction_id, payload.apply
+            request.user, game, payload.reaction_id, payload.apply,
+            location=payload.location,
         )
     except LobbyError as e:
         raise HttpError(400, str(e))

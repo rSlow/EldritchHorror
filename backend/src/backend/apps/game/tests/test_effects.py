@@ -993,6 +993,62 @@ class AmbushTests(EffectsTestBase):
         self.assertEqual(res["log"][0].pending_id, pending.id)
 
 
+class ChooseLocationTests(EffectsTestBase):
+    """op=choose_location — выбор локации игроком (pending kind=location)."""
+
+    def test_sets_location_pending(self):
+        eff = {"steps": [{
+            "op": "choose_location", "from": "arkham",
+            "steps": [{"op": "gain", "target": "self", "clues": 1}],
+        }]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertTrue(res["log"][0].pending)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "location")
+        self.assertIn("london", pending.options)
+        self.assertEqual(pending.player_id, 1)
+
+    def test_explicit_locations(self):
+        eff = {"steps": [{
+            "op": "choose_location", "locations": ["arkham", "london"],
+        }]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(
+            reactions.get_pending(self.game).options, ["arkham", "london"])
+
+    def test_player_falls_back_when_ctx_is_not_investigator(self):
+        # Расплата: ctx.player_id=0 → выбирает первый сыщик партии
+        eff = {"steps": [{"op": "choose_location", "from": "arkham"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 0})
+        self.assertEqual(reactions.get_pending(self.game).player_id, 1)
+
+    def test_ctx_refs_bound_in_steps(self):
+        eff = {"steps": [{
+            "op": "choose_location", "from": "london",
+            "steps": [{"op": "move", "target": "$ctx.victim",
+                       "to_location": "$choice.location"}],
+        }]}
+        effects.apply_effect(self.game, eff, {"player_id": 1, "victim": 2})
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.steps[0]["target"], 2)
+        self.assertEqual(
+            pending.steps[0]["to_location"], "$choice.location")
+
+    def test_not_overwrite_existing_pending(self):
+        existing = reactions.build_combat_pending(
+            self.game, player_id=1, monster_token_id=99)
+        eff = {"steps": [{"op": "choose_location", "from": "arkham"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertFalse(res["log"][0].pending)
+        self.assertEqual(reactions.get_pending(self.game).id, existing.id)
+
+    def test_no_options_skipped(self):
+        eff = {"steps": [{"op": "choose_location", "from": "nowhere"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertIsNotNone(res["log"][0].skipped)
+
+
 class RollDieBoundTests(EffectsTestBase):
     """op=roll_die с вычисляемыми границами half_investigators/investigators."""
 
