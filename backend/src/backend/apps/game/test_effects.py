@@ -299,6 +299,12 @@ class ValidateTests(EffectsTestBase):
     def test_empty_effect_ok(self):
         self.assertEqual(effects.validate_effect(None), [])
 
+    def test_apply_effect_rejects_invalid_step(self):
+        """Движок валидирует разметку в модели: кривой тип → EffectError."""
+        eff = {"steps": [{"op": "restore", "health": "много"}]}
+        with self.assertRaises(effects.EffectError):
+            effects.apply_effect(self.game, eff, {"player_id": 1})
+
 
 class BlessingCurseTests(EffectsTestBase):
     """Благословение (успех 4-6) и Проклятие (успех только 6)."""

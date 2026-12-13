@@ -17,6 +17,7 @@ from apps.game.state_models import (
     EncounterDeck,
     GameState,
     InvestigatorState,
+    Monster,
 )
 from apps.users.models import User
 
@@ -55,3 +56,14 @@ class CollectionKeyTests(TestCase):
         save_game_state(self.game, gs)
         self.assertEqual(list(self.game.state["investigators"]), ["1"])
         self.assertEqual(list(self.game.state["encounter_decks"]), ["america"])
+
+    def test_monster_checks_parsed_to_model(self):
+        """horror/damage монстра валидируются из JSON в MonsterCheck."""
+        monster = Monster.model_validate({
+            "token_id": 1,
+            "horror": {"skill": "Воля", "amount": 2},
+            "damage": {"skill": "Сила", "modifier": -1, "amount": 1},
+        })
+        self.assertEqual(monster.horror.skill, "Воля")
+        self.assertEqual(monster.horror.amount, 2)
+        self.assertEqual(monster.damage.modifier, -1)

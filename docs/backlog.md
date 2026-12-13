@@ -282,8 +282,20 @@ old_id = (world.get(old) or {}).get("id")   # имя -> id
 
 ## Рефакторинг: DSL эффектов → pydantic-модели (op-операции)
 
-**Статус:** запланировано (следующая крупная задача; до её завершения
-новую функциональность не разрабатываем).
+**Статус:** ВЫПОЛНЕНО (основная часть, 13.12.2026).
+
+**Итог (13.12.2026).** Создан `effect_models.py`: `CardEffect`/`EffectSide`,
+union `Step` по `op` (35 операций), union `Condition` по `type` (18 типов),
+`Branch`, `OptionalCost`, `MonsterCheck` (также в `Monster.horror/damage`).
+`validate_effect` = структурный слой + `parse_effect`; движок
+(`apply_effect`/`apply_steps`) валидирует JSON в модели, все обработчики
+работают с атрибутами; `combat` читает `horror/damage` как модели.
+Разметка `data/effects/core.json` (20 карт) проходит валидацию.
+**Осталось:** (1) после миграции разметки включить `extra="forbid"` в
+`StepBase`/`EffectSide`/`CardEffect`; (2) `PendingChoice.resume/cost` —
+отдельные модели (сейчас dict); (3) `effect_hooks`/`reactions` читают
+trigger/event/targets через `_side_effect` (dict) — перевести на
+`parse_effect`; (4) `choice` и result-словари.
 
 **Проблема.** Эффекты карт (`Card.effect`) и шаги `steps` — произвольные
 dict: `{"op": "restore", ...}`. Нет статической проверки полей, опечатки

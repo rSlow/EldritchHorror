@@ -184,14 +184,14 @@ def fight_monster(
     horror = monster.horror
     if horror:
         check = roll_check(
-            effective_skill(inv, horror["skill"]),
-            modifier=int(horror.get("modifier", 0) or 0),
-            skill=horror["skill"],
+            effective_skill(inv, horror.skill),
+            modifier=horror.modifier,
+            skill=horror.skill,
             rng=rng,
         )
-        loss = check.shortfall(int(horror.get("amount", 0) or 0))
+        loss = check.shortfall(horror.amount)
         result["horror"] = {
-            "skill": horror["skill"],
+            "skill": horror.skill,
             "successes": check.successes,
             "sanity_lost": loss,
         }
@@ -218,14 +218,14 @@ def fight_monster(
     damage = monster.damage
     if damage:
         check = roll_check(
-            effective_skill(inv, damage["skill"]),
-            modifier=int(damage.get("modifier", 0) or 0),
-            skill=damage["skill"],
+            effective_skill(inv, damage.skill),
+            modifier=damage.modifier,
+            skill=damage.skill,
             rng=rng,
         )
-        loss = check.shortfall(int(damage.get("amount", 0) or 0))
+        loss = check.shortfall(damage.amount)
         result["damage"] = {
-            "skill": damage["skill"],
+            "skill": damage.skill,
             "successes": check.successes,
             "health_lost": loss,
             "wounds_dealt": check.successes,
@@ -350,14 +350,14 @@ def _continue_damage_phase(
     """Проверка ущерба после реакции на ужас (без повторного ужаса)."""
     damage = monster.damage
     check = roll_check(
-        effective_skill(inv, damage["skill"]),
-        modifier=int(damage.get("modifier", 0) or 0),
-        skill=damage["skill"],
+        effective_skill(inv, damage.skill),
+        modifier=damage.modifier,
+        skill=damage.skill,
     )
-    loss = check.shortfall(int(damage.get("amount", 0) or 0))
+    loss = check.shortfall(damage.amount)
     monster.current_health = int(monster.current_health) + check.successes
     result["damage"] = {
-        "skill": damage["skill"],
+        "skill": damage.skill,
         "successes": check.successes,
         "health_lost": loss,
         "wounds_dealt": check.successes,

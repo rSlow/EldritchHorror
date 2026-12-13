@@ -30,6 +30,26 @@
 - **Идемпотентность шагов.** Каждый шаг — атомарная операция над
   состоянием; результат шага пишется в лог применения.
 
+## Модели (pydantic)
+
+Разметка валидируется моделями `apps/game/effect_models.py`:
+
+- `CardEffect` — эффект карты: поля `front`/`back` (`EffectSide`) или
+  плоский формат (парсится в `front` через `parse_effect`);
+- `Step` — рекурсивный дискриминированный union по `op` (все 35
+  операций: `RestoreStep`, `CheckStep`, `IfStep`, `SpawnMonsterStep`, …);
+- `Condition` — union условий по `type` (`HasConditionCondition`,
+  `InLocationCondition`, `AllCondition`, …);
+- `Branch` — ветка `min/max/steps`; `OptionalCost` — цена `optional`;
+- `MonsterCheck` (`state_models`) — `horror`/`damage` монстра.
+
+Движок (`apply_effect`/`apply_steps`) принимает JSON, валидирует его в
+модели (`parse_effect`/`parse_step`) и работает с атрибутами шагов;
+кривая разметка → `EffectError` (HTTP 400). `validate_effect` = два слоя:
+структурный (русские сообщения) + модельный (типы/условия). На
+переходный период у моделей `extra="allow"`; после миграции разметки —
+`forbid`.
+
 ## Структура эффекта
 
 Эффект — это **список шагов** (pipeline). Шаги выполняются по порядку.

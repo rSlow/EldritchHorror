@@ -22,9 +22,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
-from apps.game import combat
+from apps.game import combat, effect_models
 from apps.game.dice import roll_check
 from apps.game.models import Card, Game
 from apps.game.state import effective_skill, load_game_state, save_game_state
@@ -250,9 +250,16 @@ def _resolve_params(
 # ---------------------------------------------------------------------------
 
 
-def _target_player_id(step: dict[str, Any], ctx: EffectContext) -> int:
-    """Определяет player_id цели шага по полю target."""
-    target = step.get("target", "self")
+def _target_player_id(step: Any, ctx: EffectContext) -> int:
+    """Определяет player_id цели шага/условия по полю target.
+
+    Принимает модель (StepBase/ConditionBase) или dict (совместимость).
+    """
+    target = (
+        step.get("target", "self")
+        if isinstance(step, dict)
+        else getattr(step, "target", "self")
+    )
     if target == "self":
         pid = ctx.player_id
     elif target == "other":
@@ -306,23 +313,55 @@ def apply_effect(
     ctx = EffectContext.from_any(ctx)
     if not effect:
         return {"applied": False, "log": []}
-    side_eff = _side_effect(effect, side)
-    steps = side_eff.get("steps", [])
+    model = _parse_effect(effect)
+    side_eff = model.back if side == 1 else model.front
+    steps = side_eff.steps if side_eff else []
     if not steps:
         return {"applied": False, "log": []}
     log = apply_steps(game, steps, ctx)
     return {"applied": True, "log": log}
 
 
+def _parse_effect(effect: dict[str, Any]) -> effect_models.CardEffect:
+    """Валидирует dict-эффект в модель (EffectError при ошибке)."""
+    try:
+        return effect_models.parse_effect(effect)
+    except ValidationError as e:
+        raise EffectError(
+            "Некорректная разметка эффекта: "
+            + "; ".join(_model_error_messages(e))
+        ) from e
+
+
+def _parse_step(step: dict[str, Any]) -> effect_models.StepBase:
+    """Валидирует dict-шаг в модель (EffectError при ошибке)."""
+    try:
+        return effect_models.parse_step(step)
+    except ValidationError as e:
+        raise EffectError(
+            "Некорректный шаг эффекта: "
+            + "; ".join(_model_error_messages(e))
+        ) from e
+
+
 def apply_steps(
     game: Game,
-    steps: list[dict[str, Any]],
+    steps: list[effect_models.StepBase | dict[str, Any]],
     ctx: EffectContext | dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Применяет список шагов по порядку. Возвращает лог применения."""
+    """Применяет список шагов по порядку. Возвращает лог применения.
+
+    Каждый шаг валидируется в модель (`effect_models.parse_step`);
+    кривая разметка → EffectError с понятным сообщением (HTTP 400).
+    """
     ctx = EffectContext.from_any(ctx)
     log: list[dict[str, Any]] = []
-    for step in steps or []:
+    for raw_step in steps or []:
+        step = (
+            raw_step
+            if isinstance(raw_step, effect_models.StepBase)
+            else _parse_step(raw_step)
+        )
         entry = _apply_step(game, step, ctx)
         if entry is not None:
             log.append(entry)
@@ -330,9 +369,9 @@ def apply_steps(
 
 
 def _apply_step(
-    game: Game, step: dict[str, Any], ctx: EffectContext
+    game: Game, step: effect_models.StepBase, ctx: EffectContext
 ) -> dict[str, Any] | None:
-    op = step.get("op")
+    op = step.op
     if op not in OPS:
         raise EffectError(f"Неизвестная операция эффекта: {op}")
 
@@ -347,14 +386,14 @@ def _apply_step(
 # ---------------------------------------------------------------------------
 
 
-def _op_restore(game, step, ctx):
+def _op_restore(game, step: effect_models.RestoreStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     before_h, before_s = inv.health, inv.sanity
-    if "health" in step:
-        inv.health = _clamp(inv.health + int(step["health"]), 0, inv.max_health)
-    if "sanity" in step:
-        inv.sanity = _clamp(inv.sanity + int(step["sanity"]), 0, inv.max_sanity)
+    if step.health is not None:
+        inv.health = _clamp(inv.health + step.health, 0, inv.max_health)
+    if step.sanity is not None:
+        inv.sanity = _clamp(inv.sanity + step.sanity, 0, inv.max_sanity)
     _save_inv(game, pid, inv)
     return {
         "op": "restore",
@@ -364,7 +403,7 @@ def _op_restore(game, step, ctx):
     }
 
 
-def _op_lose(game, step, ctx):
+def _op_lose(game, step: effect_models.LoseStep, ctx: EffectContext):
     """Потеря здоровья/рассудка.
 
     Гибрид с реакциями: перед применением потери вызывается «страж»
@@ -384,14 +423,14 @@ def _op_lose(game, step, ctx):
     guard = ctx.loss_guard
     deferred: list[str] = []
 
-    if "health" in step:
-        amount = int(step["health"])
+    if step.health is not None:
+        amount = step.health
         if amount > 0 and guard is not None and guard("health_lost", amount, pid):
             deferred.append("health")
         else:
             inv.health = max(0, inv.health - amount)
-    if "sanity" in step:
-        amount = int(step["sanity"])
+    if step.sanity is not None:
+        amount = step.sanity
         if amount > 0 and guard is not None and guard("sanity_lost", amount, pid):
             deferred.append("sanity")
         else:
@@ -411,79 +450,77 @@ def _op_lose(game, step, ctx):
     }
 
 
-def _op_prevent_loss(game, step, ctx):
+def _op_prevent_loss(game, step: effect_models.PreventLossStep, ctx: EffectContext):
     """Защита от потери (реакция): уменьшает остаток потери.
 
     Используется в реакциях on_event («защитить от потери здоровья/
     рассудка»). Пишет в ctx.prevented накопленную защиту; итоговая
     потеря = amount - prevented (см. reactions.resolve).
     """
-    amount = int(step.get("amount", 0) or 0)
+    amount = step.amount
     ctx.prevented = int(ctx.prevented or 0) + amount
     return {"op": "prevent_loss", "amount": amount,
             "prevented_total": ctx.prevented}
 
 
-def _op_gain(game, step, ctx):
+def _op_gain(game, step: effect_models.GainStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     gained = {}
-    if "clues" in step:
-        amount = int(step["clues"])
-        inv.inventory.add_clues(amount)
-        gained["clues"] = amount
-    if "focus" in step:
-        amount = int(step["focus"])
-        inv.inventory.add_focus(amount)
-        gained["focus"] = amount
+    if step.clues is not None:
+        inv.inventory.add_clues(step.clues)
+        gained["clues"] = step.clues
+    if step.focus is not None:
+        inv.inventory.add_focus(step.focus)
+        gained["focus"] = step.focus
     _save_inv(game, pid, inv)
     return {"op": "gain", "player_id": pid, "gained": gained}
 
 
-def _op_spend(game, step, ctx):
+def _op_spend(game, step: effect_models.SpendStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    if "clues" in step:
-        amount = int(step["clues"])
-        if inv.inventory.clue_count() < amount:
+    if step.clues is not None:
+        if inv.inventory.clue_count() < step.clues:
             raise EffectError("Недостаточно улик для эффекта")
-        inv.inventory.spend_clues(amount)
-    if "focus" in step:
-        amount = int(step["focus"])
-        if inv.inventory.focus_count() < amount:
+        inv.inventory.spend_clues(step.clues)
+    if step.focus is not None:
+        if inv.inventory.focus_count() < step.focus:
             raise EffectError("Недостаточно собранности для эффекта")
-        inv.inventory.spend_focus(amount)
+        inv.inventory.spend_focus(step.focus)
     _save_inv(game, pid, inv)
     return {"op": "spend", "player_id": pid}
 
 
-def _op_modify_skill(game, step, ctx):
+def _op_modify_skill(game, step: effect_models.ModifySkillStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    skill = step["skill"]
-    amount = int(step["amount"])
+    skill = step.skill
+    amount = step.amount
     inv.skill_modifiers[skill] = inv.skill_modifiers.get(skill, 0) + amount
     _save_inv(game, pid, inv)
     return {"op": "modify_skill", "player_id": pid, "skill": skill, "amount": amount}
 
 
-def _op_gain_item(game, step, ctx):
+def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
 
-    bucket = _item_bucket(step["item_type"])
-    item = CardItem(card_id=step["card_id"], name=step.get("name", ""))
+    if step.card_id is None:
+        raise EffectError("Не указан card_id предмета")
+    bucket = _item_bucket(step.item_type)
+    item = CardItem(card_id=step.card_id, name=step.name)
     getattr(inv.inventory, bucket).append(item)
     _save_inv(game, pid, inv)
     return {"op": "gain_item", "player_id": pid, "item": item.model_dump()}
 
 
-def _op_discard_item(game, step, ctx):
+def _op_discard_item(game, step: effect_models.DiscardItemStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    bucket = _item_bucket(step["item_type"])
+    bucket = _item_bucket(step.item_type)
     lst = getattr(inv.inventory, bucket)
-    card_id = step.get("card_id")
+    card_id = step.card_id
     if card_id is not None:
         found = next((x for x in lst if x.card_id == card_id), None)
         if found:
@@ -506,11 +543,11 @@ def _item_bucket(item_type: str) -> str:
     return mapping[item_type]
 
 
-def _op_gain_condition(game, step, ctx):
+def _op_gain_condition(game, step: effect_models.GainConditionStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    code = step.get("code")
-    card_id = step.get("card_id")
+    code = step.code
+    card_id = step.card_id
     # Если card_id не задан — тянем карту состояния из колоды по коду.
     card = None
     if card_id is None:
@@ -519,7 +556,7 @@ def _op_gain_condition(game, step, ctx):
         if card is not None:
             card_id = card.id
     # Имя состояния — из карты (для отображения/проверок), иначе из шага.
-    name = card.name if card is not None else step.get("name", "")
+    name = card.name if card is not None else step.name
     # Взаимная замена: Благословение и Проклятие гасят друг друга
     opposite = MUTUALLY_EXCLUSIVE.get(name)
     replaced = None
@@ -532,19 +569,19 @@ def _op_gain_condition(game, step, ctx):
     return {"op": "gain_condition", "player_id": pid, "name": name, "replaced": replaced}
 
 
-def _op_discard_condition(game, step, ctx):
+def _op_discard_condition(game, step: effect_models.DiscardConditionStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    name = step["name"]
+    name = step.name
     inv.inventory.remove_condition(name)
     _save_inv(game, pid, inv)
     return {"op": "discard_condition", "player_id": pid, "name": name}
 
 
-def _op_move(game, step, ctx):
+def _op_move(game, step: effect_models.MoveStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    to_location = _resolve(step.get("to_location"), ctx)
+    to_location = _resolve(step.to_location, ctx)
     if not to_location:
         raise EffectError("Не указана целевая локация для перемещения")
     old = inv.location
@@ -569,12 +606,12 @@ def _op_defeat(game, step, ctx):
     return {"op": "defeat", "player_id": pid}
 
 
-def _op_check(game, step, ctx):
+def _op_check(game, step: effect_models.CheckStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    skill = step["skill"]
-    modifier = int(step.get("modifier", 0) or 0)
-    rerolls = int(step.get("rerolls", 0) or 0)
+    skill = step.skill
+    modifier = step.modifier
+    rerolls = step.rerolls
     check = roll_check(
         effective_skill(inv, skill),
         modifier=modifier,
@@ -586,7 +623,7 @@ def _op_check(game, step, ctx):
     # Сохраняем успехи в контексте: оборот карты (flip_self + apply_back)
     # может использовать их через check_by_successes(use_ctx_successes).
     ctx.successes = check.successes
-    branch = step.get("then", []) if check.passed else step.get("else", [])
+    branch = step.then if check.passed else step.else_steps
     sub_log = apply_steps(game, branch, ctx)
     return {
         "op": "check",
@@ -597,15 +634,17 @@ def _op_check(game, step, ctx):
     }
 
 
-def _op_check_by_successes(game, step, ctx):
+def _op_check_by_successes(
+    game, step: effect_models.CheckBySuccessesStep, ctx: EffectContext
+):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    skill = step["skill"]
-    modifier = int(step.get("modifier", 0) or 0)
+    skill = step.skill
+    modifier = step.modifier
     # use_ctx_successes: взять успехи уже сделанной проверки (например,
     # проверки лица карты) вместо нового броска. Так работает «откат»
     # заклинаний: оборот разыгрывается по успехам проверки лица.
-    if step.get("use_ctx_successes") and ctx.successes is not None:
+    if step.use_ctx_successes and ctx.successes is not None:
         successes = int(ctx.successes)
     else:
         check = roll_check(
@@ -616,12 +655,12 @@ def _op_check_by_successes(game, step, ctx):
             rng=ctx.rng,
         )
         successes = check.successes
-    chosen_steps: list[dict[str, Any]] = []
-    for branch in step.get("branches", []):
-        lo = int(branch.get("min", 0))
-        hi = branch.get("max")
+    chosen_steps: list[effect_models.StepBase | dict[str, Any]] = []
+    for branch in step.branches:
+        lo = int(branch.min or 0)
+        hi = branch.max
         if successes >= lo and (hi is None or successes <= int(hi)):
-            chosen_steps = branch.get("steps", [])
+            chosen_steps = branch.steps
             break
     sub_log = apply_steps(game, chosen_steps, ctx)
     return {
@@ -632,28 +671,31 @@ def _op_check_by_successes(game, step, ctx):
     }
 
 
-def _op_if(game, step, ctx):
-    cond = step.get("condition", {})
-    ok = evaluate_condition(game, cond, ctx)
-    branch = step.get("then", []) if ok else step.get("else", [])
+def _op_if(game, step: effect_models.IfStep, ctx: EffectContext):
+    ok = evaluate_condition(game, step.condition, ctx)
+    branch = step.then if ok else step.else_steps
     sub_log = apply_steps(game, branch, ctx)
     return {"op": "if", "condition_met": ok, "branch": sub_log}
 
 
-def _op_damage_monster(game, step, ctx):
-    token_id = _resolve(step.get("token_id"), ctx)
+def _op_damage_monster(
+    game, step: effect_models.DamageMonsterStep, ctx: EffectContext
+):
+    token_id = _resolve(step.token_id, ctx)
     if token_id is None:
         token_id = ctx.monster_token_id
     if token_id is None:
         raise EffectError("Не указан монстр для урона")
-    amount = int(step.get("amount", 0) or 0)
+    amount = step.amount
     result = combat.damage_monster(game, int(token_id), amount)
     return {"op": "damage_monster", **result}
 
 
-def _op_damage_monsters_in_location(game, step, ctx):
-    location = _resolve(step.get("location"), ctx) or ctx.location
-    amount = int(step.get("amount", 0) or 0)
+def _op_damage_monsters_in_location(
+    game, step: effect_models.DamageMonstersInLocationStep, ctx: EffectContext
+):
+    location = _resolve(step.location, ctx) or ctx.location
+    amount = step.amount
     monsters = _state(game).monsters
     hit = [m.token_id for m in monsters if m.location == location]
     results = []
@@ -664,8 +706,10 @@ def _op_damage_monsters_in_location(game, step, ctx):
     return {"op": "damage_monsters_in_location", "location": location, "results": results}
 
 
-def _op_remove_monster(game, step, ctx):
-    token_id = _resolve(step.get("token_id"), ctx)
+def _op_remove_monster(
+    game, step: effect_models.RemoveMonsterStep, ctx: EffectContext
+):
+    token_id = _resolve(step.token_id, ctx)
     if token_id is None:
         token_id = ctx.monster_token_id
     if token_id is None:
@@ -674,16 +718,18 @@ def _op_remove_monster(game, step, ctx):
     return {"op": "remove_monster", **result}
 
 
-def _op_spawn_monster(game, step, ctx):
+def _op_spawn_monster(
+    game, step: effect_models.SpawnMonsterStep, ctx: EffectContext
+):
     """Выкладывает монстра(ов) на поле.
 
     Если задан `card_id` — берёт имя/стойкость/тип из карты монстра
     (так появляются эпические монстры по указанию слуха/тайны/расплаты).
     Иначе — использует явные параметры шага (name/toughness/epic).
     """
-    location = _resolve(step.get("location"), ctx) or ctx.location
-    count = int(step.get("count", 1) or 1)
-    card_id = step.get("card_id")
+    location = _resolve(step.location, ctx) or ctx.location
+    count = step.count or 1
+    card_id = step.card_id
     card = None
     if card_id is not None:
         card = Card.objects.filter(id=card_id).first()
@@ -696,9 +742,9 @@ def _op_spawn_monster(game, step, ctx):
         base_toughness = card_toughness
         base_epic = card.card_type == "Эпический монстр"
     else:
-        base_name = step.get("name", "Монстр")
-        base_toughness = int(step.get("toughness", 1) or 1)
-        base_epic = bool(step.get("epic", False))
+        base_name = step.name or "Монстр"
+        base_toughness = step.toughness or 1
+        base_epic = step.epic
 
     state = _state(game)
     monsters = list(state.monsters)
@@ -712,8 +758,8 @@ def _op_spawn_monster(game, step, ctx):
             location=location,
             toughness=base_toughness,
             current_health=0,
-            horror=step.get("horror"),
-            damage=step.get("damage"),
+            horror=step.horror,
+            damage=step.damage,
             epic=base_epic,
             abilities=[],
         )
@@ -725,7 +771,9 @@ def _op_spawn_monster(game, step, ctx):
     return {"op": "spawn_monster", "location": location, "spawned": spawned}
 
 
-def _op_heal_monster(game, step, ctx):
+def _op_heal_monster(
+    game, step: effect_models.HealMonsterStep, ctx: EffectContext
+):
     """Восстанавливает здоровье монстра (уменьшает накопленные раны).
 
     current_health — это НАКОПЛЕННЫЙ урон (раны), а не текущее здоровье.
@@ -738,7 +786,7 @@ def _op_heal_monster(game, step, ctx):
 
     Если задан full=true — amount игнорируется.
     """
-    token_id = _resolve(step.get("token_id"), ctx)
+    token_id = _resolve(step.token_id, ctx)
     if token_id is None:
         token_id = ctx.monster_token_id
     if token_id is None:
@@ -753,10 +801,10 @@ def _op_heal_monster(game, step, ctx):
     if target is None:
         raise EffectError("Монстр не найден на поле")
     before = target.current_health
-    if step.get("full"):
+    if step.full:
         target.current_health = 0
     else:
-        amount = int(step.get("amount", 0) or 0)
+        amount = step.amount
         target.current_health = max(0, before - amount)
     state.monsters = monsters
     _save_state(game, state)
@@ -765,19 +813,21 @@ def _op_heal_monster(game, step, ctx):
             "current_health": target.current_health}
 
 
-def _op_move_monster(game, step, ctx):
+def _op_move_monster(
+    game, step: effect_models.MoveMonsterStep, ctx: EffectContext
+):
     """Перемещает монстра в другую локацию.
 
     Параметры:
         token_id?     — монстр (по умолчанию из ctx.monster_token_id);
         to_location   — целевая локация (можно "$ctx.x" / "$choice.x").
     """
-    token_id = _resolve(step.get("token_id"), ctx)
+    token_id = _resolve(step.token_id, ctx)
     if token_id is None:
         token_id = ctx.monster_token_id
     if token_id is None:
         raise EffectError("Не указан монстр для перемещения")
-    to_location = _resolve(step.get("to_location"), ctx)
+    to_location = _resolve(step.to_location, ctx)
     if not to_location:
         raise EffectError("Не указана целевая локация для монстра")
     state = _state(game)
@@ -797,7 +847,9 @@ def _op_move_monster(game, step, ctx):
             "from": old, "to": to_location}
 
 
-def _op_nearest_location(game, step, ctx):
+def _op_nearest_location(
+    game, step: effect_models.NearestLocationStep, ctx: EffectContext
+):
     """Находит ближайшую локацию с объектом нужного типа (BFS по графу).
 
     Универсальная операция: ищет ближайшую локацию, где есть объект
@@ -816,12 +868,12 @@ def _op_nearest_location(game, step, ctx):
     """
     from apps.game import paths
 
-    kind = step.get("target_kind")
+    kind = step.target_kind
     if kind not in ("investigator", "monster", "clue", "gate", "expedition"):
         raise EffectError(f"Неизвестный target_kind: {kind}")
-    start = _resolve(step.get("from"), ctx) or ctx.location
-    exclude = _resolve(step.get("exclude"), ctx)
-    store_as = step.get("store_as", "nearest_location")
+    start = _resolve(step.from_location, ctx) or ctx.location
+    exclude = _resolve(step.exclude, ctx)
+    store_as = step.store_as
 
     state = _state(game)
 
@@ -860,7 +912,9 @@ def _op_nearest_location(game, step, ctx):
             "location": found, "found": found is not None}
 
 
-def _op_open_gate(game, step, ctx):
+def _op_open_gate(
+    game, step: effect_models.OpenGateStep, ctx: EffectContext
+):
     """Открывает врата в локации (с монстром, по правилам).
 
     Параметры:
@@ -869,18 +923,20 @@ def _op_open_gate(game, step, ctx):
     """
     from apps.game import mythos
 
-    location = _resolve(step.get("location"), ctx) or ctx.location
+    location = _resolve(step.location, ctx) or ctx.location
     if not location:
         raise EffectError("Не указана локация для врат")
     res = mythos.open_gate(
         game, location,
-        symbol=step.get("symbol"),
+        symbol=step.symbol,
         rng=ctx.rng,
     )
     return {"op": "open_gate", **res}
 
 
-def _op_start_combat(game, step, ctx):
+def _op_start_combat(
+    game, step: effect_models.StartCombatStep, ctx: EffectContext
+):
     """Начинает боевой контакт сыщика с монстром (немедленно).
 
     Ставит pending_choice (kind="combat"): игрок должен провести бой.
@@ -891,27 +947,27 @@ def _op_start_combat(game, step, ctx):
         token_id?    — монстр (по умолчанию ctx.monster_token_id);
         player_id?   — сыщик (по умолчанию ctx.player_id).
     """
-    token_id = _resolve(step.get("token_id"), ctx)
+    token_id = _resolve(step.token_id, ctx)
     if token_id is None:
         token_id = ctx.monster_token_id
-    pid = _resolve(step.get("player_id"), ctx)
+    pid = _resolve(step.player_id, ctx)
     if pid is None:
         pid = ctx.player_id
     return {"op": "start_combat", "token_id": token_id,
             "player_id": pid, "deferred": True}
 
 
-def _op_modify_doom(game, step, ctx):
+def _op_modify_doom(game, step: effect_models.ModifyDoomStep, ctx: EffectContext):
     state = _state(game)
-    amount = int(step.get("amount", 0) or 0)
+    amount = step.amount
     state.doom = state.doom + amount
     _save_state(game, state)
     return {"op": "modify_doom", "amount": amount, "doom": state.doom}
 
 
-def _op_place_clue(game, step, ctx):
-    location = _resolve(step.get("location"), ctx) or ctx.location
-    count = int(step.get("count", 1) or 1)
+def _op_place_clue(game, step: effect_models.PlaceClueStep, ctx: EffectContext):
+    location = _resolve(step.location, ctx) or ctx.location
+    count = step.count or 1
     state = _state(game)
     clues = list(state.clues_on_board)
     for _ in range(count):
@@ -921,8 +977,8 @@ def _op_place_clue(game, step, ctx):
     return {"op": "place_clue", "location": location, "count": count}
 
 
-def _op_discard_clue(game, step, ctx):
-    location = _resolve(step.get("location"), ctx) or ctx.location
+def _op_discard_clue(game, step: effect_models.DiscardClueStep, ctx: EffectContext):
+    location = _resolve(step.location, ctx) or ctx.location
     state = _state(game)
     clues = list(state.clues_on_board)
     for i, c in enumerate(clues):
@@ -934,23 +990,25 @@ def _op_discard_clue(game, step, ctx):
     return {"op": "discard_clue", "location": location}
 
 
-def _op_for_each_investigator(game, step, ctx):
+def _op_for_each_investigator(
+    game, step: effect_models.ForEachInvestigatorStep, ctx: EffectContext
+):
     state = _state(game)
     results = []
     for pid_str in list(state.investigators.keys()):
         sub_ctx = ctx.model_copy(update={"player_id": int(pid_str)})
-        sub_log = apply_steps(game, step.get("steps", []), sub_ctx)
+        sub_log = apply_steps(game, step.steps, sub_ctx)
         results.append({"player_id": int(pid_str), "log": sub_log})
     return {"op": "for_each_investigator", "results": results}
 
 
-def _op_discard_self(game, step, ctx):
+def _op_discard_self(game, step: effect_models.DiscardSelfStep, ctx: EffectContext):
     # Сброс карты-источника: помечаем в контексте (реальная чистка колоды —
     # в сервисе/фазе, где известна карта). Здесь — только отметка.
     return {"op": "discard_self"}
 
 
-def _op_flip_self(game, step, ctx):
+def _op_flip_self(game, step: effect_models.FlipSelfStep, ctx: EffectContext):
     """Переворачивает карту-источник (лицо <-> оборот) в инвентаре сыщика.
 
     Карта-источник определяется по ctx.source_card_id и ctx.player_id.
@@ -974,7 +1032,7 @@ def _op_flip_self(game, step, ctx):
                 item.side = 1 - int(item.side)
                 _save_inv(game, int(pid), inv)
                 result = {"op": "flip_self", "flipped": True, "side": item.side}
-                if step.get("apply_back"):
+                if step.apply_back:
                     result["back_log"] = _apply_back_side(game, card_id, item.side, ctx)
                 return result
     return {"op": "flip_self", "flipped": False}
@@ -991,14 +1049,15 @@ def _apply_back_side(
     card = Card.objects.filter(id=card_id).first()
     if not card or not card.effect:
         return []
-    side_eff = _side_effect(card.effect, side)
-    steps = side_eff.get("steps", [])
+    model = _parse_effect(card.effect)
+    side_eff = model.back if side == 1 else model.front
+    steps = side_eff.steps if side_eff else []
     if not steps:
         return []
     return apply_steps(game, steps, ctx)
 
 
-def _op_roll_die(game, step, ctx):
+def _op_roll_die(game, step: effect_models.RollDieStep, ctx: EffectContext):
     """Простой бросок кубика (НЕ проверка навыка).
 
     «Бросьте кубик. Если выпало 4-6, получите улику.» — это не проверка
@@ -1041,18 +1100,18 @@ def _op_roll_die(game, step, ctx):
             return investigator_count(game)
         return int(value)
 
-    chosen_steps: list[dict[str, Any]] = []
-    for branch in step.get("branches", []):
-        lo = _bound(branch.get("min"), 1)
-        hi = _bound(branch.get("max"), None)
+    chosen_steps: list[effect_models.StepBase | dict[str, Any]] = []
+    for branch in step.branches:
+        lo = _bound(branch.min, 1)
+        hi = _bound(branch.max, None)
         if die >= lo and (hi is None or die <= hi):
-            chosen_steps = branch.get("steps", [])
+            chosen_steps = branch.steps
             break
     sub_log = apply_steps(game, chosen_steps, ctx)
     return {"op": "roll_die", "die": die, "branch": sub_log}
 
 
-def _op_optional(game, step, ctx):
+def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
     """Необязательный шаг «можете …» с опциональной ценой.
 
     «Можете потратить 1 улику, чтобы …» / «Можете взять состояние
@@ -1075,12 +1134,12 @@ def _op_optional(game, step, ctx):
     inv = _inv(game, pid)
 
     # Проверка цены: если не хватает — не предлагаем
-    cost = step.get("cost") or {}
-    if cost:
-        if "clues" in cost and inv.inventory.clue_count() < int(cost["clues"]):
+    cost = step.cost
+    if cost is not None:
+        if cost.clues is not None and inv.inventory.clue_count() < cost.clues:
             return {"op": "optional", "pending": False,
                     "skipped": "недостаточно clues"}
-        if "focus" in cost and inv.inventory.focus_count() < int(cost["focus"]):
+        if cost.focus is not None and inv.inventory.focus_count() < cost.focus:
             return {"op": "optional", "pending": False,
                     "skipped": "недостаточно focus"}
 
@@ -1091,15 +1150,15 @@ def _op_optional(game, step, ctx):
     pending = reactions.build_optional_pending(
         game,
         player_id=pid,
-        steps=step.get("steps", []),
-        cost=cost,
-        prompt=step.get("prompt", ""),
+        steps=[s.model_dump() for s in step.steps],
+        cost=cost.model_dump(exclude_none=True) if cost else {},
+        prompt=step.prompt,
         resume=ctx.resume,
     )
     return {"op": "optional", "pending": True, "pending_id": pending.id}
 
 
-def _op_grant_action(game, step, ctx):
+def _op_grant_action(game, step: effect_models.GrantActionStep, ctx: EffectContext):
     """Передать действие другому сыщику (Этап 3 — механика хода).
 
     Пока регистрируется как операция, но фактическая передача действия
@@ -1107,14 +1166,14 @@ def _op_grant_action(game, step, ctx):
     Этапе 3. Здесь — только отметка в логе, чтобы разметка карт не
     падала. См. docs/backlog.md.
     """
-    target = step.get("target", "other")
-    modifier = step.get("modifier")
+    target = step.target
+    modifier = step.modifier
     return {"op": "grant_action", "target": target, "modifier": modifier,
             "deferred": True}
 
 
-def _op_log(game, step, ctx):
-    return {"op": "log", "message": step.get("message", "")}
+def _op_log(game, step: effect_models.LogStep, ctx: EffectContext):
+    return {"op": "log", "message": step.message}
 
 
 _HANDLERS = {
@@ -1163,72 +1222,80 @@ _HANDLERS = {
 
 def evaluate_condition(
     game: Game,
-    condition: dict[str, Any],
+    condition: effect_models.ConditionBase | dict[str, Any] | None,
     ctx: EffectContext | dict[str, Any],
 ) -> bool:
     """Проверяет условие (для op=if и фильтров).
 
-    Принимает и модель, и обычный dict (совместимость).
+    Принимает модель условия или обычный dict (совместимость: dict
+    валидируется в модель по полю `type`; ошибка → EffectError).
     """
     ctx = EffectContext.from_any(ctx)
-    if not condition:
+    if condition is None:
         return True
-    ctype = condition.get("type")
+    if isinstance(condition, dict):
+        if not condition:
+            return True
+        try:
+            condition = effect_models.parse_condition(condition)
+        except ValidationError as e:
+            raise EffectError(
+                "Некорректное условие: "
+                + "; ".join(_model_error_messages(e))
+            ) from e
 
+    ctype = condition.type
     if ctype == "all":
-        return all(evaluate_condition(game, c, ctx) for c in condition.get("of", []))
+        return all(evaluate_condition(game, c, ctx) for c in condition.of)
     if ctype == "any":
-        return any(evaluate_condition(game, c, ctx) for c in condition.get("of", []))
+        return any(evaluate_condition(game, c, ctx) for c in condition.of)
     if ctype == "not":
-        return not evaluate_condition(game, condition.get("of", {}), ctx)
+        return not evaluate_condition(game, condition.of, ctx)
 
     pid = _target_player_id(condition, ctx)
     inv = _inv(game, pid)
 
     if ctype == "has_condition":
-        return inv.inventory.has_condition(condition["name"])
+        return inv.inventory.has_condition(condition.name)
     if ctype == "has_item":
-        bucket = _item_bucket(condition["item_type"])
-        card_id = condition.get("card_id")
+        bucket = _item_bucket(condition.item_type)
         items = getattr(inv.inventory, bucket)
-        if card_id is None:
+        if condition.card_id is None:
             return bool(items)
-        return any(x.card_id == card_id for x in items)
+        return any(x.card_id == condition.card_id for x in items)
     if ctype == "clues_at_least":
-        return inv.inventory.clue_count() >= int(condition["amount"])
+        return inv.inventory.clue_count() >= condition.amount
     if ctype == "in_location":
-        loc = _resolve(condition.get("location"), ctx)
+        loc = _resolve(condition.location, ctx)
         return inv.location == loc
     if ctype == "in_neighbor_location":
         from apps.game import paths
-        loc = _resolve(condition.get("location"), ctx)
-        here = inv.location
-        return bool(loc) and paths.are_neighbors(here, loc)
+        loc = _resolve(condition.location, ctx)
+        return bool(loc) and paths.are_neighbors(inv.location, loc)
     if ctype == "health_below":
-        return inv.health < int(condition["amount"])
+        return inv.health < condition.amount
     if ctype == "sanity_below":
-        return inv.sanity < int(condition["amount"])
+        return inv.sanity < condition.amount
     if ctype == "skill_at_least":
-        return effective_skill(inv, condition["skill"]) >= int(condition["amount"])
+        return effective_skill(inv, condition.skill) >= condition.amount
     if ctype == "no_condition":
-        return not inv.inventory.has_condition(condition["name"])
+        return not inv.inventory.has_condition(condition.name)
     if ctype == "has_any_condition":
-        names = condition.get("names", [])
         conds = inv.inventory.condition_names()
-        return any(n in conds for n in names)
+        return any(n in conds for n in condition.names)
     if ctype == "location_has_gate":
-        loc = _resolve(condition.get("location"), ctx) or inv.location
+        loc = _resolve(condition.location, ctx) or inv.location
         return any(g.location == loc for g in _state(game).gates)
     if ctype == "location_has_clue":
-        loc = _resolve(condition.get("location"), ctx) or inv.location
+        loc = _resolve(condition.location, ctx) or inv.location
         return any(c.location == loc for c in _state(game).clues_on_board)
     if ctype == "monsters_in_location":
-        loc = _resolve(condition.get("location"), ctx) or inv.location
+        loc = _resolve(condition.location, ctx) or inv.location
         return any(m.location == loc for m in _state(game).monsters)
     if ctype == "doom_at_most":
-        return _state(game).doom <= int(condition["amount"])
+        return _state(game).doom <= condition.amount
     if ctype == "round_at_least":
-        return int(game.current_round or 0) >= int(condition["amount"])
+        return int(game.current_round or 0) >= condition.amount
 
     raise EffectError(f"Неизвестное условие: {ctype}")
 
@@ -1239,7 +1306,35 @@ def evaluate_condition(
 
 
 def validate_effect(effect: dict[str, Any] | None) -> list[str]:
-    """Проверяет структуру эффекта. Возвращает список ошибок (пусто — ок)."""
+    """Проверяет структуру и типы эффекта (список ошибок, пусто — ок).
+
+    Два слоя:
+    1) структурный (`_validate_structure`) — op/trigger/вложенность,
+       русские сообщения для админки/`mark_effects`;
+    2) модельный (`effect_models.parse_effect`) — типы полей, условия,
+       неизвестные значения (`extra="allow"` пока разрешает лишние ключи).
+    """
+    errors = _validate_structure(effect)
+    if errors:
+        return errors
+    try:
+        effect_models.parse_effect(effect)
+    except ValidationError as e:
+        errors.extend(_model_error_messages(e))
+    return errors
+
+
+def _model_error_messages(error: ValidationError) -> list[str]:
+    """Форматирует ошибки pydantic в строки с путём поля."""
+    messages: list[str] = []
+    for err in error.errors():
+        loc = ".".join(str(x) for x in err.get("loc", ()))
+        messages.append(f"{loc}: {err['msg']}" if loc else err["msg"])
+    return messages
+
+
+def _validate_structure(effect: dict[str, Any] | None) -> list[str]:
+    """Структурная проверка эффекта (op/trigger/вложенность шагов)."""
     errors: list[str] = []
     if effect is None:
         return errors

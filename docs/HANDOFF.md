@@ -320,6 +320,17 @@
   `mythos`/`reactions` передают константы вместо строк.
   `test_effects.EffectTriggerEnumTests` (+5). Всего **297 тестов**.
 
+- Готово (DSL → pydantic): новый `effect_models.py` — `CardEffect`/
+  `EffectSide`, дискриминированный union `Step` по `op` (35 операций),
+  union `Condition` по `type` (18 типов), `Branch`, `OptionalCost`,
+  `MonsterCheck` (перенесён также в `state_models.Monster.horror/damage`).
+  `validate_effect` = структурный слой + `parse_effect`; движок
+  `apply_effect`/`apply_steps` валидирует JSON в модели, все обработчики
+  работают с атрибутами; `combat` читает `horror/damage` как модели.
+  Разметка `data/effects/core.json` (20 карт) проходит валидацию.
+  Тесты: `test_effect_models.py` (10) + движок/`MonsterCheck` (+2).
+  Всего **333 теста**.
+
 - Готово (типизированные коллекции state): `GameState.investigators` →
   `dict[int, InvestigatorState]`, `encounter_decks` →
   `dict[EncounterDeck, Deck]` (enum `EncounterDeck` перенесён в
@@ -429,11 +440,12 @@
 
 ## Следующий шаг
 
-**Сначала — рефакторинг DSL эффектов на pydantic-модели** (см.
-`docs/backlog.md`, раздел «DSL эффектов → pydantic-модели»). Пока он
-не завершён, новую функциональность не разрабатываем: модели `Effect`
-и дискриминированный union `Step` по `op`, затем движок/обработчики —
-на типизированных шагах.
+**Следующий шаг — добить оставшиеся dict в моделях** (см.
+`docs/backlog.md`, раздел «DSL эффектов → pydantic-модели», блок
+«Осталось»): `PendingChoice.resume/cost` → модели; `effect_hooks`/
+`reactions` читают trigger/event через `_side_effect` — перевести на
+`parse_effect`; `choice` и result-словари. Затем включить
+`extra="forbid"` в моделях DSL после миграции разметки.
 
 После этого — продолжить разметку эффектов:
 - остальные карты core с `[Расплата]` (сложные: 3611 Пёс Тиндалоса,

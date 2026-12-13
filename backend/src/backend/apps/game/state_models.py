@@ -326,11 +326,26 @@ class InvestigatorState(BaseModel):
     local_paths_used: bool = False
 
 
+class MonsterCheck(BaseModel):
+    """Проверка ужаса/ущерба монстра: навык, модификатор, величина.
+
+    `skill` — любой навык (Воля, Сила, …); `amount` — потеря при провале
+    (недостача успехов). Используется в `Monster` и в DSL
+    (`spawn_monster`).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    skill: str
+    modifier: int = 0
+    amount: int = 0
+
+
 class Monster(BaseModel):
     """Монстр на поле.
 
     `current_health` — НАКОПЛЕННЫЙ урон (раны), а не текущее здоровье.
-    `horror`/`damage` — объекты `{skill, modifier, amount}` или None.
+    `horror`/`damage` — модели `MonsterCheck` или None.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -341,8 +356,8 @@ class Monster(BaseModel):
     location: str = ""
     toughness: int = 1
     current_health: int = 0
-    horror: dict[str, Any] | None = None
-    damage: dict[str, Any] | None = None
+    horror: MonsterCheck | None = None
+    damage: MonsterCheck | None = None
     epic: bool = False
     abilities: list[Any] = Field(default_factory=list)
 

@@ -1,0 +1,655 @@
+"""Pydantic-модели DSL эффектов карт (op-операции и условия).
+
+Эффект карты — JSON:
+    {"trigger": "on_rest", "steps": [{"op": "restore", "health": 1}]}
+или двусторонний: {"front": {...}, "back": {...}}.
+
+Здесь структура описана моделями:
+- `CardEffect` / `EffectSide` — эффект карты (front/back или плоский);
+- `Step` — рекурсивный дискриминированный union шагов по полю `op`;
+- `Condition` — union условий по полю `type` (для `op=if`);
+- `Branch` — ветка по числу успехов/кубику;
+- `OptionalCost` — цена необязательного шага.
+
+Зачем: ловить опечатки в `op`/полях и расхождения форматов на входе
+(админка, импорт, `mark_effects`), затем перевести движок на эти модели.
+
+Ссылки вида `$ctx.x` / `$choice.x` в разметке — строки; поэтому поля,
+куда можно передать ссылку, типизированы как `int | str`.
+
+На переходный период у моделей `extra="allow"`: разметка карт уже
+написана вручную, и мы не хотим терять/ломать пока не описанные поля.
+После миграции включим `extra="forbid"`.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal, Union
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+
+from apps.game.state_models import MonsterCheck
+from apps.game.triggers import EffectTrigger
+
+# Кто цель шага: сам сыщик, другой, активный (или явный player_id).
+Target = Literal["self", "other", "active"] | int
+# Число/идентификатор или ссылка "$ctx.x" / "$choice.x" из разметки.
+Ref = int | str
+
+# Виды предметов инвентаря (совпадает с effects._item_bucket).
+ItemType = Literal["asset", "spell", "artifact", "condition"]
+
+
+class ConditionBase(BaseModel):
+    """База условия (`op=if`): общее поле цели."""
+
+    model_config = ConfigDict(extra="allow")
+
+    target: Target = "self"
+
+
+class AllCondition(ConditionBase):
+    """Истинно, если истинны ВСЕ вложенные условия (type=all)."""
+
+    type: Literal["all"] = "all"
+    of: list["Condition"] = Field(default_factory=list)
+
+
+class AnyCondition(ConditionBase):
+    """Истинно, если истинно ХОТЯ БЫ ОДНО условие (type=any)."""
+
+    type: Literal["any"] = "any"
+    of: list["Condition"] = Field(default_factory=list)
+
+
+class NotCondition(ConditionBase):
+    """Отрицание вложенного условия (type=not)."""
+
+    type: Literal["not"] = "not"
+    of: "Condition"
+
+
+class HasConditionCondition(ConditionBase):
+    """У сыщика есть состояние с данным именем (type=has_condition)."""
+
+    type: Literal["has_condition"] = "has_condition"
+    name: str
+
+
+class NoConditionCondition(ConditionBase):
+    """У сыщика НЕТ состояния с данным именем (type=no_condition)."""
+
+    type: Literal["no_condition"] = "no_condition"
+    name: str
+
+
+class HasAnyConditionCondition(ConditionBase):
+    """У сыщика есть любое из перечисленных состояний (type=has_any_condition)."""
+
+    type: Literal["has_any_condition"] = "has_any_condition"
+    names: list[str] = Field(default_factory=list)
+
+
+class HasItemCondition(ConditionBase):
+    """У сыщика есть предмет (card_id или хотя бы один такого типа)."""
+
+    type: Literal["has_item"] = "has_item"
+    item_type: ItemType
+    card_id: int | None = None
+
+
+class CluesAtLeastCondition(ConditionBase):
+    """У сыщика не меньше N улик (type=clues_at_least)."""
+
+    type: Literal["clues_at_least"] = "clues_at_least"
+    amount: int
+
+
+class InLocationCondition(ConditionBase):
+    """Сыщик в указанной локации (type=in_location)."""
+
+    type: Literal["in_location"] = "in_location"
+    location: str
+
+
+class InNeighborLocationCondition(ConditionBase):
+    """Сыщик в соседней с указанной локации (type=in_neighbor_location)."""
+
+    type: Literal["in_neighbor_location"] = "in_neighbor_location"
+    location: str
+
+
+class HealthBelowCondition(ConditionBase):
+    """Здоровье сыщика ниже N (type=health_below)."""
+
+    type: Literal["health_below"] = "health_below"
+    amount: int
+
+
+class SanityBelowCondition(ConditionBase):
+    """Рассудок сыщика ниже N (type=sanity_below)."""
+
+    type: Literal["sanity_below"] = "sanity_below"
+    amount: int
+
+
+class SkillAtLeastCondition(ConditionBase):
+    """Навык сыщика не ниже N (type=skill_at_least)."""
+
+    type: Literal["skill_at_least"] = "skill_at_least"
+    skill: str
+    amount: int
+
+
+class LocationHasGateCondition(ConditionBase):
+    """В локации есть врата (type=location_has_gate)."""
+
+    type: Literal["location_has_gate"] = "location_has_gate"
+    location: str | None = None
+
+
+class LocationHasClueCondition(ConditionBase):
+    """В локации есть улика (type=location_has_clue)."""
+
+    type: Literal["location_has_clue"] = "location_has_clue"
+    location: str | None = None
+
+
+class MonstersInLocationCondition(ConditionBase):
+    """В локации есть монстры (type=monsters_in_location)."""
+
+    type: Literal["monsters_in_location"] = "monsters_in_location"
+    location: str | None = None
+
+
+class DoomAtMostCondition(ConditionBase):
+    """Безысходность не выше N (type=doom_at_most)."""
+
+    type: Literal["doom_at_most"] = "doom_at_most"
+    amount: int
+
+
+class RoundAtLeastCondition(ConditionBase):
+    """Номер раунда не меньше N (type=round_at_least)."""
+
+    type: Literal["round_at_least"] = "round_at_least"
+    amount: int
+
+
+# Условие — union по полю type (см. effects.evaluate_condition).
+CONDITION_MODELS = (
+    AllCondition,
+    AnyCondition,
+    NotCondition,
+    HasConditionCondition,
+    NoConditionCondition,
+    HasAnyConditionCondition,
+    HasItemCondition,
+    CluesAtLeastCondition,
+    InLocationCondition,
+    InNeighborLocationCondition,
+    HealthBelowCondition,
+    SanityBelowCondition,
+    SkillAtLeastCondition,
+    LocationHasGateCondition,
+    LocationHasClueCondition,
+    MonstersInLocationCondition,
+    DoomAtMostCondition,
+    RoundAtLeastCondition,
+)
+Condition = Annotated[
+    Union[CONDITION_MODELS],
+    Field(discriminator="type"),
+]
+
+
+# ---------------------------------------------------------------------------
+# Шаги эффекта
+# ---------------------------------------------------------------------------
+
+
+class StepBase(BaseModel):
+    """База шага эффекта.
+
+    `op` объявляется в каждом наследнике как `Literal` — по нему
+    работает дискриминированный union `Step`.
+    """
+
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+
+class TargetedStep(StepBase):
+    """Шаг, у которого есть цель (`target`)."""
+
+    target: Target = "self"
+
+
+class RestoreStep(TargetedStep):
+    """Восстановить здоровье/рассудок (op=restore)."""
+
+    op: Literal["restore"] = "restore"
+    health: int | None = None
+    sanity: int | None = None
+
+
+class LoseStep(TargetedStep):
+    """Потерять здоровье/рассудок (op=lose)."""
+
+    op: Literal["lose"] = "lose"
+    health: int | None = None
+    sanity: int | None = None
+
+
+class GainStep(TargetedStep):
+    """Получить улики/собранность (op=gain)."""
+
+    op: Literal["gain"] = "gain"
+    clues: int | None = None
+    focus: int | None = None
+
+
+class SpendStep(TargetedStep):
+    """Потратить улики/собранность (op=spend)."""
+
+    op: Literal["spend"] = "spend"
+    clues: int | None = None
+    focus: int | None = None
+
+
+class ModifySkillStep(TargetedStep):
+    """Изменить навык (op=modify_skill)."""
+
+    op: Literal["modify_skill"] = "modify_skill"
+    skill: str
+    amount: int
+
+
+class GainItemStep(TargetedStep):
+    """Получить предмет (op=gain_item)."""
+
+    op: Literal["gain_item"] = "gain_item"
+    item_type: ItemType
+    card_id: int | None = None
+    name: str = ""
+
+
+class DiscardItemStep(TargetedStep):
+    """Сбросить предмет (op=discard_item)."""
+
+    op: Literal["discard_item"] = "discard_item"
+    item_type: ItemType
+    card_id: int | None = None
+
+
+class GainConditionStep(TargetedStep):
+    """Получить состояние (op=gain_condition)."""
+
+    op: Literal["gain_condition"] = "gain_condition"
+    code: str | None = None
+    card_id: int | None = None
+    name: str = ""
+
+
+class DiscardConditionStep(TargetedStep):
+    """Сбросить состояние (op=discard_condition)."""
+
+    op: Literal["discard_condition"] = "discard_condition"
+    name: str
+
+
+class MoveStep(TargetedStep):
+    """Переместить сыщика (op=move)."""
+
+    op: Literal["move"] = "move"
+    to_location: str
+
+
+class DelayStep(TargetedStep):
+    """Задержать сыщика (op=delay)."""
+
+    op: Literal["delay"] = "delay"
+
+
+class DefeatStep(TargetedStep):
+    """Сыщик выбывает (op=defeat)."""
+
+    op: Literal["defeat"] = "defeat"
+
+
+class Branch(BaseModel):
+    """Ветка по числу успехов/значению кубика.
+
+    `min`/`max` — границы (число или вычисляемое `"half_investigators"`/
+    `"investigators"` для roll_die), `steps` — что применить.
+    """
+
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    min: int | str | None = None
+    max: int | str | None = None
+    steps: list["Step"] = Field(default_factory=list)
+
+
+class CheckStep(TargetedStep):
+    """Проверка навыка с ветвлением (op=check)."""
+
+    op: Literal["check"] = "check"
+    skill: str
+    modifier: int = 0
+    rerolls: int = 0
+    then: list["Step"] = Field(default_factory=list)
+    else_steps: list["Step"] = Field(default_factory=list, alias="else")
+
+
+class CheckBySuccessesStep(TargetedStep):
+    """Ветвление по числу успехов (op=check_by_successes)."""
+
+    op: Literal["check_by_successes"] = "check_by_successes"
+    skill: str
+    modifier: int = 0
+    use_ctx_successes: bool = False
+    branches: list[Branch] = Field(default_factory=list)
+
+
+class IfStep(StepBase):
+    """Условное ветвление без броска (op=if)."""
+
+    op: Literal["if"] = "if"
+    condition: Condition
+    then: list["Step"] = Field(default_factory=list)
+    else_steps: list["Step"] = Field(default_factory=list, alias="else")
+
+
+class DamageMonsterStep(StepBase):
+    """Урон монстру (op=damage_monster)."""
+
+    op: Literal["damage_monster"] = "damage_monster"
+    token_id: Ref | None = None
+    amount: int = 0
+
+
+class DamageMonstersInLocationStep(StepBase):
+    """Урон всем монстрам в локации (op=damage_monsters_in_location)."""
+
+    op: Literal["damage_monsters_in_location"] = "damage_monsters_in_location"
+    location: str | None = None
+    amount: int = 0
+
+
+class RemoveMonsterStep(StepBase):
+    """Убрать монстра эффектом (op=remove_monster)."""
+
+    op: Literal["remove_monster"] = "remove_monster"
+    token_id: Ref | None = None
+
+
+class SpawnMonsterStep(StepBase):
+    """Выложить монстра(ов) на поле (op=spawn_monster)."""
+
+    op: Literal["spawn_monster"] = "spawn_monster"
+    location: str | None = None
+    count: int = 1
+    card_id: int | None = None
+    name: str = ""
+    toughness: int = 1
+    epic: bool = False
+    horror: MonsterCheck | None = None
+    damage: MonsterCheck | None = None
+
+
+class HealMonsterStep(StepBase):
+    """Восстановить здоровье монстра (op=heal_monster)."""
+
+    op: Literal["heal_monster"] = "heal_monster"
+    token_id: Ref | None = None
+    amount: int = 0
+    full: bool = False
+
+
+class MoveMonsterStep(StepBase):
+    """Переместить монстра (op=move_monster)."""
+
+    op: Literal["move_monster"] = "move_monster"
+    token_id: Ref | None = None
+    to_location: str
+
+
+class NearestLocationStep(StepBase):
+    """Ближайшая локация с объектом (op=nearest_location)."""
+
+    op: Literal["nearest_location"] = "nearest_location"
+    target_kind: Literal[
+        "investigator", "monster", "clue", "gate", "expedition"
+    ]
+    from_location: str | None = Field(default=None, alias="from")
+    exclude: str | None = None
+    store_as: str = "nearest_location"
+
+
+class OpenGateStep(StepBase):
+    """Открыть врата (op=open_gate)."""
+
+    op: Literal["open_gate"] = "open_gate"
+    location: str | None = None
+    symbol: int | str | None = None
+
+
+class StartCombatStep(StepBase):
+    """Начать бой с монстром (op=start_combat)."""
+
+    op: Literal["start_combat"] = "start_combat"
+    token_id: Ref | None = None
+    player_id: Ref | None = None
+
+
+class ModifyDoomStep(StepBase):
+    """Сдвинуть безысходность (op=modify_doom)."""
+
+    op: Literal["modify_doom"] = "modify_doom"
+    amount: int = 0
+
+
+class PlaceClueStep(StepBase):
+    """Выложить улику(и) на поле (op=place_clue)."""
+
+    op: Literal["place_clue"] = "place_clue"
+    location: str | None = None
+    count: int = 1
+
+
+class DiscardClueStep(StepBase):
+    """Убрать улику с поля (op=discard_clue)."""
+
+    op: Literal["discard_clue"] = "discard_clue"
+    location: str | None = None
+
+
+class ForEachInvestigatorStep(StepBase):
+    """Применить шаги к каждому сыщику (op=for_each_investigator)."""
+
+    op: Literal["for_each_investigator"] = "for_each_investigator"
+    steps: list["Step"] = Field(default_factory=list)
+
+
+class DiscardSelfStep(StepBase):
+    """Сбросить карту-источник (op=discard_self)."""
+
+    op: Literal["discard_self"] = "discard_self"
+
+
+class FlipSelfStep(StepBase):
+    """Перевернуть карту-источник (op=flip_self)."""
+
+    op: Literal["flip_self"] = "flip_self"
+    apply_back: bool = False
+
+
+class PreventLossStep(StepBase):
+    """Защитить от потери (op=prevent_loss, реакция)."""
+
+    op: Literal["prevent_loss"] = "prevent_loss"
+    amount: int = 0
+
+
+class RollDieStep(StepBase):
+    """Бросок кубика с ветвлением (op=roll_die)."""
+
+    op: Literal["roll_die"] = "roll_die"
+    branches: list[Branch] = Field(default_factory=list)
+
+
+class OptionalCost(BaseModel):
+    """Цена необязательного шага (op=optional).
+
+    `None` означает «цены нет»; 0 — явно указанный ноль (`paid=True`).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    clues: int | None = None
+    focus: int | None = None
+
+
+class OptionalStep(TargetedStep):
+    """Необязательный шаг «можете …» (op=optional)."""
+
+    op: Literal["optional"] = "optional"
+    cost: OptionalCost | None = None
+    prompt: str = ""
+    steps: list["Step"] = Field(default_factory=list)
+
+
+class GrantActionStep(StepBase):
+    """Передать действие другому сыщику (op=grant_action, заглушка)."""
+
+    op: Literal["grant_action"] = "grant_action"
+    target: str | int = "other"
+    modifier: int | None = None
+
+
+class LogStep(StepBase):
+    """Записать сообщение в лог (op=log)."""
+
+    op: Literal["log"] = "log"
+    message: str = ""
+
+
+# Шаг эффекта — union по полю `op` (полный список = effects.OPS).
+STEP_MODELS = (
+    RestoreStep,
+    LoseStep,
+    GainStep,
+    SpendStep,
+    ModifySkillStep,
+    GainItemStep,
+    DiscardItemStep,
+    GainConditionStep,
+    DiscardConditionStep,
+    MoveStep,
+    DelayStep,
+    DefeatStep,
+    CheckStep,
+    CheckBySuccessesStep,
+    IfStep,
+    DamageMonsterStep,
+    DamageMonstersInLocationStep,
+    RemoveMonsterStep,
+    SpawnMonsterStep,
+    HealMonsterStep,
+    MoveMonsterStep,
+    NearestLocationStep,
+    OpenGateStep,
+    StartCombatStep,
+    ModifyDoomStep,
+    PlaceClueStep,
+    DiscardClueStep,
+    ForEachInvestigatorStep,
+    DiscardSelfStep,
+    FlipSelfStep,
+    PreventLossStep,
+    RollDieStep,
+    OptionalStep,
+    GrantActionStep,
+    LogStep,
+)
+Step = Annotated[
+    Union[STEP_MODELS],
+    Field(discriminator="op"),
+]
+
+
+class EffectSide(BaseModel):
+    """Одна сторона эффекта карты (или плоский эффект).
+
+    `trigger` — единый энум `EffectTrigger`; `event`/`optional`/`targets`
+    используются реакциями (`on_event`); `steps` — список шагов.
+    """
+
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    trigger: EffectTrigger | None = None
+    event: str | None = None
+    optional: bool | None = None
+    targets: str | None = None
+    steps: list[Step] = Field(default_factory=list)
+
+
+class CardEffect(BaseModel):
+    """Эффект карты: двусторонний (`front`/`back`) или плоский.
+
+    Плоский формат (без front/back) парсится в `front` через
+    `parse_effect` — как и в движке (`effects._side_effect`).
+    """
+
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    front: EffectSide | None = None
+    back: EffectSide | None = None
+
+
+# Разрешаем рекурсивные ссылки list["Step"] / list["Condition"].
+for _model in (
+    AllCondition,
+    AnyCondition,
+    NotCondition,
+    Branch,
+    CheckStep,
+    CheckBySuccessesStep,
+    IfStep,
+    ForEachInvestigatorStep,
+    OptionalStep,
+    RollDieStep,
+):
+    _model.model_rebuild()
+
+
+ConditionAdapter = TypeAdapter(Condition)
+
+
+def parse_condition(
+    data: Condition | dict[str, Any] | None,
+) -> Condition:
+    """Валидирует условие (dict → модель по полю `type`)."""
+    return ConditionAdapter.validate_python(data)
+
+
+StepAdapter = TypeAdapter(Step)
+
+
+def parse_step(data: Step | dict[str, Any]) -> Step:
+    """Валидирует один шаг (dict → модель шага по `op`)."""
+    return StepAdapter.validate_python(data)
+
+
+def parse_steps(data: list[Step | dict[str, Any]] | None) -> list[Step]:
+    """Валидирует список шагов (dict → модели)."""
+    return [parse_step(step) for step in (data or [])]
+
+
+def parse_effect(data: dict[str, Any] | None) -> CardEffect:
+    """Валидирует эффект карты (двусторонний или плоский формат)."""
+    if not data:
+        return CardEffect()
+    if "front" in data or "back" in data:
+        return CardEffect.model_validate(data)
+    return CardEffect(front=EffectSide.model_validate(data))
