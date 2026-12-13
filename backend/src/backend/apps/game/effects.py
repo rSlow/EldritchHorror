@@ -1096,7 +1096,7 @@ def _op_optional(game, step, ctx):
         prompt=step.get("prompt", ""),
         resume=ctx.resume,
     )
-    return {"op": "optional", "pending": True, "pending_id": pending["id"]}
+    return {"op": "optional", "pending": True, "pending_id": pending.id}
 
 
 def _op_grant_action(game, step, ctx):

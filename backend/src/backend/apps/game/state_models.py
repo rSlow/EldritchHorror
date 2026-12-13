@@ -354,6 +354,46 @@ class Deck(BaseModel):
     index: int = 0
 
 
+class PendingChoice(BaseModel):
+    """Ожидающий выбор игрока (`state["pending_choice"]`).
+
+    Один объект описывает все случаи «сервер ждёт ответа игрока»:
+    - `kind="reaction"` — реакция `on_event` (защита от потери):
+      `card_id`, `side`, `event`, `amount`, `target_player_id`,
+      `monster_token_id`;
+    - `kind="optional"` — необязательный шаг «можете …»:
+      `steps` (что применить при согласии), `cost` (цена), `prompt`;
+    - `kind="grant"` — передача действия (Этап 3, заглушка).
+
+    `resume` — данные продолжения после ответа:
+    - бой: `{"stage": "horror"|"damage", "token_id": ..., "loss": ...}`;
+    - потеря вне боя: `{"kind": "effect_loss", "target_player_id": ...,
+      "event": ...}`.
+
+    `extra="allow"` — будущие поля не теряются при сериализации.
+    Старый ключ `state["pending_reaction"]` хранит тот же объект
+    (обратная совместимость, см. `reactions.get_pending`).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    kind: Literal["reaction", "optional", "grant"] = "reaction"
+    player_id: int
+    card_id: int | None = None
+    side: int = 0
+    event: str | None = None
+    amount: int = 0
+    target_player_id: int | None = None
+    monster_token_id: int | None = None
+    # kind="optional"
+    steps: list[dict[str, Any]] = Field(default_factory=list)
+    cost: dict[str, Any] = Field(default_factory=dict)
+    prompt: str = ""
+    # Данные продолжения (см. docstring класса)
+    resume: dict[str, Any] = Field(default_factory=dict)
+
+
 class GameState(BaseModel):
     """Корневая модель состояния партии.
 
@@ -395,5 +435,6 @@ class GameState(BaseModel):
     ruins: dict[str, Any] | None = None
 
     # Отложенные выборы/реакции
-    pending_choice: dict[str, Any] | None = None
-    pending_reaction: dict[str, Any] | None = None
+    pending_choice: PendingChoice | None = None
+    # Старый ключ-зеркало (обратная совместимость; тот же объект)
+    pending_reaction: PendingChoice | None = None

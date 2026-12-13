@@ -153,8 +153,10 @@ dict и копирует модель (изоляция мутаций, как �
   `encounters`, `mythos`.
 - Тесты: `test_effects.EffectContextTests` (+8); старые тесты с
   dict-контекстом работают без изменений. Всего **307 тестов**.
-- Осталось (кандидаты в backlog): `pending_choice`/`pending_reaction`,
-  `choice`, payload действий и `result`-словари — всё ещё dict.
+- Сделано следом (13.12.2026): `pending_choice`/`pending_reaction` →
+  `state_models.PendingChoice` + `reactions.ReactionOption` (см.
+  `docs/HANDOFF.md`). Осталось: `choice`, payload действий и
+  `result`-словари — всё ещё dict.
 
 ## Рефакторинг: строковые «магические» значения → Enum
 

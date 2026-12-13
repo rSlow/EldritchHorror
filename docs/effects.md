@@ -166,8 +166,9 @@
 ищет реакции `on_event` на это событие у **всех** сыщиков партии
 (реакция может лежать у другого игрока), применимые к цели по `targets`.
 Если реакция есть — потеря **не применяется сразу**: в
-`state["pending_reaction"]` кладётся описание (кто отвечает = владелец
-карты, кто теряет = цель, сколько, какая карта), а применение
+`state["pending_choice"]` кладётся модель `PendingChoice` (кто отвечает =
+владелец карты, кто теряет = цель, сколько, какая карта; старый ключ
+`state["pending_reaction"]` — зеркало), а применение
 приостанавливается. Игрок отвечает отдельным запросом
 `POST /games/{code}/reaction` (`reaction_id`, `apply`). Сервер применяет
 реакцию (если `apply`), затем применяет **остаток** потери. Отвечать
@@ -188,12 +189,14 @@
 
 Модуль: `apps/game/reactions.py` (`find_reactions`,
 `find_reactions_for_target`, `build_pending`, `resolve`,
-`make_loss_guard`). Тесты: `apps/game/test_reactions.py` (24).
+`make_loss_guard`). Тесты: `apps/game/test_reactions.py` (28).
 
 ## Ожидающий выбор (`pending_choice`)
 
-Механизм «сервер спрашивает игрока» обобщён: `state["pending_choice"]`
-с полем `kind`:
+Механизм «сервер спрашивает игрока» обобщён: `state["pending_choice"]` —
+модель `state_models.PendingChoice` (в JSON пишется через
+`model_dump()`; старый ключ `state["pending_reaction"]` хранит то же
+самое для совместимости). Поле `kind`:
 
 | `kind`     | Что это                                   | Ответ игрока |
 |------------|-------------------------------------------|--------------|
@@ -201,10 +204,20 @@
 | `optional` | Необязательный шаг `op=optional` («можете …») | согласиться/отказаться |
 | `grant`    | Передача действия (Этап 3)                | согласиться/отказаться |
 
-Ответ — `POST /games/{code}/reaction` (`reaction_id`, `apply`).
-`reactions.get_pending` читает `pending_choice` (и старый
-`pending_reaction` для совместимости). `resolve` диспетчеризует по
-`kind`.
+Поля модели:
+- `id`, `kind`, `player_id` — обязательные;
+- для `kind="reaction"`: `card_id`, `side`, `event`, `amount`,
+  `target_player_id`, `monster_token_id`;
+- для `kind="optional"`: `steps`, `cost`, `prompt`;
+- `resume` — данные продолжения (бой: `stage`/`token_id`; потеря вне
+  боя: `kind="effect_loss"`, `target_player_id`, `event`).
+
+Найденные карты-реакции — модель `reactions.ReactionOption`
+(`card_id`/`side`/`optional`/`owner_id`); из неё `build_pending`
+собирает `PendingChoice`. Ответ — `POST /games/{code}/reaction`
+(`reaction_id`, `apply`). `reactions.get_pending` читает
+`pending_choice` (или старый `pending_reaction`) и валидирует dict
+в модель; `resolve` диспетчеризует по `kind`.
 
 ### `op=optional` — «можете потратить 1 улику, чтобы …»
 

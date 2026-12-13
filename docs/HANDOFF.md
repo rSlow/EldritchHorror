@@ -310,6 +310,15 @@
   `mythos`/`reactions` передают константы вместо строк.
   `test_effects.EffectTriggerEnumTests` (+5). Всего **297 тестов**.
 
+- Готово (PendingChoice): `pending_choice`/`pending_reaction` больше
+  не dict — pydantic-модель `state_models.PendingChoice` (`id`, `kind`
+  (Literal reaction|optional|grant), `player_id`, поля реакции/optional,
+  `resume`). Найденные карты-реакции — `reactions.ReactionOption`
+  (`find_reactions` больше не отдаёт dict). `get_pending` валидирует
+  dict из state в модель; `_store_pending` пишет `model_dump()` в оба
+  ключа; на границе API/WebSocket pending конвертируется в dict.
+  `test_reactions` (+4). Всего **311 тестов**.
+
 - Готово (EffectContext): «плавающий» `ctx` (`dict[str, Any]`) заменён
   pydantic-моделью `effects.EffectContext` (поля player_id/…/loss_guard,
   `extra="allow"` для `store_as`); `from_any()` принимает dict (обратная
@@ -402,6 +411,11 @@
 магических строк, уникальные активы отдельной колодой.
 
 ## ВАЖНО (окружение)
+
+> **ОПИСАНИЕ КОМАНД (правило общения).** Перед КАЖДОЙ командой в
+> инструменте — короткая фраза по-русски: что делаем и зачем (например,
+> «посмотрю строки X–Y, чтобы понять формат»). Не запускать команды
+> «молча» пачкой без пояснения — пользователю непонятно, зачем они.
 
 > ✅ **ПРОВЕРЕНО 13.12.2026 (Cline): инструмент `editor` ПИШЕТ НА ДИСК.**
 > Создание и правка файлов (replace/insert) применяются к диску сразу —

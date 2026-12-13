@@ -8,22 +8,18 @@
 Этап 1: реакции поддерживаются только в БОЮ (потеря здоровья/рассудка
 от ужаса/ущерба монстра). Механика — «отложенное событие» (pending
 reaction): сервер НЕ применяет потерю сразу, а кладёт в
-state["pending_reaction"] описание и ждёт ответа игрока отдельным
+state["pending_choice"] описание и ждёт ответа игрока отдельным
 запросом. Это не блокирует процесс (всё синхронно), но требует, чтобы
 бой умел «приостановиться» и «продолжиться» после ответа.
 
-Структура pending_reaction (state["pending_reaction"]):
-    {
-        "id": "<uuid>",
-        "player_id": 1,          # владелец карты-реакции (кто отвечает)
-        "card_id": 604,          # карта-реакция
-        "side": 0,
-        "event": "health_lost",  # тип события
-        "amount": 2,             # сколько под угрозой
-        "target_player_id": 1,   # кто теряет (может быть другой)
-        "monster_token_id": 7,   # контекст боя
-        "resume": {...}          # данные для продолжения боя
-    }
+Структура — модель `state_models.PendingChoice` (пишется в оба ключа:
+state["pending_choice"] и state["pending_reaction"] — обратная
+совместимость; читается через `get_pending`, который валидирует dict
+в модель):
+    PendingChoice(id, kind="reaction", player_id, card_id, side, event,
+                  amount, target_player_id, monster_token_id, resume)
+Для kind="optional" — steps/cost/prompt; поле resume — данные
+продолжения (бой: stage/token_id; потеря вне боя: kind=effect_loss).
 
 Разметка реакции (Card.effect):
     {
@@ -45,8 +41,11 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict
+
 from apps.game import effects
 from apps.game.models import Card, Game
+from apps.game.state_models import PendingChoice
 from apps.game.triggers import EffectTrigger
 
 # Типы событий
@@ -54,6 +53,28 @@ EVENT_HEALTH_LOST = "health_lost"
 EVENT_SANITY_LOST = "sanity_lost"
 
 INVENTORY_BUCKETS = ("assets", "spells", "artifacts", "conditions")
+
+
+class ReactionOption(BaseModel):
+    """Найденная карта-реакция (кандидат на применение).
+
+    Возвращается `find_reactions` и используется для построения
+    `PendingChoice` (kind="reaction"). Живёт только в памяти — в
+    `Game.state` не пишется.
+
+    Поля:
+    - `card_id` — карта-реакция;
+    - `side` — активная сторона карты;
+    - `optional` — «можете» (спрашиваем игрока), по умолчанию True;
+    - `owner_id` — player_id владельца карты (кто будет отвечать).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    card_id: int
+    side: int = 0
+    optional: bool = True
+    owner_id: int
 
 
 def _trigger_of(effect: dict[str, Any] | None, side: int) -> str | None:
@@ -90,7 +111,7 @@ def find_reactions(
     event: str,
     *,
     target_player_id: int | None = None,
-) -> list[dict[str, Any]]:
+) -> list[ReactionOption]:
     """Находит карты-реакции в инвентаре сыщика на данное событие.
 
     `target_player_id` — кто теряет (цель). Если задан, учитывается поле
@@ -107,7 +128,7 @@ def find_reactions(
     inv = get_investigator(game, player_id)
     if inv is None:
         return []
-    found: list[dict[str, Any]] = []
+    found: list[ReactionOption] = []
     for bucket in INVENTORY_BUCKETS:
         for item in getattr(inv.inventory, bucket):
             card_id = item.card_id
@@ -125,18 +146,18 @@ def find_reactions(
                                 player_id, target_player_id):
                 continue
             side_eff = effects._side_effect(card.effect, side)
-            found.append({
-                "card_id": card_id,
-                "side": side,
-                "optional": bool(side_eff.get("optional", True)),
-                "owner_id": player_id,
-            })
+            found.append(ReactionOption(
+                card_id=card_id,
+                side=side,
+                optional=bool(side_eff.get("optional", True)),
+                owner_id=player_id,
+            ))
     return found
 
 
 def find_reactions_for_target(
     game: Game, target_player_id: int, event: str
-) -> list[dict[str, Any]]:
+) -> list[ReactionOption]:
     """Ищет реакции на событие у ВСЕХ сыщиков, применимые к цели.
 
     Реакция «когда вы или другой сыщик теряет здоровье, можете защитить
@@ -149,7 +170,7 @@ def find_reactions_for_target(
     """
     state = game.state or {}
     investigators = state.get("investigators", {})
-    result: list[dict[str, Any]] = []
+    result: list[ReactionOption] = []
     for pid_str in sorted(investigators.keys(), key=lambda x: int(x)):
         owner_id = int(pid_str)
         result.extend(
@@ -164,26 +185,34 @@ def build_pending(
     game: Game,
     *,
     player_id: int,
-    reaction: dict[str, Any],
+    reaction: ReactionOption,
     event: str,
     amount: int,
     target_player_id: int,
     monster_token_id: int | None = None,
     resume: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Создаёт и сохраняет pending_choice (kind="reaction"). Возвращает его."""
-    pending = {
-        "id": uuid.uuid4().hex,
-        "kind": "reaction",
-        "player_id": player_id,
-        "card_id": reaction["card_id"],
-        "side": reaction["side"],
-        "event": event,
-        "amount": int(amount),
-        "target_player_id": target_player_id,
-        "monster_token_id": monster_token_id,
-        "resume": resume or {},
-    }
+) -> PendingChoice:
+    """Создаёт и сохраняет PendingChoice (kind="reaction").
+
+    Параметры: reaction — найденная карта (ReactionOption); event — тип
+    события (health_lost/sanity_lost); amount — сколько потери под
+    угрозой; target_player_id — кто теряет (может быть другой сыщик);
+    monster_token_id — контекст боя; resume — данные продолжения.
+
+    Возвращает созданный PendingChoice (сохранён в Game.state).
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="reaction",
+        player_id=player_id,
+        card_id=reaction.card_id,
+        side=reaction.side,
+        event=event,
+        amount=int(amount),
+        target_player_id=target_player_id,
+        monster_token_id=monster_token_id,
+        resume=resume or {},
+    )
     _store_pending(game, pending)
     return pending
 
@@ -196,37 +225,50 @@ def build_optional_pending(
     cost: dict[str, Any] | None = None,
     prompt: str = "",
     resume: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Создаёт pending_choice (kind="optional") для шага «можете …».
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="optional") для шага «можете …».
 
     Игрок отвечает apply=True/False. При согласии применяются `steps`
     (с предварительной оплатой `cost`), при отказе — ничего.
     """
-    pending = {
-        "id": uuid.uuid4().hex,
-        "kind": "optional",
-        "player_id": player_id,
-        "steps": list(steps or []),
-        "cost": dict(cost or {}),
-        "prompt": prompt,
-        "resume": resume or {},
-    }
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="optional",
+        player_id=player_id,
+        steps=list(steps or []),
+        cost=dict(cost or {}),
+        prompt=prompt,
+        resume=resume or {},
+    )
     _store_pending(game, pending)
     return pending
 
 
-def _store_pending(game: Game, pending: dict[str, Any]) -> None:
+def _store_pending(game: Game, pending: PendingChoice) -> None:
+    """Сохраняет PendingChoice в Game.state (оба ключа — совместимость).
+
+    В state пишется JSON-dict (`model_dump`), а не объект модели:
+    Game.state сериализуется в БД. Старый ключ pending_reaction —
+    зеркало нового pending_choice.
+    """
     state = dict(game.state or {})
-    state["pending_choice"] = pending
-    # Обратная совместимость: старый ключ тоже указывает на тот же объект
-    state["pending_reaction"] = pending
+    dumped = pending.model_dump()
+    state["pending_choice"] = dumped
+    state["pending_reaction"] = dumped
     game.state = state
 
 
-def get_pending(game: Game) -> dict[str, Any] | None:
-    """Текущий ожидающий выбор (reaction/optional/grant)."""
+def get_pending(game: Game) -> PendingChoice | None:
+    """Текущий ожидающий выбор как модель (reaction/optional/grant).
+
+    Читает state["pending_choice"] (или старый pending_reaction) и
+    валидирует dict в PendingChoice. None — ожидания нет.
+    """
     state = game.state or {}
-    return state.get("pending_choice") or state.get("pending_reaction")
+    raw = state.get("pending_choice") or state.get("pending_reaction")
+    if not raw:
+        return None
+    return PendingChoice.model_validate(raw)
 
 
 def clear_pending(game: Game) -> None:
@@ -246,7 +288,7 @@ def resolve(
 ) -> dict[str, Any]:
     """Разрешает ожидающий выбор (reaction/optional/grant).
 
-    Диспетчеризует по pending["kind"]:
+    Диспетчеризует по `pending.kind`:
     - "reaction" — применить/отказаться от реакции (защита от потери);
     - "optional" — согласиться/отказаться от необязательного шага;
     - "grant"    — (Этап 3) передача действия.
@@ -258,12 +300,12 @@ def resolve(
     pending = get_pending(game)
     if not pending:
         raise ReactionError("Нет ожидающего выбора")
-    if pending["id"] != reaction_id:
+    if pending.id != reaction_id:
         raise ReactionError("Неверный идентификатор выбора")
-    if pending["player_id"] != player_id:
+    if pending.player_id != player_id:
         raise ReactionError("Выбор может разрешить только его владелец")
 
-    kind = pending.get("kind", "reaction")
+    kind = pending.kind
     if kind == "optional":
         return _resolve_optional(game, pending, apply, rng=rng)
     if kind == "grant":
@@ -272,27 +314,27 @@ def resolve(
 
 
 def _resolve_reaction(
-    game: Game, pending: dict[str, Any], apply: bool, *, rng=None
+    game: Game, pending: PendingChoice, apply: bool, *, rng=None
 ) -> dict[str, Any]:
     """Разрешает реакцию (защита от потери)."""
-    player_id = pending["player_id"]
-    amount = int(pending["amount"])
+    player_id = pending.player_id
+    amount = int(pending.amount)
     prevented = 0
     log: list[dict[str, Any]] = []
 
     if apply:
-        card = Card.objects.filter(id=pending["card_id"]).first()
+        card = Card.objects.filter(id=pending.card_id).first()
         if card and card.effect:
             ctx = effects.EffectContext(
                 player_id=player_id,
                 source_card_id=card.id,
-                target_player_id=pending["target_player_id"],
-                monster_token_id=pending.get("monster_token_id"),
+                target_player_id=pending.target_player_id,
+                monster_token_id=pending.monster_token_id,
                 rng=rng,
             )
             try:
                 result = effects.apply_effect(
-                    game, card.effect, ctx, side=pending["side"])
+                    game, card.effect, ctx, side=pending.side)
                 log = result["log"]
             except effects.EffectError as e:
                 raise ReactionError(str(e))
@@ -312,17 +354,17 @@ def _resolve_reaction(
 
 
 def _resolve_optional(
-    game: Game, pending: dict[str, Any], apply: bool, *, rng=None
+    game: Game, pending: PendingChoice, apply: bool, *, rng=None
 ) -> dict[str, Any]:
     """Разрешает необязательный шаг: при согласии оплатить цену и применить."""
-    player_id = pending["player_id"]
+    player_id = pending.player_id
     log: list[dict[str, Any]] = []
     paid = False
 
     if apply:
         from apps.game.state import get_investigator, save_investigator
 
-        cost = pending.get("cost") or {}
+        cost = pending.cost or {}
         inv = get_investigator(game, player_id)
         if inv is None:
             raise ReactionError("Сыщик не найден")
@@ -342,7 +384,7 @@ def _resolve_optional(
 
         ctx = effects.EffectContext(player_id=player_id, rng=rng)
         try:
-            log = effects.apply_steps(game, pending.get("steps", []), ctx)
+            log = effects.apply_steps(game, pending.steps, ctx)
         except effects.EffectError as e:
             raise ReactionError(str(e))
 
@@ -356,7 +398,7 @@ def _resolve_optional(
 
 
 def _resolve_grant(
-    game: Game, pending: dict[str, Any], apply: bool, *, rng=None
+    game: Game, pending: PendingChoice, apply: bool, *, rng=None
 ) -> dict[str, Any]:
     """Заглушка для передачи действия (Этап 3)."""
     clear_pending(game)
@@ -416,7 +458,7 @@ def make_loss_guard(
         resume_data["event"] = event
         build_pending(
             game,
-            player_id=reaction["owner_id"],
+            player_id=reaction.owner_id,
             reaction=reaction,
             event=event,
             amount=amount,

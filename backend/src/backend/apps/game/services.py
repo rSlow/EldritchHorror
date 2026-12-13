@@ -739,7 +739,8 @@ def resolve_reaction(
         raise LobbyError(str(e))
 
     resume_result = None
-    resume_data = res["pending"].get("resume") or {}
+    pending = res["pending"]
+    resume_data = pending.resume or {}
     if resume_data.get("kind") == "effect_loss":
         resume_result = _resume_effect_loss(game, res, resume_data)
     elif resume_data:
@@ -752,15 +753,20 @@ def resolve_reaction(
             raise LobbyError(str(e))
 
     game.save(update_fields=["state"])
-    kind = res["pending"].get("kind", "reaction")
+    kind = pending.kind
     label = {"reaction": "реакция", "optional": "необязательный шаг",
              "grant": "передача действия"}.get(kind, "выбор")
     log(game, f"{user.name}: {label} {'применён' if apply else 'отклонён'}")
+    # API/WebSocket получают JSON — модель конвертируем в dict.
+    payload = {
+        "reaction": {**res, "pending": pending.model_dump()},
+        "resume": resume_result,
+    }
     broadcast_game_update(game, {
         "action": "reaction_resolved",
-        "result": {"reaction": res, "resume": resume_result},
+        "result": payload,
     })
-    return {"reaction": res, "resume": resume_result}
+    return payload
 
 
 def _resume_effect_loss(

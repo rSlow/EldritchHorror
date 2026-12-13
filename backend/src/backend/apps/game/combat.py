@@ -34,7 +34,7 @@ from typing import Any
 from apps.game.dice import roll_check
 from apps.game.models import Game
 from apps.game.state import effective_skill
-from apps.game.state_models import InvestigatorState, Monster
+from apps.game.state_models import InvestigatorState, Monster, PendingChoice
 from apps.game.triggers import EffectTrigger
 
 
@@ -96,13 +96,13 @@ def _maybe_pause_for_reaction(
     *,
     monster_token_id: int,
     resume: dict[str, Any],
-) -> dict[str, Any] | None:
+) -> PendingChoice | None:
     """Если у сыщика есть реакция на событие — ставит pending и возвращает его.
 
     Реакция «когда вы или другой сыщик теряет здоровье/рассудок, можете…»
     срабатывает ДО применения потери. Если реакция есть — бой
     приостанавливается (потеря НЕ применяется), игрок отвечает отдельным
-    запросом. Возвращает pending_reaction или None (нет реакции).
+    запросом. Возвращает PendingChoice или None (нет реакции).
     """
     from apps.game import reactions
 
@@ -205,7 +205,7 @@ def fight_monster(
             )
             if pending is not None:
                 _save_inv(game, player_id, inv)
-                result["pending_reaction"] = pending
+                result["pending_reaction"] = pending.model_dump()
                 return result
             inv.sanity = max(0, inv.sanity - loss)
         if inv.sanity <= 0:
@@ -244,7 +244,7 @@ def fight_monster(
             if pending is not None:
                 _update_monster(game, monster)
                 _save_inv(game, player_id, inv)
-                result["pending_reaction"] = pending
+                result["pending_reaction"] = pending.model_dump()
                 return result
             inv.health = max(0, inv.health - loss)
         else:
@@ -288,7 +288,7 @@ def resume_after_reaction(
         pending = reactions.get_pending(game)
         if not pending:
             raise CombatError("Нет ожидающей реакции")
-        resume = pending.get("resume", {})
+        resume = pending.resume
     stage = resume.get("stage")
     token_id = resume.get("token_id")
     if token_id is None:
