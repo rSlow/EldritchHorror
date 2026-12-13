@@ -23,8 +23,11 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **461 тест OK**, `manage.py check` чистый.
+- **481 тест OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «Колоды и резерв: добор/сброс, do_acquire, публичный state» —
+    `Deck.discard`, item-колоды/резерв, `gain_item` из колоды,
+    `do_acquire` через резерв;
   - «Таксономия предметов/состояний: traits и дизайн колод» —
     `engine/traits.py`, нормализация подтипов, дизайн колод/резерва;
   - «Боевые способности монстров: исходы проверок» —
@@ -557,16 +560,16 @@
 веткой `else`, `choice` в `/reaction`, `on_spawn` (+`EffectSide.extra`),
 `on_defeat`; база `ResultBase` для результатов; боевые способности
 монстров (`on_horror_*`/`on_damage_*`/`on_*_lost`, `skip_damage`);
-`engine/traits.py` (таксономия предметов/состояний);
-`nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
-DSL; **461 тест OK**.
+`engine/traits.py` (таксономия), предметные колоды/резерв и публичный
+`/state`; `nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
+DSL; **481 тест OK**.
 
 Что дальше (по убыванию приоритета):
 1. **3613: выбор игрока** («сбросить актив-союзника вместо потери
    здоровья») + подтип «Союзник» — завершение боевых способностей.
-2. **Колоды, фаза 2** (см. backlog): `Deck.discard`, `asset_deck`/
-   `artifact_deck`/`spell_deck`/`unique_deck`, `asset_reserve`,
-   классификация `condition_deck`; затем `gain_item` из колоды (3614).
+2. **Колоды, фаза 3** (см. backlog): DSL-фильтры (`subtype`/
+   `spell_kind`/`max_cost`/`from_reserve`), состояния по категориям,
+   уникальные активы/задачи; затем 3614 «возьмите 1 артефакт».
 3. **Очередь `pending_choice`** (сейчас один на партию — см. backlog).
 4. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
 
@@ -850,6 +853,27 @@ TurnState` (`state` остаётся JSON-границей).
   («Колоды активов/артефактов/заклинаний/состояний и резерв»).
 - Тесты: `test_traits` (10).
 
+### Часть 10: колоды и резерв (фаза 2)
+
+- `Deck.discard`; хелперы `draw_deck_card` (верх/низ),
+  `draw_deck_by_name` (колода → сброс), `return_card_to_deck`
+  (двусторонние замешиваются, остальные в сброс), `draw_item`,
+  `refill_asset_reserve`.
+- `GameState`: `asset_deck`, `artifact_deck`, `spell_deck`,
+  `unique_deck`, `asset_reserve` (4); сборка в `build_initial_state`
+  по включённым дополнениям.
+- `gain_item` без id — из колоды (заклинания/состояния снизу; `name` —
+  поиск по имени); `discard_item`/`discard_self` возвращают карту по
+  правилам сброса.
+- `do_acquire`: покупка только из резерва (цена ≤ успехов), сброс карты
+  резерва (`discard_reserve_id`), добор резерва в конце; в результате
+  `reserve`/`discarded_reserve_id`.
+- **Публичный `/state`**: порядок колод скрыт (`remaining`), сброс и
+  резерв открыты (лицом вверх), мифы — `mythos_remaining`; исходный
+  `Game.state` не мутируется.
+- Тесты: `test_decks` (8), `test_public_state` (3),
+  `ItemDeckGainTests` (4), acquire-резерв (5).
+
 ### Тесты
 
 - `test_effects`: `NearestVictimTests` (2), `MoveTowardTests` (5),
@@ -858,11 +882,13 @@ TurnState` (`state` остаётся JSON-границей).
   `ContactMarkupTests` (18), `CloseGateTests` (2),
   `OnSpawnTests` (4), `MonsterAbilitiesTests` (7), `test_ctx_set` (1).
 - `test_traits` (10): таксономия предметов/состояний.
+- `test_decks` (8), `test_public_state` (3): колоды/резерв/сброс и
+  публичный вид состояния.
 - `test_combat`: `AmbushCombatTests` (2) + сохранение reaction-pending
   в `/fight` (1) + `AftermathTests` (4) + `DefeatEffectsTests` (4).
 - `test_reactions`: `LocationChoiceTests` (4).
 - `test_mythos`: `ReckoningMarkupTests` (20), `OnSpawnMarkupTests` (2).
-- Итого **461 тест OK**.
+- Итого **481 тест OK**.
 
 ## ВАЖНО (окружение)
 

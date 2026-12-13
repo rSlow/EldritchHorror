@@ -884,12 +884,61 @@ def transfer_lead(user, game: Game, to_player_id: int) -> dict[str, Any]:
     return {"lead_investigator_id": game.lead_investigator_id}
 
 
+# Колоды в state, порядок которых скрыт от клиентов (публично — только
+# количество оставшихся карт и открытый сброс).
+HIDDEN_DECK_KEYS = (
+    "monster_deck", "condition_deck", "asset_deck", "artifact_deck",
+    "spell_deck", "unique_deck",
+)
+
+
+def _public_deck(deck: dict[str, Any]) -> dict[str, Any]:
+    """Публичный вид колоды: остаток и сброс (порядок карт скрыт)."""
+    cards = deck.get("cards") or []
+    index = int(deck.get("index") or 0)
+    return {
+        "remaining": max(0, len(cards) - index),
+        "discard": list(deck.get("discard") or []),
+    }
+
+
+def _public_state(state: dict[str, Any]) -> dict[str, Any]:
+    """Состояние для клиента: без скрытого порядка колод.
+
+    Сброс лежит лицом вверх (открыт по правилам), порядок колод —
+    скрытая информация. Колоды контактов/мифов тоже отдаём счётчиками.
+    """
+    import copy
+
+    public = copy.deepcopy(state)
+    for key in HIDDEN_DECK_KEYS:
+        deck = public.get(key)
+        if isinstance(deck, dict):
+            public[key] = _public_deck(deck)
+    decks = public.get("encounter_decks")
+    if isinstance(decks, dict):
+        public["encounter_decks"] = {
+            code: _public_deck(deck) if isinstance(deck, dict) else deck
+            for code, deck in decks.items()
+        }
+    mythos = public.get("mythos_deck")
+    if isinstance(mythos, list):
+        index = int(public.get("mythos_index") or 0)
+        public["mythos_deck"] = []
+        public["mythos_remaining"] = max(0, len(mythos) - index)
+    return public
+
+
 def get_game_state(game: Game) -> dict[str, Any]:
-    """Возвращает игровое состояние (state) и прогресс хода."""
+    """Возвращает игровое состояние (state) и прогресс хода.
+
+    `state` — публичный вид: без скрытого порядка колод (см.
+    `_public_state`); сброс и резерв остаются открытыми.
+    """
     from apps.game.engine import phases
 
     return {
-        "state": game.state or {},
+        "state": _public_state(game.state or {}),
         "turn": phases.get_turn_state(game).model_dump(),
         "current_round": game.current_round,
         "current_phase": game.current_phase,

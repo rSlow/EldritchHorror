@@ -8,6 +8,7 @@ from django.test import TestCase
 from pydantic import ValidationError
 
 from apps.game.engine.state import monster_checks
+from apps.game.engine import state as state_module
 from apps.game.engine import combat, effect_models, effects, reactions
 from apps.game.models import Card, Game
 from apps.game.engine.state_models import MonsterCheck
@@ -434,6 +435,78 @@ class OnSpawnTests(EffectsTestBase):
             self.game, self._load(3617), {"player_id": 1},
             side=1, trigger="on_rest")
         self.assertFalse(res["applied"])
+
+
+class ItemDeckGainTests(EffectsTestBase):
+    """gain_item из колоды и возврат discard_item в колоду/сброс."""
+
+    def _item_card(self, ext_id, name, card_type, *, sides=None):
+        data = {"meta": {}}
+        if sides is not None:
+            data["sides"] = sides
+        card = Card.objects.create(
+            external_id=ext_id, name=name, card_type=card_type,
+            data=data, effect={})
+        return card
+
+    def _set_deck(self, attr, cards=(), index=0, discard=()):
+        self.game.state[attr] = {
+            "cards": list(cards), "index": index,
+            "discard": list(discard),
+        }
+        self.game.save(update_fields=["state"])
+
+    def test_gain_item_draws_random_artifact(self):
+        artifact = self._item_card(90010, "Статуя", "Артефакт")
+        self._set_deck("artifact_deck", cards=[artifact.id])
+        eff = {"steps": [{"op": "gain_item", "target": "self",
+                          "item_type": "artifact"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(
+            self.inv(1)["inventory"]["artifacts"][0]["card_id"],
+            artifact.id)
+        deck = state_module.load_game_state(self.game).artifact_deck
+        self.assertEqual(deck.index, 1)
+
+    def test_gain_item_by_name_from_deck(self):
+        axe = self._item_card(90011, "Топор", "Актив")
+        sword = self._item_card(90012, "Меч", "Актив")
+        self._set_deck("asset_deck", cards=[axe.id, sword.id])
+        eff = {"steps": [{"op": "gain_item", "target": "self",
+                          "item_type": "asset", "name": "Меч"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(
+            self.inv(1)["inventory"]["assets"][0]["card_id"], sword.id)
+        deck = state_module.load_game_state(self.game).asset_deck
+        self.assertEqual(deck.cards, [axe.id])
+
+    def test_discard_asset_goes_to_deck_discard(self):
+        asset = self._item_card(90013, "Вещь", "Актив")
+        self.inv(1)["inventory"]["assets"].append(
+            {"card_id": asset.id, "name": "Вещь", "side": 0})
+        self.game.save(update_fields=["state"])
+        self._set_deck("asset_deck")
+        eff = {"steps": [{"op": "discard_item", "target": "self",
+                          "item_type": "asset"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        deck = state_module.load_game_state(self.game).asset_deck
+        self.assertEqual(deck.discard, [asset.id])
+        self.assertEqual(self.inv(1)["inventory"]["assets"], [])
+
+    def test_discard_spell_shuffles_back_to_deck(self):
+        spell = self._item_card(
+            90014, "Чары", "Заклинание",
+            sides=[{"side": 0}, {"side": 1}])
+        self.inv(1)["inventory"]["spells"].append(
+            {"card_id": spell.id, "name": "Чары", "side": 0})
+        self.game.save(update_fields=["state"])
+        self._set_deck("spell_deck")
+        eff = {"steps": [{"op": "discard_item", "target": "self",
+                          "item_type": "spell"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        deck = state_module.load_game_state(self.game).spell_deck
+        self.assertEqual(deck.cards, [spell.id])
+        self.assertEqual(deck.discard, [])
 
 
 class NearestTypeTests(EffectsTestBase):

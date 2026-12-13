@@ -376,17 +376,20 @@ class TurnState(BaseModel):
 
 
 class Deck(BaseModel):
-    """Перемешанная колода: список id карт и указатель текущей.
+    """Перемешанная колода: список id карт, указатель и стопка сброса.
 
-    Используется для monster_deck, condition_deck и каждой колоды
-    контактов (encounter_decks[<code>]). mythos_deck — отдельно (список
-    карт-словарей, см. GameState).
+    `cards` — вся последовательность (уже вытянутые карты остаются в начале,
+    `index` указывает на следующую); `discard` — сброс рядом с колодой
+    (при исчерпании перемешивается и становится колодой). Для двусторонних
+    карт (заклинания/состояния) сброс сразу замешивается в оставшуюся часть
+    колоды (см. `state.return_card_to_deck`).
     """
 
     model_config = ConfigDict(extra="allow")
 
     cards: list[int] = Field(default_factory=list)
     index: int = 0
+    discard: list[int] = Field(default_factory=list)
 
 
 class OptionalCost(BaseModel):
@@ -591,6 +594,13 @@ class GameState(BaseModel):
     mythos_index: int = 0
     monster_deck: Deck = Field(default_factory=Deck)
     condition_deck: Deck = Field(default_factory=Deck)
+    # Предметные колоды (фаза 2 колод): активы/артефакты/заклинания/
+    # уникальные активы; резерв — 4 открытые карты активов.
+    asset_deck: Deck = Field(default_factory=Deck)
+    artifact_deck: Deck = Field(default_factory=Deck)
+    spell_deck: Deck = Field(default_factory=Deck)
+    unique_deck: Deck = Field(default_factory=Deck)
+    asset_reserve: list[int] = Field(default_factory=list)
     encounter_decks: dict[EncounterDeck, Deck] = Field(default_factory=dict)
 
     # Мир и экспедиция

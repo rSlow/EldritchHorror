@@ -137,12 +137,17 @@ class RestActionEffectTests(HookTestBase):
 
 
 class AcquireActionEffectTests(HookTestBase):
+    def _reserve(self, *cards):
+        self.game.state["asset_reserve"] = [c.id for c in cards]
+        self.game.save(update_fields=["state"])
+
     def test_acquire_applies_on_acquire_and_discards_service(self):
         # Услуга: восстановить здоровье до предела и сбросить себя
         card = self._card(9030, {"trigger": "on_acquire", "steps": [
             {"op": "restore", "target": "self", "health": 99, "sanity": 99},
             {"op": "discard_self"},
         ]}, cost=1)
+        self._reserve(card)
         # Общение=3 → money=3, цена 1 — хватает
         res = actions.do_acquire(self.game, 1, buy_card_ids=[card.id], rng=self.FixedRng())
         self.assertEqual(self.inv()["health"], 5)
@@ -154,6 +159,7 @@ class AcquireActionEffectTests(HookTestBase):
     def test_acquire_keeps_card_without_discard_self(self):
         card = self._card(9031, {"trigger": "on_acquire", "steps": [
             {"op": "gain", "target": "self", "clues": 1}]}, cost=1)
+        self._reserve(card)
         actions.do_acquire(self.game, 1, buy_card_ids=[card.id], rng=self.FixedRng())
         self.assertEqual(len(self.inv()["inventory"]["assets"]), 1)
         self.assertEqual(len(self.inv()["inventory"]["clues"]), 3)

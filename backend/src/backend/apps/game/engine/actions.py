@@ -99,11 +99,13 @@ class RestPayload(ActionPayload):
 class AcquirePayload(ActionPayload):
     """payload «Приобретение активов».
 
-    - `buy_card_ids` — какие активы купить (id карт из резерва);
+    - `buy_card_ids` — какие активы купить (id карт ИЗ РЕЗЕРВА);
+    - `discard_reserve_id` — вместо покупки сбросить эту карту резерва;
     - `take_loan` — взять банковскую ссуду (+2 успеха, состояние «Долг»).
     """
 
     buy_card_ids: list[int] = Field(default_factory=list)
+    discard_reserve_id: int | None = None
     take_loan: bool = False
 
 
@@ -243,6 +245,8 @@ class AcquireResult(BaseModel):
     loan_taken: bool = False
     purchased: list[PurchasedItem] = Field(default_factory=list)
     spent: int = 0
+    discarded_reserve_id: int | None = None
+    reserve: list[int] = Field(default_factory=list)
     effects: list[CardEffectRun] = Field(default_factory=list)
 
 
@@ -337,19 +341,28 @@ def _effect_discards_self(res: CardEffectRun) -> bool:
 
 
 def _remove_from_inventory(game: Game, player_id: int, card_id: int) -> None:
-    """Убирает карту из инвентаря сыщика (по card_id) во всех корзинах."""
-    from apps.game.engine.state import get_investigator
+    """Убирает карту из инвентаря сыщика (по card_id) во всех корзинах.
+
+    Сброшенная карта уходит по правилам сброса: двусторонние
+    (заклинания/состояния) замешиваются в колоду, остальные — в сброс.
+    """
+    from apps.game.engine.state import get_investigator, return_card_to_deck
 
     inv = get_investigator(game, player_id)
     if inv is None:
         return
+    removed = None
     for bucket in ("assets", "spells", "artifacts", "conditions"):
         lst = getattr(inv.inventory, bucket)
         for i, item in enumerate(lst):
             if item.card_id == card_id:
-                lst.pop(i)
+                removed = lst.pop(i)
                 break
     _save_inv(game, player_id, inv)
+    if removed is not None:
+        card = Card.objects.filter(id=removed.card_id).first()
+        if card is not None:
+            return_card_to_deck(game, card)
 
 
 # ---------------------------------------------------------------------------
@@ -438,6 +451,7 @@ def do_acquire(
     player_id: int,
     *,
     buy_card_ids: list[int] | None = None,
+    discard_reserve_id: int | None = None,
     take_loan: bool = False,
     rng=None,
 ) -> dict[str, Any]:
@@ -445,13 +459,17 @@ def do_acquire(
 
     Условия: сыщик в городе без монстров. Проверка Общения → успехи =
     «деньги». Можно взять «Долг» (состояние) ради +2 успехов, если его
-    ещё нет. На «деньги» покупаются активы из резерва (по цене).
+    ещё нет. Покупка — только карты ИЗ РЕЗЕРВА (4 открытые карты активов);
+    сумма цен ≤ денег. Вместо покупки можно сбросить 1 карту резерва.
+    После действия резерв добирается до 4 из колоды.
 
-    buy_card_ids — какие активы купить (id карт из резерва). Сумма цен
-    не должна превышать доступные «деньги».
+    buy_card_ids — какие активы купить (id карт из резерва);
+    discard_reserve_id — какую карту резерва сбросить (вместо покупки).
     """
     inv = _inv(game, player_id)
     buy_card_ids = buy_card_ids or []
+    state = load_game_state(game)
+    reserve = list(state.asset_reserve)
 
     # Проверка: город без монстров
     location = inv.location_id
@@ -476,6 +494,8 @@ def do_acquire(
     purchased: list[PurchasedItem] = []
     spent = 0
     for card_id in buy_card_ids:
+        if card_id not in reserve:
+            raise ActionError("Актив не в резерве")
         card = Card.objects.filter(id=card_id, card_type="Актив").first()
         if not card:
             raise ActionError(f"Актив {card_id} не найден")
@@ -488,6 +508,18 @@ def do_acquire(
         inv.inventory.assets.append(
             CardItem(card_id=card.id, name=card.name, side=0)
         )
+        reserve.remove(card_id)
+
+    # Вместо покупки можно сбросить одну карту резерва
+    discarded_reserve_id = None
+    if discard_reserve_id is not None:
+        if buy_card_ids:
+            raise ActionError(
+                "Нельзя одновременно покупать и сбрасывать карту резерва")
+        if discard_reserve_id not in reserve:
+            raise ActionError("Карты нет в резерве")
+        reserve.remove(discard_reserve_id)
+        discarded_reserve_id = discard_reserve_id
 
     if loan_taken:
         # «Долг» — карта состояния; тянем из колоды состояний по коду.
@@ -498,6 +530,18 @@ def do_acquire(
         )
 
     _save_inv(game, player_id, inv)
+
+    # Резерв: сохранить изменения и добрать до 4 (один раз в конце действия)
+    from apps.game.engine.state import refill_asset_reserve, return_card_to_deck
+
+    state = load_game_state(game)
+    state.asset_reserve = reserve
+    save_game_state(game, state)
+    if discarded_reserve_id is not None:
+        card = Card.objects.filter(id=discarded_reserve_id).first()
+        if card is not None:
+            return_card_to_deck(game, card, rng=rng)
+    reserve_after = refill_asset_reserve(game, rng=rng)
 
     # Эффекты «Взяв эту карту, …» (on_acquire) для каждого купленного актива.
     # Применяются ПОСЛЕ добавления в инвентарь, чтобы discard_self/flip_self
@@ -531,6 +575,8 @@ def do_acquire(
         loan_taken=loan_taken,
         purchased=purchased,
         spent=spent,
+        discarded_reserve_id=discarded_reserve_id,
+        reserve=reserve_after,
         effects=acquire_effects,
     )
 
@@ -996,6 +1042,7 @@ def perform_action(
         return do_acquire(
             game, player_id,
             buy_card_ids=payload.buy_card_ids,
+            discard_reserve_id=payload.discard_reserve_id,
             take_loan=payload.take_loan,
             rng=rng,
         )

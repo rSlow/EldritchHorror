@@ -564,7 +564,14 @@ def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
 
     card_id, card = _resolve_item_card(step, ctx)
     if card_id is None:
-        raise EffectError("Не указан card_id предмета")
+        # Нет явной карты — «возьмите 1 …»: тянем из колоды
+        from apps.game.engine.state import draw_item
+
+        card = draw_item(
+            game, step.item_type, name=step.name or None, rng=ctx.rng)
+        if card is None:
+            raise EffectError("Колода пуста — не удалось взять предмет")
+        card_id = card.id
     bucket = _item_bucket(step.item_type)
     name = step.name or (card.name if card is not None else "")
     item = CardItem(card_id=card_id, name=name)
@@ -578,14 +585,23 @@ def _op_discard_item(game, step: effect_models.DiscardItemStep, ctx: EffectConte
     inv = _inv(game, pid)
     bucket = _item_bucket(step.item_type)
     lst = getattr(inv.inventory, bucket)
-    card_id, _ = _resolve_item_card(step, ctx)
+    card_id, card = _resolve_item_card(step, ctx)
+    removed = None
     if card_id is not None:
         found = next((x for x in lst if x.card_id == card_id), None)
         if found:
             lst.remove(found)
+            removed = found
     elif lst:
-        lst.pop()
+        removed = lst.pop()
     _save_inv(game, pid, inv)
+    if removed is not None:
+        # Карта уходит в сброс/замешивается в колоду по правилам
+        from apps.game.engine.state import return_card_to_deck
+
+        card = card or Card.objects.filter(id=removed.card_id).first()
+        if card is not None:
+            return_card_to_deck(game, card, rng=ctx.rng)
     return log_models.DiscardItemLog(player_id=pid)
 
 

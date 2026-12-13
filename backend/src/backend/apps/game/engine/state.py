@@ -101,6 +101,25 @@ SKILL_NAMES = tuple(skill.value for skill in Skill)
 # Колоды, карты которых фильтруются по Древнему партии (meta.Древний).
 ANCIENT_FILTERED_DECKS = frozenset({EncounterDeck.SEARCH, EncounterDeck.SPECIAL})
 
+# Предметные колоды: item_type (DSL) → атрибут GameState
+ITEM_DECK_ATTRS = {
+    "asset": "asset_deck",
+    "artifact": "artifact_deck",
+    "spell": "spell_deck",
+    "condition": "condition_deck",
+    "unique": "unique_deck",
+}
+# Тип карты → item_type
+CARD_TYPE_ITEMS = {
+    "Актив": "asset",
+    "Уникальный актив": "unique",
+    "Артефакт": "artifact",
+    "Заклинание": "spell",
+    "Состояние": "condition",
+}
+# Резерв активов (лицом вверх) по правилам
+RESERVE_SIZE = 4
+
 
 def _deck_card_ids(
     card_type: str,
@@ -207,6 +226,27 @@ def build_condition_deck(
     return Deck(cards=ids, index=0)
 
 
+def build_item_deck(
+    game: Game,
+    card_type: str,
+    *,
+    rng: random.Random | None = None,
+) -> Deck:
+    """Собирает и перемешивает предметную колоду (по типу карт).
+
+    Активы / уникальные активы / артефакты / заклинания — отдельные колоды,
+    фильтр по включённым дополнениям. Возвращает `Deck(cards, index=0)`.
+    """
+    rng = rng or random.Random()
+    expansion_codes = set(game.expansions.values_list("code", flat=True))
+    qs = Card.objects.filter(card_type=card_type)
+    if expansion_codes:
+        qs = qs.filter(expansion__code__in=expansion_codes)
+    ids = list(qs.values_list("id", flat=True))
+    rng.shuffle(ids)
+    return Deck(cards=ids, index=0)
+
+
 def draw_condition(
     game: Game,
     *,
@@ -249,6 +289,184 @@ def draw_condition(
     state.condition_deck = Deck(cards=cards, index=index + 1)
     save_game_state(game, state)
     return Card.objects.filter(id=card_id).first()
+
+
+def is_two_sided_card(card: Card) -> bool:
+    """Двусторонняя ли карта (заклинания/состояния — да)."""
+    return len((card.data or {}).get("sides") or []) > 1
+
+
+def _reshuffle_discard(deck: Deck, rng: random.Random) -> None:
+    """Если карты кончились — сброс становится новой колодой."""
+    if deck.index >= len(deck.cards) and deck.discard:
+        deck.cards = list(deck.discard)
+        deck.discard = []
+        rng.shuffle(deck.cards)
+        deck.index = 0
+
+
+def _save_deck(game: Game, attr: str, deck: Deck) -> None:
+    """Записывает колоду в state (модель → JSON)."""
+    state = load_game_state(game)
+    setattr(state, attr, deck)
+    save_game_state(game, state)
+
+
+def draw_deck_card(
+    game: Game,
+    deck_attr: str,
+    *,
+    rng: random.Random | None = None,
+    bottom: bool = False,
+) -> Card | None:
+    """Тянет карту из предметной колоды (верх или низ).
+
+    При исчерпании колода перемешивается из сброса. Двусторонние карты
+    (заклинания/состояния) по правилам берутся **снизу** (`bottom=True`).
+    Возвращает Card или None (колода и сброс пусты).
+    """
+    rng = rng or random.Random()
+    state = load_game_state(game)
+    deck = getattr(state, deck_attr)
+    _reshuffle_discard(deck, rng)
+    cards = list(deck.cards)
+    index = int(deck.index or 0)
+    if bottom:
+        if index >= len(cards):
+            return None
+        card_id = cards.pop()
+    else:
+        if not cards or index >= len(cards):
+            return None
+        card_id = cards[index]
+        index += 1
+    _save_deck(game, deck_attr, Deck(
+        cards=cards, index=index, discard=list(deck.discard)))
+    return Card.objects.filter(id=card_id).first()
+
+
+def draw_deck_by_name(
+    game: Game,
+    deck_attr: str,
+    name: str,
+    *,
+    rng: random.Random | None = None,
+) -> Card | None:
+    """Ищет карту по имени: сначала в колоде (неразобранная часть), затем в сбросе.
+
+    Найденная карта забирается из колоды/сброса. Возвращает Card или None.
+    """
+    rng = rng or random.Random()
+    target = (name or "").strip()
+    if not target:
+        return None
+    state = load_game_state(game)
+    deck = getattr(state, deck_attr)
+    cards = list(deck.cards)
+    index = int(deck.index or 0)
+    discard = list(deck.discard)
+
+    for pos in range(index, len(cards)):
+        card = Card.objects.filter(id=cards[pos]).first()
+        if card is not None and card.name.strip() == target:
+            cards.pop(pos)
+            _save_deck(game, deck_attr, Deck(
+                cards=cards, index=index, discard=discard))
+            return card
+
+    for pos, card_id in enumerate(discard):
+        card = Card.objects.filter(id=card_id).first()
+        if card is not None and card.name.strip() == target:
+            discard.pop(pos)
+            _save_deck(game, deck_attr, Deck(
+                cards=cards, index=index, discard=discard))
+            return card
+    return None
+
+
+def return_card_to_deck(
+    game: Game, card: Card, *, rng: random.Random | None = None
+) -> None:
+    """Возвращает сброшенную карту в её колоду по правилам сброса.
+
+    Двусторонние карты (заклинания/состояния) сразу замешиваются в
+    оставшуюся часть колоды; остальные — кладутся в стопку сброса.
+    """
+    rng = rng or random.Random()
+    item_type = CARD_TYPE_ITEMS.get(card.card_type or "")
+    if item_type is None:
+        return
+    attr = ITEM_DECK_ATTRS[item_type]
+    state = load_game_state(game)
+    deck = getattr(state, attr)
+    cards = list(deck.cards)
+    index = int(deck.index or 0)
+    discard = list(deck.discard)
+    if is_two_sided_card(card):
+        # Замешиваем в НЕразобранную часть (после index), чтобы не вернуть
+        # уже использованные карты в оборот.
+        pos = rng.randint(index, len(cards))
+        cards.insert(pos, card.id)
+    else:
+        discard.append(card.id)
+    _save_deck(game, attr, Deck(cards=cards, index=index, discard=discard))
+
+
+def draw_item(
+    game: Game,
+    item_type: str,
+    *,
+    name: str | None = None,
+    rng: random.Random | None = None,
+) -> Card | None:
+    """Берёт предмет из соответствующей колоды.
+
+    `name` задан — поиск по имени (колода, затем сброс); иначе случайная:
+    актив/артефакт — верх, заклинание/состояние — низ (двусторонние).
+    """
+    rng = rng or random.Random()
+    attr = ITEM_DECK_ATTRS.get(item_type)
+    if attr is None:
+        return None
+    if name and name.strip():
+        return draw_deck_by_name(game, attr, name, rng=rng)
+    bottom = item_type in ("spell", "condition")
+    return draw_deck_card(game, attr, rng=rng, bottom=bottom)
+
+
+def refill_asset_reserve(
+    game: Game,
+    *,
+    size: int = RESERVE_SIZE,
+    rng: random.Random | None = None,
+) -> list[int]:
+    """Добирает резерв активов до `size` из колоды активов.
+
+    Вызывается после того, как карты резерва взяты или сброшены (но не
+    во время действия «Приобретение активов» — там добор один раз в конце).
+    При исчерпании колоды используется перемешанный сброс.
+    """
+    rng = rng or random.Random()
+    state = load_game_state(game)
+    reserve = list(state.asset_reserve)
+    deck = state.asset_deck
+    cards = list(deck.cards)
+    index = int(deck.index or 0)
+    discard = list(deck.discard)
+    while len(reserve) < size:
+        if index >= len(cards):
+            if not discard:
+                break
+            cards = list(discard)
+            discard = []
+            rng.shuffle(cards)
+            index = 0
+        reserve.append(cards[index])
+        index += 1
+    state.asset_deck = Deck(cards=cards, index=index, discard=discard)
+    state.asset_reserve = reserve
+    save_game_state(game, state)
+    return reserve
 
 
 def init_investigator_state(
@@ -339,6 +557,19 @@ def build_initial_state(
     monster_deck = build_monster_deck(game, rng=rng)
     condition_deck = build_condition_deck(game, rng=rng)
 
+    # Предметные колоды и резерв активов (4 карты лицом вверх)
+    asset_deck = build_item_deck(game, Card.CardType.ASSET, rng=rng)
+    artifact_deck = build_item_deck(game, Card.CardType.ARTIFACT, rng=rng)
+    spell_deck = build_item_deck(game, Card.CardType.SPELL, rng=rng)
+    unique_deck = build_item_deck(
+        game, Card.CardType.UNIQUE_ASSET, rng=rng)
+    reserve_ids = list(asset_deck.cards[:RESERVE_SIZE])
+    asset_deck = Deck(
+        cards=list(asset_deck.cards),
+        index=len(reserve_ids),
+        discard=list(asset_deck.discard),
+    )
+
     return GameState(
         mythos_deck=list(mythos_deck),
         mythos_index=0,
@@ -353,6 +584,11 @@ def build_initial_state(
         encounter_decks=encounter_decks,
         monster_deck=monster_deck,
         condition_deck=condition_deck,
+        asset_deck=asset_deck,
+        artifact_deck=artifact_deck,
+        spell_deck=spell_deck,
+        unique_deck=unique_deck,
+        asset_reserve=reserve_ids,
     )
 
 

@@ -459,8 +459,8 @@ class EffectContext(BaseModel):
 | `gain`            | `target`, `clues?`, `focus?`, `resources?`  | Получить улики/собранность/ресурсы  |
 | `spend`           | `target`, `clues?`, `focus?`, `resources?`  | Потратить (ошибка, если не хватает) |
 | `modify_skill`    | `target`, `skill`, `amount`, `duration?`    | Изменить навык (жетон/эффект)       |
-| `gain_item`       | `target`, `item_type`, `card_id?`/`card_external_id?`, `name?` | Получить предмет (карта по стабильному номеру или id) |
-| `discard_item`    | `target`, `item_type`, `card_id?`/`card_external_id?` | Сбросить предмет (`card_id` может быть ссылкой `$choice.x`; без id — верхний) |
+| `gain_item`       | `target`, `item_type`, `card_id?`/`card_external_id?`, `name?` | Получить предмет: по карте, либо без id — из колоды (имя → поиск) |
+| `discard_item`    | `target`, `item_type`, `card_id?`/`card_external_id?` | Сбросить предмет (`card_id` может быть ссылкой `$choice.x`; без id — верхний) — в сброс/колоду по правилам |
 | `gain_condition`  | `target`, `code?`                           | Получить состояние (из колоды)      |
 | `discard_condition` | `target`, `name`                          | Сбросить состояние                  |
 | `move`            | `target`, `to_location`                     | Переместить сыщика                  |
@@ -552,6 +552,22 @@ class EffectContext(BaseModel):
 `op`), а не произвольный dict. Вложенные ветки (`branch`, `back_log`,
 `results`) — тоже лог-модели. На границе API/WebSocket лог
 сериализуется через `model_dump(by_alias=True)` (ключи `from`/`to`).
+
+### Предметные колоды и резерв
+
+В `Game.state`: `asset_deck`, `artifact_deck`, `spell_deck`, `unique_deck`,
+`condition_deck` (у каждой — `discard`), `asset_reserve` (4 карты активов).
+`Deck` хранит `cards`/`index`/`discard`.
+
+- `gain_item` без `card_id` — случайная карта из колоды: актив/артефакт —
+  сверху, заклинание/состояние — **снизу** (двусторонние); `name` — поиск
+  по имени сначала в колоде, затем в сбросе.
+- `discard_item` возвращает карту по правилам: двусторонние
+  (заклинания/состояния) замешиваются в оставшуюся часть колоды,
+  остальные — в сброс; пустая колода перемешивается из сброса.
+- «Приобретение активов» покупает **только из резерва** (сумма цен ≤
+  успехов Общения); вместо покупки можно сбросить 1 карту резерва; после
+  действия резерв добирается до 4 (в ответе — `reserve`).
 
 ## Условия (`condition`)
 

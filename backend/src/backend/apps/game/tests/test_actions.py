@@ -87,6 +87,18 @@ class RestTests(ActionsTestBase):
 
 
 class AcquireTests(ActionsTestBase):
+    def _asset(self, ext_id, name, cost=1):
+        return Card.objects.create(
+            external_id=ext_id, name=name, card_type="Актив",
+            cost=cost, data={"meta": {}}, effect={})
+
+    def _set_reserve(self, reserve_ids, deck_ids=()):
+        self.game.state["asset_reserve"] = list(reserve_ids)
+        self.game.state["asset_deck"] = {
+            "cards": list(deck_ids), "index": 0, "discard": [],
+        }
+        self.game.save(update_fields=["state"])
+
     def test_acquire_not_in_city(self):
         self.inv(0)["location_id"] = "amazon"
         with self.assertRaises(actions.ActionError):
@@ -127,6 +139,70 @@ class AcquireTests(ActionsTestBase):
         actions.do_acquire(self.game, self.players[0].id, take_loan=True, rng=random.Random(1))
         with self.assertRaises(actions.ActionError):
             actions.do_acquire(self.game, self.players[0].id, take_loan=True, rng=random.Random(1))
+
+    def test_acquire_buys_from_reserve_and_refills(self):
+        axe = self._asset(95001, "Топор", cost=2)
+        next_card = self._asset(95002, "Верёвка", cost=1)
+        self._set_reserve([axe.id], deck_ids=[next_card.id])
+        rng = random.Random()
+        rng.randint = lambda a, b: 6
+        res = actions.do_acquire(
+            self.game, self.players[0].id,
+            buy_card_ids=[axe.id], rng=rng,
+        )
+        self.assertEqual([p.card_id for p in res.purchased], [axe.id])
+        self.assertEqual(
+            [a["card_id"] for a in self.inv(0)["inventory"]["assets"]],
+            [axe.id])
+        # Резерв добран из колоды
+        self.assertEqual(res.reserve, [next_card.id])
+
+    def test_acquire_card_not_in_reserve(self):
+        card = self._asset(95003, "Книга", cost=1)
+        self._set_reserve([], deck_ids=[])
+        with self.assertRaises(actions.ActionError):
+            actions.do_acquire(
+                self.game, self.players[0].id,
+                buy_card_ids=[card.id], rng=random.Random(7),
+            )
+
+    def test_acquire_not_enough_money(self):
+        card = self._asset(95004, "Меч", cost=4)
+        self._set_reserve([card.id])
+        # Общение 3, все кубики = 1 → 0 успехов
+        rng = random.Random()
+        rng.randint = lambda a, b: 1
+        with self.assertRaises(actions.ActionError):
+            actions.do_acquire(
+                self.game, self.players[0].id,
+                buy_card_ids=[card.id], rng=rng,
+            )
+
+    def test_acquire_discard_reserve_card(self):
+        card = self._asset(95005, "Хлам", cost=1)
+        fillers = [self._asset(95007 + i, f"Запас{i}", cost=1)
+                   for i in range(4)]
+        self._set_reserve(
+            [card.id], deck_ids=[f.id for f in fillers])
+        res = actions.do_acquire(
+            self.game, self.players[0].id,
+            discard_reserve_id=card.id, rng=random.Random(7),
+        )
+        self.assertEqual(res.discarded_reserve_id, card.id)
+        deck = self.game.state["asset_deck"]
+        self.assertEqual(deck["discard"], [card.id])
+        self.assertEqual(
+            self.game.state["asset_reserve"], [f.id for f in fillers])
+
+    def test_acquire_cannot_buy_and_discard_together(self):
+        card = self._asset(95006, "Вещь", cost=1)
+        self._set_reserve([card.id])
+        with self.assertRaises(actions.ActionError):
+            actions.do_acquire(
+                self.game, self.players[0].id,
+                buy_card_ids=[card.id], discard_reserve_id=card.id,
+                rng=random.Random(7),
+            )
 
 
 class TradeTests(ActionsTestBase):

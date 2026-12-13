@@ -142,8 +142,8 @@ PUT /api/game/games/{code}/mythos-config
 
 | Метод | Путь | Описание |
 |-------|------|----------|
-| GET | `/api/game/games/{code}/state` | Состояние партии + прогресс хода |
-| POST | `/api/game/games/{code}/action` | Выполнить действие фазы действий |
+| GET | `/api/game/games/{code}/state` | Состояние партии + прогресс хода (публичный вид: колоды — `remaining`/`discard` без порядка карт) |
+| POST | `/api/game/games/{code}/action` | Выполнить действие фазы действий (для `acquire`: `buy_card_ids`, `discard_reserve_id`, `take_loan`) |
 | POST | `/api/game/games/{code}/pass` | Завершить ход / сменить фазу |
 | POST | `/api/game/games/{code}/combat` | Бой с монстром |
 | POST | `/api/game/games/{code}/reaction` | Ответ на ожидающий выбор (реакция / optional / локация); поля `apply`, `location`, `choice` |
