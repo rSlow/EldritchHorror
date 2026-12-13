@@ -590,6 +590,16 @@ class CloseGateStep(StepBase):
     location: str | None = None
 
 
+class SkipDamageStep(StepBase):
+    """Способность монстра: не проходить проверку ущерба (op=skip_damage).
+
+    Combat читает эту запись из лога способности и пропускает проверку
+    ущерба в текущем контакте (`FightResult.skipped_damage`).
+    """
+
+    op: Literal["skip_damage"] = "skip_damage"
+
+
 class StartCombatStep(StepBase):
     """Начать бой с монстром (op=start_combat)."""
 
@@ -736,6 +746,7 @@ STEP_MODELS = (
     NearestLocationStep,
     OpenGateStep,
     CloseGateStep,
+    SkipDamageStep,
     StartCombatStep,
     AmbushStep,
     ChooseLocationStep,

@@ -74,6 +74,7 @@ OPS = (
     "nearest_location",
     "open_gate",
     "close_gate",
+    "skip_damage",
     "start_combat",
     "ambush",
     "choose_location",
@@ -1096,6 +1097,11 @@ def _op_close_gate(game, step: effect_models.CloseGateStep, ctx: EffectContext):
     return log_models.CloseGateLog(location=location, removed=removed)
 
 
+def _op_skip_damage(game, step: effect_models.SkipDamageStep, ctx: EffectContext):
+    """Способность монстра: не проходить проверку ущерба (флаг для combat)."""
+    return log_models.SkipDamageLog()
+
+
 def _op_start_combat(
     game, step: effect_models.StartCombatStep, ctx: EffectContext
 ):
@@ -1757,6 +1763,7 @@ _HANDLERS = {
     "nearest_location": _op_nearest_location,
     "open_gate": _op_open_gate,
     "close_gate": _op_close_gate,
+    "skip_damage": _op_skip_damage,
     "start_combat": _op_start_combat,
     "ambush": _op_ambush,
     "choose_location": _op_choose_location,

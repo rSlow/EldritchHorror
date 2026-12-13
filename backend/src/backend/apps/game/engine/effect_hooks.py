@@ -85,48 +85,19 @@ def apply_card_effect(
     return CardEffectRun(applied=result["applied"], log=result["log"])
 
 
-def apply_monster_spawn(
+def apply_monster_trigger(
     game: Game,
     monster: Any,
-    *,
-    rng: Any = None,
-) -> CardEffectRun:
-    """Применяет `on_spawn` монстра («Когда этот монстр выкладывается…»).
-
-    Вызывается при РЕАЛЬНОЙ выкладке на поле (spawn эффектом, врата,
-    наплыв), но НЕ при засаде — по правилу «Засада» текст вторжения не
-    разыгрывается. Текст на обороте карты (side=1); для «ведущего сыщика»
-    в контексте передаётся player_id ведущего.
-    """
-    card_id = getattr(monster, "card_id", None)
-    if card_id is None:
-        return CardEffectRun()
-    card = Card.objects.filter(id=card_id).first()
-    if card is None or not card.effect:
-        return CardEffectRun()
-    lead_id = getattr(game, "lead_investigator_id", None) or 0
-    ctx = effects.EffectContext(
-        player_id=lead_id,
-        monster_token_id=int(monster.token_id),
-        location=monster.location_id,
-        rng=rng,
-    )
-    return apply_card_effect(
-        game, card, player_id=lead_id, trigger=EffectTrigger.ON_SPAWN,
-        side=1, ctx=ctx)
-
-
-def apply_monster_defeat(
-    game: Game,
-    monster: Any,
+    trigger: str | EffectTrigger,
     *,
     player_id: int,
     rng: Any = None,
 ) -> CardEffectRun:
-    """Применяет `on_defeat` монстра («Победив этого монстра…»).
+    """Применяет триггер карты монстра (текст на обороте, side=1).
 
-    Вызывается при победе в боевом контакте (урон >= стойкость). Текст —
-    на обороте карты (side=1); `player_id` — победивший сыщик.
+    Универсально для `on_spawn`/`on_defeat`/`on_horror_*`/`on_damage_*`/
+    `on_health_lost`/`on_sanity_lost`. `player_id` — сыщик в контексте
+    (для `on_spawn` — ведущий, для боя — сражающийся).
     """
     card_id = getattr(monster, "card_id", None)
     if card_id is None:
@@ -141,8 +112,43 @@ def apply_monster_defeat(
         rng=rng,
     )
     return apply_card_effect(
-        game, card, player_id=player_id, trigger=EffectTrigger.ON_DEFEAT,
+        game, card, player_id=player_id, trigger=trigger,
         side=1, ctx=ctx)
+
+
+def apply_monster_spawn(
+    game: Game,
+    monster: Any,
+    *,
+    rng: Any = None,
+) -> CardEffectRun:
+    """Применяет `on_spawn` монстра («Когда этот монстр выкладывается…»).
+
+    Вызывается при РЕАЛЬНОЙ выкладке на поле (spawn эффектом, врата,
+    наплыв), но НЕ при засаде. Для «ведущего сыщика» в контексте
+    передаётся player_id ведущего.
+    """
+    lead_id = getattr(game, "lead_investigator_id", None) or 0
+    return apply_monster_trigger(
+        game, monster, EffectTrigger.ON_SPAWN,
+        player_id=lead_id, rng=rng)
+
+
+def apply_monster_defeat(
+    game: Game,
+    monster: Any,
+    *,
+    player_id: int,
+    rng: Any = None,
+) -> CardEffectRun:
+    """Применяет `on_defeat` монстра («Победив этого монстра…»).
+
+    Вызывается при победе в боевом контакте (урон >= стойкость);
+    `player_id` — победивший сыщик.
+    """
+    return apply_monster_trigger(
+        game, monster, EffectTrigger.ON_DEFEAT,
+        player_id=player_id, rng=rng)
 
 
 def apply_inventory_trigger(

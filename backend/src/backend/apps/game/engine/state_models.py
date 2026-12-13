@@ -417,6 +417,8 @@ class CombatResume(BaseModel):
     stage: Literal["horror", "damage"]
     token_id: int
     loss: int = 0
+    # Способность монстра запретила проверку ущерба (например, 3628)
+    skip_damage: bool = False
 
 
 class EffectLossResume(BaseModel):

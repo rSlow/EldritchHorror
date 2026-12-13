@@ -106,6 +106,7 @@ class CombatResumeResult(ResultBase):
     health_lost: int | None = None
     damage: CombatCheckResult | None = None
     defeat_effects: "CardEffectRun | None" = None
+    ability_effects: list["CardEffectRun"] = Field(default_factory=list)
 
 
 class CombatAftermathResult(ResultBase):
@@ -267,6 +268,8 @@ class FightResult(ResultBase):
     effects: InventoryTriggerResult | None = None
     pending_reaction: PendingChoice | None = None
     defeat_effects: CardEffectRun | None = None
+    ability_effects: list[CardEffectRun] = Field(default_factory=list)
+    skipped_damage: bool = False
 
 
 class MonsterDamageResult(ResultBase):

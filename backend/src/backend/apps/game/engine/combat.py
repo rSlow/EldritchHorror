@@ -218,19 +218,62 @@ def fight_monster(
             successes=check.successes,
             sanity_lost=loss,
         )
+        # Способность монстра по исходу проверки (ДО потери)
+        horror_trigger = (
+            EffectTrigger.ON_HORROR_SUCCESS if check.successes
+            else EffectTrigger.ON_HORROR_FAIL
+        )
+        run, outcome_log = _apply_monster_outcome(
+            game, monster, horror_trigger, player_id, rng)
+        if run is not None:
+            result.ability_effects.append(run)
+        prevented = _sum_prevented(outcome_log)
+        if prevented:
+            loss = max(0, loss - prevented)
+            result.horror.sanity_lost = loss
+        if "skip_damage" in _flatten_ops(outcome_log):
+            result.skipped_damage = True
+        # Способность могла снять монстра («монстр побеждён» по успеху)
+        if not any(m.token_id == token_id for m in _monsters(game)):
+            result.monster_defeated = True
+            _finalize_ambush(game, token_id)
+            _save_inv(game, player_id, inv)
+            result.defeat_effects = _apply_defeat_effects(
+                game, monster, player_id, rng)
+            return result
+        # Способность могла изменить сыщика/монстра — перечитываем
+        inv = _inv(game, player_id)
+        monster = _find_monster(game, token_id)
+
         if loss:
             # Реакция «защитить от потери рассудка»? Тогда пауза.
             pending = _maybe_pause_for_reaction(
                 game, player_id, "sanity_lost", loss,
                 monster_token_id=token_id,
                 resume={"kind": "combat", "stage": "horror",
-                        "token_id": token_id, "loss": loss},
+                        "token_id": token_id, "loss": loss,
+                        "skip_damage": result.skipped_damage},
             )
             if pending is not None:
                 _save_inv(game, player_id, inv)
                 result.pending_reaction = pending
                 return result
             inv.sanity = max(0, inv.sanity - loss)
+            # Сохраняем потерю ДО способности «если потеряли рассудок»
+            _save_inv(game, player_id, inv)
+            run2, _ = _apply_monster_outcome(
+                game, monster, EffectTrigger.ON_SANITY_LOST,
+                player_id, rng)
+            if run2 is not None:
+                result.ability_effects.append(run2)
+                if not any(m.token_id == token_id for m in _monsters(game)):
+                    result.monster_defeated = True
+                    _finalize_ambush(game, token_id)
+                    result.defeat_effects = _apply_defeat_effects(
+                        game, monster, player_id, rng)
+                    return result
+                inv = _inv(game, player_id)
+                monster = _find_monster(game, token_id)
         if inv.sanity <= 0:
             inv.defeated = True
             result.investigator_defeated = True
@@ -238,9 +281,9 @@ def fight_monster(
             _save_inv(game, player_id, inv)
             return result
 
-    # 2. Проверка ущерба
+    # 2. Проверка ущерба (если способность не запретила)
     damage = monster.damage
-    if damage:
+    if damage and not result.skipped_damage:
         check = roll_check(
             effective_skill(inv, damage.skill),
             modifier=damage.modifier,
@@ -254,11 +297,34 @@ def fight_monster(
             health_lost=loss,
             wounds_dealt=check.successes,
         )
+        damage_trigger = (
+            EffectTrigger.ON_DAMAGE_SUCCESS if check.successes
+            else EffectTrigger.ON_DAMAGE_FAIL
+        )
+        run, outcome_log = _apply_monster_outcome(
+            game, monster, damage_trigger, player_id, rng)
+        if run is not None:
+            result.ability_effects.append(run)
+        prevented = _sum_prevented(outcome_log)
+        if prevented:
+            loss = max(0, loss - prevented)
+            result.damage.health_lost = loss
+        if not any(m.token_id == token_id for m in _monsters(game)):
+            result.monster_defeated = True
+            _finalize_ambush(game, token_id)
+            _save_inv(game, player_id, inv)
+            result.defeat_effects = _apply_defeat_effects(
+                game, monster, player_id, rng)
+            return result
+        # Способность могла изменить сыщика/монстра — перечитываем
+        inv = _inv(game, player_id)
+        monster = _find_monster(game, token_id)
+
+        # Каждый успех — рана монстру
+        monster.current_health = (
+            int(monster.current_health) + check.successes)
         if loss:
             # Реакция «защитить от потери здоровья»? Тогда пауза.
-            # Раны монстру уже начислены (успехи), но потерю здоровья
-            # применяем после ответа игрока.
-            monster.current_health = int(monster.current_health) + check.successes
             pending = _maybe_pause_for_reaction(
                 game, player_id, "health_lost", loss,
                 monster_token_id=token_id,
@@ -271,9 +337,16 @@ def fight_monster(
                 result.pending_reaction = pending
                 return result
             inv.health = max(0, inv.health - loss)
-        else:
-            # Каждый успех — рана монстру
-            monster.current_health = int(monster.current_health) + check.successes
+            # Сохраняем потерю ДО способности «если потеряли здоровье»
+            _save_inv(game, player_id, inv)
+            if int(monster.current_health) < int(monster.toughness):
+                run2, _ = _apply_monster_outcome(
+                    game, monster, EffectTrigger.ON_HEALTH_LOST,
+                    player_id, rng)
+                if run2 is not None:
+                    result.ability_effects.append(run2)
+                    inv = _inv(game, player_id)
+                    monster = _find_monster(game, token_id)
 
         if inv.health <= 0:
             inv.defeated = True
@@ -326,6 +399,21 @@ def resume_after_reaction(
     if stage == "horror":
         if remaining_loss:
             inv.sanity = max(0, inv.sanity - remaining_loss)
+            # Сохраняем потерю ДО способности «если потеряли рассудок»
+            _save_inv(game, player_id, inv)
+            monster = _find_monster(game, token_id)
+            run, _ = _apply_monster_outcome(
+                game, monster, EffectTrigger.ON_SANITY_LOST,
+                player_id, None)
+            if run is not None:
+                result.ability_effects.append(run)
+                if not any(m.token_id == token_id for m in _monsters(game)):
+                    result.monster_defeated = True
+                    _finalize_ambush(game, token_id)
+                    result.defeat_effects = _apply_defeat_effects(
+                        game, monster, player_id)
+                    return result
+                inv = _inv(game, player_id)
         result.sanity_lost = remaining_loss
         if inv.sanity <= 0:
             inv.defeated = True
@@ -333,16 +421,27 @@ def resume_after_reaction(
             _finalize_ambush(game, token_id)
             _save_inv(game, player_id, inv)
             return result
-        # После ужаса — проверка ущерба (если у монстра есть damage)
-        monster = _find_monster(game, token_id)
-        damage = monster.damage
-        if damage:
-            # Продолжаем с проверки ущерба (без повторного ужаса)
-            return _continue_damage_phase(game, player_id, inv, monster, result)
+        # После ужаса — проверка ущерба (если способность не запретила)
+        if not resume.skip_damage:
+            monster = _find_monster(game, token_id)
+            if monster.damage:
+                # Продолжаем с проверки ущерба (без повторного ужаса)
+                return _continue_damage_phase(
+                    game, player_id, inv, monster, result)
 
     elif stage == "damage":
         if remaining_loss:
             inv.health = max(0, inv.health - remaining_loss)
+            # Сохраняем потерю ДО способности «если потеряли здоровье»
+            _save_inv(game, player_id, inv)
+            monster = _find_monster(game, token_id)
+            if int(monster.current_health) < int(monster.toughness):
+                run, _ = _apply_monster_outcome(
+                    game, monster, EffectTrigger.ON_HEALTH_LOST,
+                    player_id, None)
+                if run is not None:
+                    result.ability_effects.append(run)
+                    inv = _inv(game, player_id)
         result.health_lost = remaining_loss
         if inv.health <= 0:
             inv.defeated = True
@@ -379,15 +478,49 @@ def _continue_damage_phase(
         skill=damage.skill,
     )
     loss = check.shortfall(damage.amount)
-    monster.current_health = int(monster.current_health) + check.successes
     result.damage = CombatCheckResult(
         skill=damage.skill,
         successes=check.successes,
         health_lost=loss,
         wounds_dealt=check.successes,
     )
+    # Способность монстра по исходу проверки ущерба (ДО потери)
+    trigger = (
+        EffectTrigger.ON_DAMAGE_SUCCESS if check.successes
+        else EffectTrigger.ON_DAMAGE_FAIL
+    )
+    run, outcome_log = _apply_monster_outcome(
+        game, monster, trigger, player_id, None)
+    if run is not None:
+        result.ability_effects.append(run)
+    prevented = _sum_prevented(outcome_log)
+    if prevented:
+        loss = max(0, loss - prevented)
+        result.damage.health_lost = loss
+    if not any(m.token_id == monster.token_id for m in _monsters(game)):
+        result.monster_defeated = True
+        _finalize_ambush(game, monster.token_id)
+        _save_inv(game, player_id, inv)
+        result.defeat_effects = _apply_defeat_effects(
+            game, monster, player_id)
+        return result
+    # Способность могла изменить сыщика/монстра — перечитываем
+    inv = _inv(game, player_id)
+    monster = _find_monster(game, monster.token_id)
+
+    monster.current_health = int(monster.current_health) + check.successes
     if loss:
         inv.health = max(0, inv.health - loss)
+        # Сохраняем потерю ДО способности «если потеряли здоровье»
+        _save_inv(game, player_id, inv)
+        if int(monster.current_health) < int(monster.toughness):
+            run2, _ = _apply_monster_outcome(
+                game, monster, EffectTrigger.ON_HEALTH_LOST,
+                player_id, None)
+            if run2 is not None:
+                result.ability_effects.append(run2)
+                inv = _inv(game, player_id)
+                monster = _find_monster(game, monster.token_id)
     if inv.health <= 0:
         inv.defeated = True
         result.investigator_defeated = True
@@ -448,6 +581,52 @@ def _apply_defeat_effects(
     if res.applied or res.error:
         return res
     return None
+
+
+def _flatten_ops(log: list) -> list[str]:
+    """Все op из лога, включая вложенные ветки (branch/log/back_log)."""
+    ops: list[str] = []
+    for entry in log:
+        ops.append(entry.op)
+        for attr in ("branch", "back_log", "log"):
+            sub = getattr(entry, attr, None)
+            if isinstance(sub, list):
+                ops.extend(_flatten_ops(sub))
+    return ops
+
+
+def _sum_prevented(log: list) -> int:
+    """Сумма prevent_loss по логу (включая вложенные ветки)."""
+    total = 0
+    for entry in log:
+        if entry.op == "prevent_loss":
+            total += int(getattr(entry, "amount", 0) or 0)
+        for attr in ("branch", "back_log", "log"):
+            sub = getattr(entry, attr, None)
+            if isinstance(sub, list):
+                total += _sum_prevented(sub)
+    return total
+
+
+def _apply_monster_outcome(
+    game: Game,
+    monster: Monster,
+    trigger: EffectTrigger,
+    player_id: int,
+    rng=None,
+) -> tuple[CardEffectRun | None, list]:
+    """Применяет способность монстра по исходу проверки.
+
+    Возвращает (результат-модель | None, лог). Способность применяется ДО
+    потери, поэтому `prevent_loss` может снять часть/всю потерю.
+    """
+    from apps.game.engine import effect_hooks
+
+    run = effect_hooks.apply_monster_trigger(
+        game, monster, trigger, player_id=player_id, rng=rng)
+    if not (run.applied or run.error):
+        return None, []
+    return run, list(run.log)
 
 
 def apply_combat_aftermath(

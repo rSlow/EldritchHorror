@@ -475,6 +475,18 @@
             }
           ]
         }
+      ],
+      "extra": [
+        {
+          "trigger": "on_horror_fail",
+          "steps": [
+            {
+              "op": "gain_condition",
+              "target": "self",
+              "code": "curse"
+            }
+          ]
+        }
       ]
     }
   },
@@ -494,6 +506,19 @@
                   "amount": 1
                 }
               ]
+            }
+          ]
+        }
+      ],
+      "extra": [
+        {
+          "trigger": "on_health_lost",
+          "steps": [
+            {
+              "op": "discard_item",
+              "target": "self",
+              "item_type": "asset",
+              "card_id": "$choice.card_id"
             }
           ]
         }
@@ -664,6 +689,18 @@
                   ]
                 }
               ]
+            }
+          ]
+        }
+      ],
+      "extra": [
+        {
+          "trigger": "on_horror_fail",
+          "steps": [
+            {
+              "op": "lose",
+              "target": "self",
+              "health": 1
             }
           ]
         }
@@ -2022,6 +2059,50 @@
           "op": "restore",
           "target": "self",
           "sanity": 1
+        }
+      ]
+    }
+  },
+  "3628": {
+    "back": {
+      "trigger": "on_horror_fail",
+      "steps": [
+        {
+          "op": "skip_damage"
+        }
+      ],
+      "extra": [
+        {
+          "trigger": "on_health_lost",
+          "steps": [
+            {
+              "op": "heal_monster",
+              "token_id": "$ctx.monster_token_id",
+              "amount": 2
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3902": {
+    "back": {
+      "trigger": "on_horror_fail",
+      "steps": [
+        {
+          "op": "skip_damage"
+        }
+      ]
+    }
+  },
+  "3608": {
+    "back": {
+      "trigger": "on_health_lost",
+      "steps": [
+        {
+          "op": "gain_condition",
+          "target": "self",
+          "code": "paranoia"
         }
       ]
     }

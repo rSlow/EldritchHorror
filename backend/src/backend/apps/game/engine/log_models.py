@@ -280,6 +280,12 @@ class CloseGateLog(LogEntryBase):
     removed: bool = False
 
 
+class SkipDamageLog(LogEntryBase):
+    """op=skip_damage: способность монстра пропускает проверку ущерба."""
+
+    op: Literal["skip_damage"] = "skip_damage"
+
+
 class StartCombatLog(LogEntryBase):
     """op=start_combat: отложенный бой из эффекта."""
 
@@ -442,6 +448,7 @@ LOG_MODELS = (
     NearestLocationLog,
     OpenGateLog,
     CloseGateLog,
+    SkipDamageLog,
     StartCombatLog,
     AmbushLog,
     ChooseLocationLog,

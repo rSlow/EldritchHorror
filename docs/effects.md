@@ -146,6 +146,9 @@
 | `on_encounter`   | В фазе контактов                                    |
 | `on_spawn`       | Монстр выложен на поле («Когда этот монстр выкладывается…»); НЕ при засаде |
 | `on_defeat`      | Монстр побеждён в боевом контакте («Победив этого монстра…»); `player_id` — победитель |
+| `on_horror_fail` / `on_horror_success` | Исход проверки ужаса (способность монстра, ДО потери рассудка) |
+| `on_damage_fail` / `on_damage_success` | Исход проверки ущерба (до потери здоровья/ран) |
+| `on_health_lost` / `on_sanity_lost` | После применения потери здоровья/рассудка в бою |
 | `on_mythos`      | В фазе Мифа (карта мифа)                            |
 | `on_reckoning`   | Расплата (шаг фазы Мифа): монстры, Древний, слухи/процессы, инвентарь (активы, заклинания/ауры, артефакты, состояния) |
 | `passive`        | Постоянный модификатор (навык, лимиты)              |
@@ -181,6 +184,16 @@
 продолжение боя — `resume.defeat_effects`. Урон эффектом вне боя этот
 триггер не вызывает. Важно: эффект применяется ПОСЛЕ сохранения сыщика
 (иначе устаревшая копия состояния затрёт его изменения).
+
+**Боевые способности монстров.** Триггеры `on_horror_fail`/
+`on_horror_success`/`on_damage_fail`/`on_damage_success` — текст на
+обороте монстра; применяются сразу после проверки и ДО потери
+(`prevent_loss` уменьшает потерю, `skip_damage` пропускает проверку
+ущерба → `FightResult.skipped_damage`, `remove_monster` по успеху
+завершает бой победой). После применения потери и сохранения сыщика
+срабатывают `on_health_lost`/`on_sanity_lost`. Лог способностей —
+`FightResult.ability_effects`. Пока поддерживаются автоматические
+способности; «можете сбросить …» (выбор игрока, 3613) — backlog.
 
 Движок вызывает `apply_effect(game, effect, ctx)`; `ctx` — модель
 `EffectContext` (кто, где, что выбрал, rng); обычный dict тоже
@@ -489,6 +502,7 @@ class EffectContext(BaseModel):
 | `nearest_location`| `target_kind`, `from?`, `exclude?`, `store_as?`, `store_player_as?`, `store_ties_as?` | Ближайшая локация: объект (investigator/monster/clue/gate/expedition) или тип (city/wild/sea); BFS по путям, расстояние — число путей; `store_ties_as` — все равноудалённые ближайшие (при равенстве выбирает игрок) |
 | `open_gate`       | `location?`, `symbol?`, `random_location?`  | Открыть врата (с монстром); `random_location` — в случайной локации без врат |
 | `close_gate`      | `location?`                                 | Убрать (сбросить) врата с поля в локации (по умолчанию ctx.location) |
+| `skip_damage`     | —                                           | Способность монстра: пропустить проверку ущерба (combat читает флаг из лога) |
 | `start_combat`    | `token_id?`, `player_id?`                   | Немедленный бой (pending kind=combat) |
 | `ambush`          | `card_external_id?`/`card_id?`, `name?`, `player_id?`, `victory_steps?`, `otherwise_steps?` | Засада: бой сразу; после контакта применяются `victory_steps` («если победили») или `otherwise_steps` («в противном случае»); монстр сбрасывается |
 | `modify_doom`     | `amount`                                    | Сдвинуть безысходность              |

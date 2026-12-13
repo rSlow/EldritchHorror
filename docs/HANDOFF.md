@@ -23,8 +23,11 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **444 теста OK**, `manage.py check` чистый.
+- **451 тест OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «Боевые способности монстров: исходы проверок» —
+    `on_horror_*`/`on_damage_*`/`on_*_lost`, `skip_damage`,
+    `ability_effects`;
   - «on_defeat и ResultBase для результатов» —
     хук победы над монстром, `defeat_effects`, база `ResultBase`;
   - «Монстры: on_spawn и несколько триггеров на стороне» —
@@ -550,14 +553,18 @@
 `ctx_set`, `ctx_equals`, `random_location`, `card_external_id`,
 `take_clue`, `move_clue`, `close_gate`, `optional` с ценой-предметом и
 веткой `else`, `choice` в `/reaction`, `on_spawn` (+`EffectSide.extra`),
-`on_defeat`; база `ResultBase` для результатов; `nearest_location` по
-типу локации; `Skill`/`ConditionCode` — enum в DSL; **444 теста OK**.
+`on_defeat`; база `ResultBase` для результатов; боевые способности
+монстров (`on_horror_*`/`on_damage_*`/`on_*_lost`, `skip_damage`);
+`nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
+DSL; **451 тест OK**.
 
 Что дальше (по убыванию приоритета):
-1. **Колоды активов/артефактов** — «возьмите 1 артефакт» (3614) и
+1. **3613: выбор игрока** («сбросить актив-союзника вместо потери
+   здоровья») + подтип «Союзник» — завершение боевых способностей.
+2. **Колоды активов/артефактов** — «возьмите 1 артефакт» (3614) и
    подобные награды (см. backlog).
-2. **Очередь `pending_choice`** (сейчас один на партию — см. backlog).
-3. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
+3. **Очередь `pending_choice`** (сейчас один на партию — см. backlog).
+4. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
 
 Сделано (13.12.2026): результаты боя (`FightResult`,
 `HorrorCheckResult`/`DamageCheckResult`, `MonsterDamageResult`,
@@ -806,18 +813,36 @@ TurnState` (`state` остаётся JSON-границей).
   («сбросить союзника вместо потери здоровья») — часть будущего класса
   «Боевые способности монстров» (исходы проверок ужаса/ущерба; см. backlog).
 
+### Часть 8: боевые способности монстров
+
+- Новые триггеры по исходу проверок: `on_horror_fail`/`on_horror_success`,
+  `on_damage_fail`/`on_damage_success` (применяются ДО потери;
+  `prevent_loss` уменьшает потерю), и после потери — `on_health_lost`/
+  `on_sanity_lost`.
+- Новая операция `skip_damage` («не проходите проверку [Сила]») —
+  `combat` читает флаг из лога способности → `FightResult.skipped_damage`.
+- `remove_monster` по успеху проверки завершает бой победой (с `on_defeat`).
+- Результаты: `FightResult.ability_effects` и
+  `CombatResumeResult.ability_effects`; хук обобщён —
+  `effect_hooks.apply_monster_trigger` (spawn/defeat — обёртки).
+- Размечены core-монстры: 3608 (Паранойя), 3625 (Проклятие), 3627
+  (−1 здоровье), 3628 (пропуск Силы + лечение 2), 3902 (пропуск Силы),
+  3904 (сброс актива); в `core.json` **50 карт**.
+- Осталось: выбор игрока (3613 «сбросить союзника вместо потери») и
+  подтип «Союзник» — backlog.
+
 ### Тесты
 
 - `test_effects`: `NearestVictimTests` (2), `MoveTowardTests` (5),
   `AmbushTests` (4), `ChooseLocationTests` (8), `TakeClueTests` (3),
   `MoveClueTests` (3), `NearestTypeTests` (4), `EnumValidationTests` (5),
   `ContactMarkupTests` (18), `CloseGateTests` (2),
-  `OnSpawnTests` (4), `test_ctx_set` (1).
+  `OnSpawnTests` (4), `MonsterAbilitiesTests` (7), `test_ctx_set` (1).
 - `test_combat`: `AmbushCombatTests` (2) + сохранение reaction-pending
   в `/fight` (1) + `AftermathTests` (4) + `DefeatEffectsTests` (4).
 - `test_reactions`: `LocationChoiceTests` (4).
 - `test_mythos`: `ReckoningMarkupTests` (20), `OnSpawnMarkupTests` (2).
-- Итого **444 теста OK**.
+- Итого **451 тест OK**.
 
 ## ВАЖНО (окружение)
 

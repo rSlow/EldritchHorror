@@ -1734,3 +1734,117 @@ class ContactMarkupTests(EffectsTestBase):
             2025, "Город", rng_value=6,
             choice={"monster_token_id": 7})
         self.assertEqual(self.game.state["monsters"], [])
+
+
+class MonsterAbilitiesTests(EffectsTestBase):
+    """Способности монстров по исходу проверок ужаса/ущерба."""
+
+    def _load(self, ext_id):
+        import io as _io
+        import json as _json
+        data = _json.load(
+            _io.open("data/effects/core.json", encoding="utf-8"))
+        return data[str(ext_id)]
+
+    def _monster_card(self, ext_id, name):
+        return Card.objects.create(
+            external_id=ext_id, name=name, card_type="Монстр",
+            data={"meta": {"Стойкость": "5"}}, effect=self._load(ext_id))
+
+    def _effect_card(self, ext_id, name, effect):
+        return Card.objects.create(
+            external_id=ext_id, name=name, card_type="Монстр",
+            data={"meta": {}}, effect=effect)
+
+    def _add_monster(self, token_id, card, *, horror=None, damage=None,
+                     toughness=5, current_health=0):
+        self.game.state["monsters"].append({
+            "token_id": token_id, "card_id": card.id, "name": card.name,
+            "location_id": "arkham", "toughness": toughness,
+            "current_health": current_health, "horror": horror,
+            "damage": damage, "epic": False, "abilities": [],
+        })
+        self.game.save(update_fields=["state"])
+
+    def _rng(self, value):
+        rng = random.Random()
+        rng.randint = lambda a, b: value
+        return rng
+
+    def test_horror_fail_gains_curse(self):
+        card = self._monster_card(3625, "Ведьма")
+        self._add_monster(
+            7, card,
+            horror={"skill": "Воля", "modifier": 0, "amount": 1})
+        combat.fight_monster(self.game, 1, 7, rng=self._rng(1))
+        names = [c["name"] for c in self.inv(1)["inventory"]["conditions"]]
+        self.assertIn("Проклятие", names)
+
+    def test_horror_fail_loses_health(self):
+        card = self._monster_card(3627, "Колдун")
+        self._add_monster(
+            7, card,
+            horror={"skill": "Воля", "modifier": 0, "amount": 1})
+        combat.fight_monster(self.game, 1, 7, rng=self._rng(1))
+        self.assertEqual(self.inv(1)["health"], 2)
+
+    def test_horror_fail_skips_damage(self):
+        card = self._monster_card(3902, "Прядильщик Сетей")
+        self._add_monster(
+            7, card,
+            horror={"skill": "Воля", "modifier": 0, "amount": 1},
+            damage={"skill": "Сила", "modifier": 0, "amount": 9})
+        res = combat.fight_monster(self.game, 1, 7, rng=self._rng(1))
+        self.assertTrue(res.skipped_damage)
+        self.assertIsNone(res.damage)
+        self.assertEqual(self.inv(1)["health"], 3)
+
+    def test_health_lost_heals_vampire(self):
+        card = self._monster_card(3628, "Вампир")
+        self._add_monster(
+            7, card, current_health=3,
+            damage={"skill": "Сила", "modifier": 0, "amount": 2})
+        combat.fight_monster(self.game, 1, 7, rng=self._rng(1))
+        self.assertEqual(self.inv(1)["health"], 1)
+        self.assertEqual(
+            self.game.state["monsters"][0]["current_health"], 1)
+
+    def test_health_lost_discards_ally(self):
+        card = self._monster_card(3904, "Орда зомби")
+        asset = Card.objects.create(
+            external_id=99010, name="Союзник", card_type="Актив", effect={})
+        self.inv(1)["inventory"]["assets"].append(
+            {"card_id": asset.id, "name": "Союзник", "side": 0})
+        self.game.save(update_fields=["state"])
+        self._add_monster(
+            7, card,
+            damage={"skill": "Сила", "modifier": 0, "amount": 2})
+        combat.fight_monster(self.game, 1, 7, rng=self._rng(1))
+        self.assertEqual(self.inv(1)["inventory"]["assets"], [])
+
+    def test_horror_success_can_defeat_monster(self):
+        card = self._effect_card(
+            99100, "Тест-успех",
+            {"back": {"trigger": "on_horror_success", "steps": [
+                {"op": "remove_monster",
+                 "token_id": "$ctx.monster_token_id"}]}})
+        self._add_monster(
+            7, card,
+            horror={"skill": "Воля", "modifier": 0, "amount": 1},
+            damage={"skill": "Сила", "modifier": 0, "amount": 9})
+        res = combat.fight_monster(self.game, 1, 7, rng=self._rng(6))
+        self.assertTrue(res.monster_defeated)
+        self.assertIsNone(res.damage)
+        self.assertEqual(self.game.state["monsters"], [])
+
+    def test_damage_fail_can_prevent_loss(self):
+        card = self._effect_card(
+            99101, "Тест-щит",
+            {"back": {"trigger": "on_damage_fail", "steps": [
+                {"op": "prevent_loss", "amount": 99}]}})
+        self._add_monster(
+            7, card,
+            damage={"skill": "Сила", "modifier": 0, "amount": 9})
+        res = combat.fight_monster(self.game, 1, 7, rng=self._rng(1))
+        self.assertEqual(self.inv(1)["health"], 3)
+        self.assertEqual(res.damage.health_lost, 0)
