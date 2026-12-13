@@ -278,20 +278,6 @@ def _target_player_id(step: Any, ctx: EffectContext) -> int:
 # ---------------------------------------------------------------------------
 
 
-def _side_effect(effect: dict[str, Any], side: int) -> dict[str, Any]:
-    """Возвращает эффект нужной стороны карты.
-
-    Поддерживает два формата разметки:
-    - двусторонний: {"front": {...}, "back": {...}};
-    - односторонний (плоский): {"trigger": ..., "steps": [...]} — как front.
-    """
-    if "front" in effect or "back" in effect:
-        key = "back" if side == 1 else "front"
-        return effect.get(key) or {}
-    # Плоский формат — только лицевая сторона
-    return effect if side == 0 else {}
-
-
 def apply_effect(
     game: Game,
     effect: dict[str, Any] | None,
@@ -314,7 +300,7 @@ def apply_effect(
     if not effect:
         return {"applied": False, "log": []}
     model = _parse_effect(effect)
-    side_eff = model.back if side == 1 else model.front
+    side_eff = effect_models.side_of(model, side)
     steps = side_eff.steps if side_eff else []
     if not steps:
         return {"applied": False, "log": []}
@@ -1050,7 +1036,7 @@ def _apply_back_side(
     if not card or not card.effect:
         return []
     model = _parse_effect(card.effect)
-    side_eff = model.back if side == 1 else model.front
+    side_eff = effect_models.side_of(model, side)
     steps = side_eff.steps if side_eff else []
     if not steps:
         return []
@@ -1153,7 +1139,7 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
         steps=[s.model_dump() for s in step.steps],
         cost=cost.model_dump(exclude_none=True) if cost else {},
         prompt=step.prompt,
-        resume=ctx.resume,
+        resume=ctx.resume or None,
     )
     return {"op": "optional", "pending": True, "pending_id": pending.id}
 

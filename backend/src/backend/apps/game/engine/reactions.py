@@ -43,9 +43,14 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from apps.game.engine import effects
+from apps.game.engine import effect_models, effects
 from apps.game.models import Card, Game
-from apps.game.engine.state_models import PendingChoice
+from apps.game.engine.results import ReactionResolveResult
+from apps.game.engine.state_models import (
+    OptionalCost,
+    PendingChoice,
+    PendingResume,
+)
 from apps.game.engine.triggers import EffectTrigger
 
 # Типы событий
@@ -78,22 +83,23 @@ class ReactionOption(BaseModel):
 
 
 def _trigger_of(effect: dict[str, Any] | None, side: int) -> str | None:
-    if not effect:
-        return None
-    return effects._side_effect(effect, side).get("trigger")
+    """Trigger эффекта для стороны (из метаданных) или None."""
+    meta = effect_models.read_side_meta(effect, side)
+    return meta.trigger if meta else None
 
 
 def _event_of(effect: dict[str, Any] | None, side: int) -> str | None:
-    if not effect:
-        return None
-    return effects._side_effect(effect, side).get("event")
+    """Событие реакции (on_event) для стороны или None."""
+    meta = effect_models.read_side_meta(effect, side)
+    return meta.event if meta else None
 
 
 def _targets_of(effect: dict[str, Any] | None, side: int) -> str:
     """Кого может защищать реакция: "self" | "other" | "any" (по умолч. any)."""
-    if not effect:
+    meta = effect_models.read_side_meta(effect, side)
+    if meta is None or not meta.targets:
         return "any"
-    return effects._side_effect(effect, side).get("targets", "any")
+    return meta.targets
 
 
 def _applies_to(targets: str, owner_id: int, target_id: int) -> bool:
@@ -145,11 +151,16 @@ def find_reactions(
             if not _applies_to(_targets_of(card.effect, side),
                                 player_id, target_player_id):
                 continue
-            side_eff = effects._side_effect(card.effect, side)
+            meta = effect_models.read_side_meta(card.effect, side)
+            optional = (
+                bool(meta.optional)
+                if meta is not None and meta.optional is not None
+                else True
+            )
             found.append(ReactionOption(
                 card_id=card_id,
                 side=side,
-                optional=bool(side_eff.get("optional", True)),
+                optional=optional,
                 owner_id=player_id,
             ))
     return found
@@ -190,7 +201,7 @@ def build_pending(
     amount: int,
     target_player_id: int,
     monster_token_id: int | None = None,
-    resume: dict[str, Any] | None = None,
+    resume: PendingResume | dict[str, Any] | None = None,
 ) -> PendingChoice:
     """Создаёт и сохраняет PendingChoice (kind="reaction").
 
@@ -211,7 +222,7 @@ def build_pending(
         amount=int(amount),
         target_player_id=target_player_id,
         monster_token_id=monster_token_id,
-        resume=resume or {},
+        resume=resume or None,
     )
     _store_pending(game, pending)
     return pending
@@ -222,9 +233,9 @@ def build_optional_pending(
     *,
     player_id: int,
     steps: list[dict[str, Any]],
-    cost: dict[str, Any] | None = None,
+    cost: OptionalCost | dict[str, Any] | None = None,
     prompt: str = "",
-    resume: dict[str, Any] | None = None,
+    resume: PendingResume | dict[str, Any] | None = None,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="optional") для шага «можете …».
 
@@ -236,9 +247,9 @@ def build_optional_pending(
         kind="optional",
         player_id=player_id,
         steps=list(steps or []),
-        cost=dict(cost or {}),
+        cost=cost,
         prompt=prompt,
-        resume=resume or {},
+        resume=resume or None,
     )
     _store_pending(game, pending)
     return pending
@@ -293,9 +304,8 @@ def resolve(
     - "optional" — согласиться/отказаться от необязательного шага;
     - "grant"    — (Этап 3) передача действия.
 
-    Возвращает {"pending": <был>, "applied": bool, "prevented": int,
-    "remaining": int, "log": [...]}. remaining — сколько потери осталось
-    применить после реакции (для kind="reaction").
+    Возвращает `ReactionResolveResult` (модель). `remaining` — сколько
+    потери осталось применить после реакции (для kind="reaction").
     """
     pending = get_pending(game)
     if not pending:
@@ -315,7 +325,7 @@ def resolve(
 
 def _resolve_reaction(
     game: Game, pending: PendingChoice, apply: bool, *, rng=None
-) -> dict[str, Any]:
+) -> ReactionResolveResult:
     """Разрешает реакцию (защита от потери)."""
     player_id = pending.player_id
     amount = int(pending.amount)
@@ -344,18 +354,18 @@ def _resolve_reaction(
 
     clear_pending(game)
     remaining = max(0, amount - prevented)
-    return {
-        "pending": pending,
-        "applied": apply,
-        "prevented": prevented,
-        "remaining": remaining,
-        "log": log,
-    }
+    return ReactionResolveResult(
+        pending=pending,
+        applied=apply,
+        prevented=prevented,
+        remaining=remaining,
+        log=log,
+    )
 
 
 def _resolve_optional(
     game: Game, pending: PendingChoice, apply: bool, *, rng=None
-) -> dict[str, Any]:
+) -> ReactionResolveResult:
     """Разрешает необязательный шаг: при согласии оплатить цену и применить."""
     player_id = pending.player_id
     log: list[dict[str, Any]] = []
@@ -364,22 +374,25 @@ def _resolve_optional(
     if apply:
         from apps.game.engine.state import get_investigator, save_investigator
 
-        cost = pending.cost or {}
+        cost = pending.cost
         inv = get_investigator(game, player_id)
         if inv is None:
             raise ReactionError("Сыщик не найден")
         # Проверяем и списываем цену
-        if "clues" in cost:
-            amount = int(cost["clues"])
+        if cost is not None and cost.clues is not None:
+            amount = cost.clues
             if inv.inventory.clue_count() < amount:
                 raise ReactionError("Недостаточно улик для оплаты")
             inv.inventory.spend_clues(amount)
-        if "focus" in cost:
-            amount = int(cost["focus"])
+        if cost is not None and cost.focus is not None:
+            amount = cost.focus
             if inv.inventory.focus_count() < amount:
                 raise ReactionError("Недостаточно собранности для оплаты")
             inv.inventory.spend_focus(amount)
-        paid = bool(cost)
+        paid = bool(
+            cost is not None
+            and (cost.clues is not None or cost.focus is not None)
+        )
         save_investigator(game, player_id, inv)
 
         ctx = effects.EffectContext(player_id=player_id, rng=rng)
@@ -389,21 +402,21 @@ def _resolve_optional(
             raise ReactionError(str(e))
 
     clear_pending(game)
-    return {
-        "pending": pending,
-        "applied": apply,
-        "paid": paid,
-        "log": log,
-    }
+    return ReactionResolveResult(
+        pending=pending,
+        applied=apply,
+        paid=paid,
+        log=log,
+    )
 
 
 def _resolve_grant(
     game: Game, pending: PendingChoice, apply: bool, *, rng=None
-) -> dict[str, Any]:
+) -> ReactionResolveResult:
     """Заглушка для передачи действия (Этап 3)."""
     clear_pending(game)
-    return {"pending": pending, "applied": apply, "log": [],
-            "deferred": True}
+    return ReactionResolveResult(
+        pending=pending, applied=apply, deferred=True)
 
 
 def _sum_prevented(log: list[dict[str, Any]]) -> int:

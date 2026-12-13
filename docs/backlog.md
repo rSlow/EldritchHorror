@@ -292,10 +292,14 @@ union `Step` по `op` (35 операций), union `Condition` по `type` (18 
 работают с атрибутами; `combat` читает `horror/damage` как модели.
 Разметка `data/effects/core.json` (20 карт) проходит валидацию.
 **Осталось:** (1) после миграции разметки включить `extra="forbid"` в
-`StepBase`/`EffectSide`/`CardEffect`; (2) `PendingChoice.resume/cost` —
-отдельные модели (сейчас dict); (3) `effect_hooks`/`reactions` читают
-trigger/event/targets через `_side_effect` (dict) — перевести на
-`parse_effect`; (4) `choice` и result-словари.
+`StepBase`/`EffectSide`/`CardEffect`; (2) `choice` и оставшиеся
+result-словари (`fight_monster`, действия, записи лога эффектов).
+Сделано следом (13.12.2026): `PendingChoice.cost` → `OptionalCost`,
+`resume` → union `CombatResume`/`EffectLossResume` по `kind`; результаты
+реакций/продолжения боя — `ReactionResolveResult`, `CombatResumeResult`,
+`CombatCheckResult`, `EffectLossResult` (`engine/results.py`); хуки/
+реакции читают метаданные через `SideMeta` (`read_side_meta`),
+`effects._side_effect` удалён.
 
 **Проблема.** Эффекты карт (`Card.effect`) и шаги `steps` — произвольные
 dict: `{"op": "restore", ...}`. Нет статической проверки полей, опечатки

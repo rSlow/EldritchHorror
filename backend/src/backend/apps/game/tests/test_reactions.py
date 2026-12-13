@@ -7,7 +7,12 @@ from pydantic import ValidationError
 
 from apps.game.engine import combat, reactions
 from apps.game.models import Card, Game
-from apps.game.engine.state_models import PendingChoice
+from apps.game.engine.results import (
+    CombatResumeResult,
+    EffectLossResult,
+    ReactionResolveResult,
+)
+from apps.game.engine.state_models import OptionalCost, PendingChoice
 from apps.game.tests.test_helpers import make_condition_cards, condition_deck
 from apps.users.models import User
 
@@ -135,17 +140,18 @@ class ResolveReactionTests(ReactionTestBase):
         # Знания=2, rng=6 → успех → prevent_loss 99 → потеря 0
         res = reactions.resolve(
             self.game, 1, pending.id, apply=True, rng=self.FixedRng(6))
-        self.assertTrue(res["applied"])
-        self.assertEqual(res["prevented"], 99)
-        self.assertEqual(res["remaining"], 0)
+        self.assertIsInstance(res, ReactionResolveResult)
+        self.assertTrue(res.applied)
+        self.assertEqual(res.prevented, 99)
+        self.assertEqual(res.remaining, 0)
         self.assertIsNone(reactions.get_pending(self.game))
 
     def test_resolve_skip_keeps_loss(self):
         pending = self._setup_paused_combat()
         res = reactions.resolve(self.game, 1, pending.id, apply=False)
-        self.assertFalse(res["applied"])
-        self.assertEqual(res["prevented"], 0)
-        self.assertEqual(res["remaining"], 2)
+        self.assertFalse(res.applied)
+        self.assertEqual(res.prevented, 0)
+        self.assertEqual(res.remaining, 2)
 
     def test_resolve_wrong_player_raises(self):
         pending = self._setup_paused_combat()
@@ -170,12 +176,13 @@ class ResumeCombatTests(ReactionTestBase):
         pending = reactions.get_pending(self.game)
         res = reactions.resolve(self.game, 1, pending.id, apply=True)
         # Защита 1 из 2 → остаток 1
-        self.assertEqual(res["remaining"], 1)
+        self.assertEqual(res.remaining, 1)
         resume = combat.resume_after_reaction(
-            self.game, 1, remaining_loss=res["remaining"],
-            resume=res["pending"].resume)
+            self.game, 1, remaining_loss=res.remaining,
+            resume=res.pending.resume)
         self.assertEqual(self.inv()["health"], 2)  # 3 - 1
-        self.assertTrue(resume["resumed"])
+        self.assertTrue(resume.resumed)
+        self.assertIsInstance(resume, CombatResumeResult)
 
     def test_resume_defeats_investigator(self):
         self.inv()["health"] = 1
@@ -189,9 +196,9 @@ class ResumeCombatTests(ReactionTestBase):
         pending = reactions.get_pending(self.game)
         res = reactions.resolve(self.game, 1, pending.id, apply=True)
         resume = combat.resume_after_reaction(
-            self.game, 1, remaining_loss=res["remaining"],
-            resume=res["pending"].resume)
-        self.assertTrue(resume["investigator_defeated"])
+            self.game, 1, remaining_loss=res.remaining,
+            resume=res.pending.resume)
+        self.assertTrue(resume.investigator_defeated)
         self.assertTrue(self.inv()["defeated"])
 
 
@@ -290,12 +297,13 @@ class EffectLossReactionTests(ReactionTestBase):
         self._apply_lose([{"op": "lose", "target": "self", "sanity": 2}])
         pending = reactions.get_pending(self.game)
         res = reactions.resolve(self.game, 1, pending.id, apply=True)
-        self.assertEqual(res["prevented"], 1)
-        self.assertEqual(res["remaining"], 1)
+        self.assertEqual(res.prevented, 1)
+        self.assertEqual(res.remaining, 1)
         # Применяем остаток через сервисную логику
         from apps.game.services import _resume_effect_loss
-        out = _resume_effect_loss(self.game, res, res["pending"].resume)
-        self.assertEqual(out["remaining_loss"], 1)
+        out = _resume_effect_loss(self.game, res, res.pending.resume)
+        self.assertIsInstance(out, EffectLossResult)
+        self.assertEqual(out.remaining_loss, 1)
         self.assertEqual(self.inv()["sanity"], 2)  # 3 - 1
 
 
@@ -315,6 +323,7 @@ class OptionalChoiceTests(ReactionTestBase):
         self.assertTrue(res["log"][0]["pending"])
         pending = reactions.get_pending(self.game)
         self.assertIsNotNone(pending)
+        self.assertIsInstance(pending.cost, OptionalCost)
         self.assertEqual(pending.kind, "optional")
         self.assertEqual(pending.player_id, 1)
 
@@ -325,8 +334,8 @@ class OptionalChoiceTests(ReactionTestBase):
         })
         pending = reactions.get_pending(self.game)
         res = reactions.resolve(self.game, 1, pending.id, apply=True)
-        self.assertTrue(res["applied"])
-        self.assertTrue(res["paid"])
+        self.assertTrue(res.applied)
+        self.assertTrue(res.paid)
         self.assertEqual(len(self.inv()["inventory"]["clues"]), 1)  # 2 - 1
         self.assertEqual(self.inv()["sanity"], 4)              # 3 + 1
         self.assertIsNone(reactions.get_pending(self.game))
@@ -338,7 +347,7 @@ class OptionalChoiceTests(ReactionTestBase):
         })
         pending = reactions.get_pending(self.game)
         res = reactions.resolve(self.game, 1, pending.id, apply=False)
-        self.assertFalse(res["applied"])
+        self.assertFalse(res.applied)
         self.assertEqual(len(self.inv()["inventory"]["clues"]), 2)  # не списано
         self.assertEqual(self.inv()["sanity"], 3)              # не применено
 
@@ -406,7 +415,8 @@ class PendingChoiceModelTests(ReactionTestBase):
         loaded = reactions.get_pending(self.game)
         self.assertIsInstance(loaded, PendingChoice)
         self.assertEqual(loaded.id, pending.id)
-        self.assertEqual(loaded.cost, {"clues": 1})
+        self.assertEqual(loaded.cost.clues, 1)
+        self.assertIsNone(loaded.cost.focus)
         self.assertEqual(loaded.steps, [{"op": "gain", "target": "self",
                                          "clues": 1}])
         self.assertEqual(loaded.prompt, "Взять улику?")
@@ -417,13 +427,15 @@ class PendingChoiceModelTests(ReactionTestBase):
         self.game.state["pending_reaction"] = {
             "id": "abc", "player_id": 1, "card_id": 604, "side": 0,
             "event": "health_lost", "amount": 2, "target_player_id": 1,
-            "monster_token_id": 7, "resume": {"stage": "horror"},
+            "monster_token_id": 7,
+            "resume": {"kind": "combat", "stage": "horror",
+                       "token_id": 7, "loss": 2},
         }
         pending = reactions.get_pending(self.game)
         self.assertIsInstance(pending, PendingChoice)
         self.assertEqual(pending.id, "abc")
         self.assertEqual(pending.event, "health_lost")
-        self.assertEqual(pending.resume, {"stage": "horror"})
+        self.assertEqual(pending.resume.stage, "horror")
 
     def test_reaction_option_model(self):
         """find_reactions возвращает ReactionOption (не dict)."""

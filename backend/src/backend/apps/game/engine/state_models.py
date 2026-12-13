@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -407,6 +407,53 @@ class Deck(BaseModel):
     index: int = 0
 
 
+class OptionalCost(BaseModel):
+    """Цена необязательного шага (`op=optional`, `PendingChoice.cost`).
+
+    `None` означает «цены нет»; 0 — явно указанный ноль (`paid=True`).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    clues: int | None = None
+    focus: int | None = None
+
+
+class CombatResume(BaseModel):
+    """Данные продолжения боя после реакции (`PendingChoice.resume`).
+
+    `stage` — где остановились (ужас/ущерб); `token_id` — монстр;
+    `loss` — сколько потери ещё под угрозой.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    kind: Literal["combat"] = "combat"
+    stage: Literal["horror", "damage"]
+    token_id: int
+    loss: int = 0
+
+
+class EffectLossResume(BaseModel):
+    """Данные продолжения потери вне боя (`PendingChoice.resume`).
+
+    `target_player_id` — кто теряет; `event` — health_lost/sanity_lost.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    kind: Literal["effect_loss"] = "effect_loss"
+    target_player_id: int
+    event: str
+
+
+# Данные продолжения — union по полю kind.
+PendingResume = Annotated[
+    Union[CombatResume, EffectLossResume],
+    Field(discriminator="kind"),
+]
+
+
 class PendingChoice(BaseModel):
     """Ожидающий выбор игрока (`state["pending_choice"]`).
 
@@ -439,12 +486,13 @@ class PendingChoice(BaseModel):
     amount: int = 0
     target_player_id: int | None = None
     monster_token_id: int | None = None
-    # kind="optional"
+    # kind="optional": шаги — сырой DSL-payload (валидируется движком
+    # эффектов при применении; state_models не зависит от DSL-модуля).
     steps: list[dict[str, Any]] = Field(default_factory=list)
-    cost: dict[str, Any] = Field(default_factory=dict)
+    cost: OptionalCost | None = None
     prompt: str = ""
     # Данные продолжения (см. docstring класса)
-    resume: dict[str, Any] = Field(default_factory=dict)
+    resume: PendingResume | None = None
 
 
 class GameState(BaseModel):

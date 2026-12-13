@@ -29,6 +29,8 @@ from apps.game.engine.state import build_initial_state
 
 if TYPE_CHECKING:  # только для аннотаций (избегаем циклического импорта)
     from apps.game.engine.actions import ActionPayload
+    from apps.game.engine.results import EffectLossResult, ReactionResolveResult
+    from apps.game.engine.state_models import EffectLossResume
 
 # Допустимые символы для кода комнаты (без похожих: 0/O, 1/I/L)
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -748,16 +750,18 @@ def resolve_reaction(
         raise LobbyError(str(e))
 
     resume_result = None
-    pending = res["pending"]
-    resume_data = pending.resume or {}
-    if resume_data.get("kind") == "effect_loss":
-        resume_result = _resume_effect_loss(game, res, resume_data)
-    elif resume_data:
+    pending = res.pending
+    resume = pending.resume
+    from apps.game.engine.state_models import EffectLossResume
+
+    if isinstance(resume, EffectLossResume):
+        resume_result = _resume_effect_loss(game, res, resume)
+    elif resume is not None:
         # Продолжаем бой с остатком потери
         try:
             resume_result = combat.resume_after_reaction(
-                game, player.id, remaining_loss=res["remaining"],
-                resume=resume_data)
+                game, player.id, remaining_loss=res.remaining,
+                resume=resume)
         except combat.CombatError as e:
             raise LobbyError(str(e))
 
@@ -766,10 +770,12 @@ def resolve_reaction(
     label = {"reaction": "реакция", "optional": "необязательный шаг",
              "grant": "передача действия"}.get(kind, "выбор")
     log(game, f"{user.name}: {label} {'применён' if apply else 'отклонён'}")
-    # API/WebSocket получают JSON — модель конвертируем в dict.
+    # API/WebSocket получают JSON — модели конвертируем в dict.
     payload = {
-        "reaction": {**res, "pending": pending.model_dump()},
-        "resume": resume_result,
+        "reaction": res.model_dump(),
+        "resume": (
+            resume_result.model_dump() if resume_result is not None else None
+        ),
     }
     broadcast_game_update(game, {
         "action": "reaction_resolved",
@@ -779,25 +785,27 @@ def resolve_reaction(
 
 
 def _resume_effect_loss(
-    game: Game, res: dict[str, Any], resume_data: dict[str, Any]
-) -> dict[str, Any]:
+    game: Game,
+    res: ReactionResolveResult,
+    resume: EffectLossResume,
+) -> EffectLossResult:
     """Применяет остаток потери (вне боя) к цели после ответа на реакцию."""
+    from apps.game.engine.results import EffectLossResult
     from apps.game.engine.state import get_investigator, save_investigator
+    from apps.game.engine.state_models import EffectLossResume
 
-    target_id = int(resume_data.get("target_player_id"))
-    event = resume_data.get("event")
-    remaining = int(res["remaining"])
+    target_id = resume.target_player_id
+    event = resume.event
+    remaining = res.remaining
     inv = get_investigator(game, target_id)
     if inv is None:
         raise LobbyError("Цель потери не найдена в партии")
 
-    result: dict[str, Any] = {
-        "kind": "effect_loss",
-        "target_player_id": target_id,
-        "event": event,
-        "remaining_loss": remaining,
-        "defeated": False,
-    }
+    result = EffectLossResult(
+        target_player_id=target_id,
+        event=event,
+        remaining_loss=remaining,
+    )
     if remaining > 0:
         if event == "health_lost":
             inv.health = max(0, inv.health - remaining)
@@ -805,7 +813,7 @@ def _resume_effect_loss(
             inv.sanity = max(0, inv.sanity - remaining)
     if inv.health <= 0 or inv.sanity <= 0:
         inv.defeated = True
-        result["defeated"] = True
+        result.defeated = True
 
     save_investigator(game, target_id, inv)
     return result

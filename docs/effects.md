@@ -41,6 +41,9 @@
 - `Condition` — union условий по `type` (`HasConditionCondition`,
   `InLocationCondition`, `AllCondition`, …);
 - `Branch` — ветка `min/max/steps`; `OptionalCost` — цена `optional`;
+- `SideMeta` — метаданные стороны (`trigger`/`event`/`targets`/
+  `optional`) для хуков/реакций: читаются без валидации шагов
+  (`read_side_meta`), чтобы ошибку шагов сообщал `apply_effect`;
 - `MonsterCheck` (`state_models`) — `horror`/`damage` монстра.
 
 Движок (`apply_effect`/`apply_steps`) принимает JSON, валидирует его в
@@ -228,9 +231,10 @@
 - `id`, `kind`, `player_id` — обязательные;
 - для `kind="reaction"`: `card_id`, `side`, `event`, `amount`,
   `target_player_id`, `monster_token_id`;
-- для `kind="optional"`: `steps`, `cost`, `prompt`;
-- `resume` — данные продолжения (бой: `stage`/`token_id`; потеря вне
-  боя: `kind="effect_loss"`, `target_player_id`, `event`).
+- для `kind="optional"`: `steps` (сырой DSL-payload), `cost` — модель
+  `OptionalCost`, `prompt`;
+- `resume` — модель `CombatResume` (бой) или `EffectLossResume` (потеря
+  вне боя) — union по полю `kind`.
 
 Найденные карты-реакции — модель `reactions.ReactionOption`
 (`card_id`/`side`/`optional`/`owner_id`); из неё `build_pending`

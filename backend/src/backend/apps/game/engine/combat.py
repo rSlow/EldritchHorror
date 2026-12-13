@@ -31,10 +31,18 @@ from __future__ import annotations
 
 from typing import Any
 
+from pydantic import ValidationError
+
 from apps.game.engine.dice import roll_check
 from apps.game.models import Game
+from apps.game.engine.results import CombatCheckResult, CombatResumeResult
 from apps.game.engine.state import effective_skill
-from apps.game.engine.state_models import InvestigatorState, Monster, PendingChoice
+from apps.game.engine.state_models import (
+    CombatResume,
+    InvestigatorState,
+    Monster,
+    PendingChoice,
+)
 from apps.game.engine.triggers import EffectTrigger
 
 
@@ -200,8 +208,8 @@ def fight_monster(
             pending = _maybe_pause_for_reaction(
                 game, player_id, "sanity_lost", loss,
                 monster_token_id=token_id,
-                resume={"stage": "horror", "token_id": token_id,
-                        "loss": loss},
+                resume={"kind": "combat", "stage": "horror",
+                        "token_id": token_id, "loss": loss},
             )
             if pending is not None:
                 _save_inv(game, player_id, inv)
@@ -238,8 +246,8 @@ def fight_monster(
             pending = _maybe_pause_for_reaction(
                 game, player_id, "health_lost", loss,
                 monster_token_id=token_id,
-                resume={"stage": "damage", "token_id": token_id,
-                        "loss": loss},
+                resume={"kind": "combat", "stage": "damage",
+                        "token_id": token_id, "loss": loss},
             )
             if pending is not None:
                 _update_monster(game, monster)
@@ -271,8 +279,8 @@ def resume_after_reaction(
     player_id: int,
     *,
     remaining_loss: int,
-    resume: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    resume: CombatResume | dict[str, Any] | None = None,
+) -> CombatResumeResult:
     """Продолжает бой после ответа на реакцию.
 
     Применяет ОСТАТОК потери (remaining_loss) к сыщику и завершает бой:
@@ -289,28 +297,32 @@ def resume_after_reaction(
         if not pending:
             raise CombatError("Нет ожидающей реакции")
         resume = pending.resume
-    stage = resume.get("stage")
-    token_id = resume.get("token_id")
-    if token_id is None:
+    if isinstance(resume, dict):
+        try:
+            resume = CombatResume.model_validate(resume)
+        except ValidationError as exc:
+            raise CombatError(
+                "Некорректные данные продолжения боя"
+            ) from exc
+    if not isinstance(resume, CombatResume):
         raise CombatError("Некорректные данные продолжения боя")
+    stage = resume.stage
+    token_id = resume.token_id
 
     inv = _inv(game, player_id)
-    result: dict[str, Any] = {
-        "token_id": token_id,
-        "resumed": True,
-        "stage": stage,
-        "remaining_loss": remaining_loss,
-        "monster_defeated": False,
-        "investigator_defeated": False,
-    }
+    result = CombatResumeResult(
+        token_id=token_id,
+        stage=stage,
+        remaining_loss=remaining_loss,
+    )
 
     if stage == "horror":
         if remaining_loss:
             inv.sanity = max(0, inv.sanity - remaining_loss)
-        result["sanity_lost"] = remaining_loss
+        result.sanity_lost = remaining_loss
         if inv.sanity <= 0:
             inv.defeated = True
-            result["investigator_defeated"] = True
+            result.investigator_defeated = True
             _save_inv(game, player_id, inv)
             return result
         # После ужаса — проверка ущерба (если у монстра есть damage)
@@ -323,15 +335,15 @@ def resume_after_reaction(
     elif stage == "damage":
         if remaining_loss:
             inv.health = max(0, inv.health - remaining_loss)
-        result["health_lost"] = remaining_loss
+        result.health_lost = remaining_loss
         if inv.health <= 0:
             inv.defeated = True
-            result["investigator_defeated"] = True
+            result.investigator_defeated = True
 
     # Победа над монстром
     monster = _find_monster(game, token_id)
     if int(monster.current_health) >= int(monster.toughness):
-        result["monster_defeated"] = True
+        result.monster_defeated = True
         _remove_monster(game, token_id)
     else:
         _update_monster(game, monster)
@@ -345,8 +357,8 @@ def _continue_damage_phase(
     player_id: int,
     inv: InvestigatorState,
     monster: Monster,
-    result: dict[str, Any],
-) -> dict[str, Any]:
+    result: CombatResumeResult,
+) -> CombatResumeResult:
     """Проверка ущерба после реакции на ужас (без повторного ужаса)."""
     damage = monster.damage
     check = roll_check(
@@ -356,20 +368,20 @@ def _continue_damage_phase(
     )
     loss = check.shortfall(damage.amount)
     monster.current_health = int(monster.current_health) + check.successes
-    result["damage"] = {
-        "skill": damage.skill,
-        "successes": check.successes,
-        "health_lost": loss,
-        "wounds_dealt": check.successes,
-    }
+    result.damage = CombatCheckResult(
+        skill=damage.skill,
+        successes=check.successes,
+        health_lost=loss,
+        wounds_dealt=check.successes,
+    )
     if loss:
         inv.health = max(0, inv.health - loss)
     if inv.health <= 0:
         inv.defeated = True
-        result["investigator_defeated"] = True
+        result.investigator_defeated = True
 
     if int(monster.current_health) >= int(monster.toughness):
-        result["monster_defeated"] = True
+        result.monster_defeated = True
         _remove_monster(game, monster.token_id)
     else:
         _update_monster(game, monster)

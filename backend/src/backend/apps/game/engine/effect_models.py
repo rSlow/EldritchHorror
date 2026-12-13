@@ -26,9 +26,9 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from apps.game.engine.state_models import MonsterCheck
+from apps.game.engine.state_models import MonsterCheck, OptionalCost
 from apps.game.engine.triggers import EffectTrigger
 
 # Кто цель шага: сам сыщик, другой, активный (или явный player_id).
@@ -498,18 +498,6 @@ class RollDieStep(StepBase):
     branches: list[Branch] = Field(default_factory=list)
 
 
-class OptionalCost(BaseModel):
-    """Цена необязательного шага (op=optional).
-
-    `None` означает «цены нет»; 0 — явно указанный ноль (`paid=True`).
-    """
-
-    model_config = ConfigDict(extra="allow")
-
-    clues: int | None = None
-    focus: int | None = None
-
-
 class OptionalStep(TargetedStep):
     """Необязательный шаг «можете …» (op=optional)."""
 
@@ -598,7 +586,7 @@ class CardEffect(BaseModel):
     """Эффект карты: двусторонний (`front`/`back`) или плоский.
 
     Плоский формат (без front/back) парсится в `front` через
-    `parse_effect` — как и в движке (`effects._side_effect`).
+    `parse_effect`; сторону выбирает `side_of`.
     """
 
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -653,3 +641,48 @@ def parse_effect(data: dict[str, Any] | None) -> CardEffect:
     if "front" in data or "back" in data:
         return CardEffect.model_validate(data)
     return CardEffect(front=EffectSide.model_validate(data))
+
+
+def side_of(effect: CardEffect, side: int) -> EffectSide | None:
+    """Возвращает сторону эффекта: back для side=1, иначе front."""
+    return effect.back if side == 1 else effect.front
+
+
+class SideMeta(BaseModel):
+    """Метаданные стороны эффекта (без шагов).
+
+    Нужны хукам/реакциям, которые смотрят только trigger/event/targets/
+    optional: шаги могут быть ещё не размечены/битыми — это не должно
+    мешать определить триггер (а ошибку шагов сообщит `apply_effect`).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    trigger: EffectTrigger | None = None
+    event: str | None = None
+    optional: bool | None = None
+    targets: str | None = None
+
+
+def read_side_meta(
+    data: dict[str, Any] | None, side: int
+) -> SideMeta | None:
+    """Читает метаданные стороны без валидации шагов.
+
+    Поддерживает двусторонний (front/back) и плоский формат; для
+    плоского эффекта обратная сторона (side=1) — пустая.
+    """
+    if not data:
+        return None
+    if "front" in data or "back" in data:
+        raw = data.get("back" if side == 1 else "front") or {}
+    else:
+        if side != 0:
+            return None
+        raw = data
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return SideMeta.model_validate(raw)
+    except ValidationError:
+        return None

@@ -329,6 +329,15 @@
   `mythos`/`reactions` передают константы вместо строк.
   `test_effects.EffectTriggerEnumTests` (+5). Всего **297 тестов**.
 
+- Готово (result-модели и pending): `PendingChoice.cost` →
+  `OptionalCost`, `resume` → union `CombatResume`/`EffectLossResume`
+  (по `kind`); результаты реакций/продолжения боя — `ReactionResolveResult`,
+  `CombatResumeResult`, `CombatCheckResult`, `EffectLossResult`
+  (`engine/results.py`) вместо result-словарей; `effect_hooks`/
+  `reactions` читают trigger/event/targets/optional через `SideMeta`
+  (`read_side_meta`), `effects._side_effect` удалён.
+  Всего **333 теста**.
+
 - Готово (DSL → pydantic): новый `effect_models.py` — `CardEffect`/
   `EffectSide`, дискриминированный union `Step` по `op` (35 операций),
   union `Condition` по `type` (18 типов), `Branch`, `OptionalCost`,
@@ -449,12 +458,11 @@
 
 ## Следующий шаг
 
-**Следующий шаг — добить оставшиеся dict в моделях** (см.
+**Следующий шаг — оставшиеся result-словари и `choice`** (см.
 `docs/backlog.md`, раздел «DSL эффектов → pydantic-модели», блок
-«Осталось»): `PendingChoice.resume/cost` → модели; `effect_hooks`/
-`reactions` читают trigger/event через `_side_effect` — перевести на
-`parse_effect`; `choice` и result-словари. Затем включить
-`extra="forbid"` в моделях DSL после миграции разметки.
+«Осталось»): `fight_monster` (результат боя), результаты действий,
+записи лога эффектов, `choice`. Затем включить `extra="forbid"` в
+моделях DSL после миграции разметки.
 
 После этого — продолжить разметку эффектов:
 - остальные карты core с `[Расплата]` (сложные: 3611 Пёс Тиндалоса,

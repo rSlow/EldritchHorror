@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from apps.game.engine import effects
+from apps.game.engine import effect_models, effects
 from apps.game.models import Card, Game
 from apps.game.engine.state import load_game_state
 from apps.game.engine.triggers import EffectTrigger
@@ -29,11 +29,13 @@ INVENTORY_BUCKETS = ("assets", "spells", "artifacts", "conditions")
 
 
 def _trigger_of(effect: dict[str, Any] | None, side: int) -> str | None:
-    """Возвращает trigger эффекта для указанной стороны (или None)."""
-    if not effect:
-        return None
-    side_eff = effects._side_effect(effect, side)
-    return side_eff.get("trigger")
+    """Возвращает trigger эффекта для указанной стороны (или None).
+
+    Читает метаданные стороны (`effect_models.read_side_meta`) — без
+    валидации шагов: ошибку шагов сообщит `apply_effect`.
+    """
+    meta = effect_models.read_side_meta(effect, side)
+    return meta.trigger if meta else None
 
 
 def apply_card_effect(
