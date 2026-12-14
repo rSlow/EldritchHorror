@@ -686,7 +686,10 @@ clue_rerolls, combat, use_options, rng)`. Он: суммирует бонусы 
 `clue_deck: Deck[ClueToken] | None` — банк жетонов улик (та же модель
 `Deck`, что у карт). Данные — `data/tokens.json` (парсер
 `scripts/parse_token_components.py`): 27 жетонов врат (локация + знак +
-дополнение) и 55 улик (по одной на локацию карты мира). `None` — партия
+дополнение) и 55 улик (по одной на локацию карты мира: 36 core, 6 utp,
+7 dl и 6 mom — локации антарктического поля: `plateau-of-leng`,
+`city-of-elder-things`, `snowy-mountains`, `frozen-waste`, `lake-camp`,
+`miskatonic-outpost`). `None` — партия
 без модели жетонов (legacy-состояния): тогда `open_gate`/`place_clues`
 работают по упрощённым правилам.
 
