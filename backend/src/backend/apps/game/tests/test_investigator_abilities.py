@@ -10,6 +10,7 @@ from apps.game.engine import (
     actions, combat, effect_hooks, effects, phases, reactions,
 )
 from apps.game.engine.actions import AcquirePayload, TradeItem
+from apps.game.engine.options import option_id
 from apps.game.engine.state_models import Choice
 from apps.game.models import Card, Player
 from apps.game.tests.test_actions import ActionsTestBase
@@ -887,45 +888,126 @@ class CorePassivesPart3Tests(ActionsTestBase):
 
     def test_lola_passive_bonus_once_per_round(self):
         self._sheet(1, 7)  # Лола у игрока 1
-        self.assertEqual(
-            effect_hooks.investigator_check_bonus(
-                self.game, self.players[0].id, "Воля"), 1)
+        opt = option_id(self.players[1].id, "bonus_dice")
+        # Без выбранной опции бонус не применяется
         self.assertEqual(
             effect_hooks.investigator_check_bonus(
                 self.game, self.players[0].id, "Воля"), 0)
+        self.assertEqual(
+            effect_hooks.investigator_check_bonus(
+                self.game, self.players[0].id, "Воля",
+                use_options=[opt]), 1)
+        self.assertEqual(
+            effect_hooks.investigator_check_bonus(
+                self.game, self.players[0].id, "Воля",
+                use_options=[opt]), 0)
         phases.next_round(self.game)
         self.assertEqual(
             effect_hooks.investigator_check_bonus(
-                self.game, self.players[1].id, "Сила"), 1)
+                self.game, self.players[1].id, "Сила",
+                use_options=[opt]), 1)
 
     def test_lola_passive_requires_same_location(self):
         self._sheet(1, 7)
         self.inv(1)["location_id"] = "london"
         self.game.save(update_fields=["state"])
+        opt = option_id(self.players[1].id, "bonus_dice")
         self.assertEqual(
             effect_hooks.investigator_check_bonus(
-                self.game, self.players[0].id, "Воля"), 0)
+                self.game, self.players[0].id, "Воля",
+                use_options=[opt]), 0)
+
+    # --- Жетоны улучшений: «+2»-жетон тратится целиком ---
+
+    def test_improvement_tokens_tracked_and_neutralized(self):
+        effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "improve_skill", "target": "self",
+                        "skill": "Воля", "amount": 1}]},
+            {"player_id": self.players[0].id})
+        inv = self.inv(0)
+        self.assertEqual(inv["improvement_tokens"]["Воля"], [1])
+        effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "improve_skill", "target": "self",
+                        "skill": "Воля", "amount": 1}]},
+            {"player_id": self.players[0].id})
+        inv = self.inv(0)
+        self.assertEqual(inv["improvement_tokens"]["Воля"], [1, 1])
+        self.assertEqual(inv["skill_modifiers"]["Воля"], 2)
+        effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "modify_skill", "target": "self",
+                        "skill": "Воля", "amount": -1}]},
+            {"player_id": self.players[0].id})
+        inv = self.inv(0)
+        self.assertEqual(inv["improvement_tokens"]["Воля"], [1])
+        self.assertEqual(inv["skill_modifiers"]["Воля"], 1)
+
+    def test_lola_spends_whole_plus_two_token(self):
+        self._sheet(0, 7)
+        self.inv(0)["skill_modifiers"].update({"Знания": 2, "Воля": 0})
+        self.inv(0)["improvement_tokens"] = {"Знания": [2]}
+        self.game.save(update_fields=["state"])
+        # «+2»-жетон нельзя разменять на один пункт
+        res = actions.do_special(
+            self.game, self.players[0].id,
+            choice=Choice(spend={"Знания": 1}, improve={"Воля": 1}))
+        self.assertTrue(res.log[0].skipped)
+        self._reset_special()
+        # Целиком — даёт два улучшения (два жетона «+1» на Воле)
+        res = actions.do_special(
+            self.game, self.players[0].id,
+            choice=Choice(spend={"Знания": 2}, improve={"Воля": 2}))
+        self.assertFalse(res.log[0].skipped)
+        inv = self.inv(0)
+        self.assertEqual(inv["improvement_tokens"].get("Знания", []), [])
+        self.assertEqual(inv["improvement_tokens"]["Воля"], [1, 1])
+        self.assertEqual(inv["skill_modifiers"]["Знания"], 0)
+        self.assertEqual(inv["skill_modifiers"]["Воля"], 2)
 
     # --- Жаклин Файн (4): пассивка «улика за чужое состояние» ---
 
     def test_jacqueline_gains_clue_for_other_condition_once(self):
         self._sheet(1, 4)  # Жаклин у игрока 1
+        p1 = self.players[1].id
         res = self._gain_condition("curse", target_idx=0)
-        self.assertEqual(res["log"][0].clue_watchers, [self.players[1].id])
-        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
+        log = res["log"][0]
+        self.assertEqual(log.clue_offers, [p1])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.player_id, p1)
+        self.assertEqual(pending.passive_op, "clue_on_other_condition")
+        self.assertEqual(
+            pending.reveal_card_id, self.cond_cards["Проклятие"].id)
+        # Отказ: улика не выдана, пассивка не потрачена
+        reactions.resolve(
+            self.game, p1, pending.id, apply=False)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
+        self.assertFalse(
+            effects.passive_was_used(self.game, p1, "clue_on_other_condition"))
         self.assertIn("Проклятие", [
             c["name"] for c in self.inv(0)["inventory"]["conditions"]])
-        # раз в раунд: второе состояние в том же раунде — без улики
+        # Согласие: +1 улика, «раз в раунд» потрачено
         self._gain_condition("dark_pact", target_idx=0)
+        pending = reactions.get_pending(self.game)
+        self.assertIsNotNone(pending)
+        reactions.resolve(
+            self.game, p1, pending.id, apply=True)
         self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
-        phases.next_round(self.game)
-        self._gain_condition("blessing", target_idx=0)
-        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 4)
+        self.assertTrue(
+            effects.passive_was_used(
+                self.game, p1, "clue_on_other_condition"))
+        # Третье состояние в том же раунде — предложения нет
+        res = self._gain_condition("blessing", target_idx=0)
+        self.assertEqual(res["log"][0].clue_offers, [])
+        self.assertIsNone(reactions.get_pending(self.game))
 
     def test_jacqueline_ignores_own_condition(self):
         self._sheet(1, 4)
         res = self._gain_condition("curse", target_idx=1)
-        self.assertEqual(res["log"][0].clue_watchers, [])
+        self.assertEqual(res["log"][0].clue_offers, [])
+        self.assertIsNone(reactions.get_pending(self.game))
         self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
 
     def test_jacqueline_ignores_common_condition(self):
@@ -938,54 +1020,114 @@ class CorePassivesPart3Tests(ActionsTestBase):
         self.game.save(update_fields=["state"])
         self._sheet(1, 4)
         res = self._gain_condition("debt", target_idx=0)
-        self.assertEqual(res["log"][0].clue_watchers, [])
+        self.assertEqual(res["log"][0].clue_offers, [])
+        self.assertIsNone(reactions.get_pending(self.game))
         self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
         self.assertIn("Долг", [
             c["name"] for c in self.inv(0)["inventory"]["conditions"]])
 
     # --- Дженни Барнс (34): пассивка сброса «Долга» ---
 
+    def _set_debt_deck(self, count: int = 4) -> list[int]:
+        ids: list[int] = []
+        for i in range(count):
+            card = Card.objects.create(
+                external_id=98710 + i, name="Долг",
+                card_type="Состояние", data={"meta": {"code": "debt"}})
+            ids.append(card.id)
+        self.game.state["condition_deck"] = {
+            "cards": ids, "discard": []}
+        self.game.save(update_fields=["state"])
+        return ids
+
     def test_jenny_removes_debt_once_per_round(self):
+        self._set_debt_deck(4)
         self._sheet(1, 34)  # Дженни у игрока 1
+        p1 = self.players[1].id
+        # Отказ: «Долг» остаётся, пассивка не потрачена
         res = self._gain_condition("debt", target_idx=0)
-        self.assertEqual(res["log"][0].removed_by, self.players[1].id)
-        self.assertNotIn("Долг", [
-            c["name"] for c in self.inv(0)["inventory"]["conditions"]])
-        # второй «Долг» в том же раунде уже не сбрасывается
-        res = self._gain_condition("debt", target_idx=0)
-        self.assertIsNone(res["log"][0].removed_by)
+        self.assertEqual(res["log"][0].debt_offers, [p1])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.player_id, p1)
+        self.assertEqual(pending.passive_op, "remove_debt_once")
         self.assertIn("Долг", [
             c["name"] for c in self.inv(0)["inventory"]["conditions"]])
-        phases.next_round(self.game)
-        second_debt = Card.objects.create(
-            external_id=98701, name="Долг", card_type="Состояние",
-            data={"meta": {"code": "debt"}})
-        self.game.state["condition_deck"]["cards"].append(second_debt.id)
-        self.game.save(update_fields=["state"])
+        reactions.resolve(self.game, p1, pending.id, apply=False)
+        self.assertFalse(
+            effects.passive_was_used(self.game, p1, "remove_debt_once"))
+        self.assertIn("Долг", [
+            c["name"] for c in self.inv(0)["inventory"]["conditions"]])
+        # Согласие: Дженни сбрасывает свой «Долг» и тратит «раз в раунд»
+        self._gain_condition("debt", target_idx=1)
+        pending = reactions.get_pending(self.game)
+        self.assertIsNotNone(pending)
+        reactions.resolve(self.game, p1, pending.id, apply=True)
+        self.assertTrue(
+            effects.passive_was_used(self.game, p1, "remove_debt_once"))
+        self.assertNotIn("Долг", [
+            c["name"] for c in self.inv(1)["inventory"]["conditions"]])
+        # В том же раунде ещё один «Долг» — предложения нет
         res = self._gain_condition("debt", target_idx=1)
-        self.assertEqual(res["log"][0].removed_by, self.players[1].id)
+        self.assertEqual(res["log"][0].debt_offers, [])
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertIn("Долг", [
+            c["name"] for c in self.inv(1)["inventory"]["conditions"]])
+        # Новый раунд: сначала убираем «Долг», затем снова можно
+        effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "discard_condition", "target": "self",
+                        "name": "Долг"}]},
+            {"player_id": p1})
+        phases.next_round(self.game)
+        self._gain_condition("debt", target_idx=1)
+        pending = reactions.get_pending(self.game)
+        self.assertIsNotNone(pending)
+        reactions.resolve(self.game, p1, pending.id, apply=True)
         self.assertNotIn("Долг", [
             c["name"] for c in self.inv(1)["inventory"]["conditions"]])
 
     def test_jenny_removes_debt_from_acquire_loan(self):
         self._sheet(1, 34)
+        p1 = self.players[1].id
         res = actions.do_acquire(
             self.game, self.players[0].id, take_loan=True,
             rng=self._rng(1))
         self.assertTrue(res.loan_taken)
+        self.assertIn("Долг", [
+            c["name"] for c in self.inv(0)["inventory"]["conditions"]])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.passive_op, "remove_debt_once")
+        reactions.resolve(self.game, p1, pending.id, apply=True)
         self.assertNotIn("Долг", [
             c["name"] for c in self.inv(0)["inventory"]["conditions"]])
 
+    def test_discard_condition_returns_card_to_deck(self):
+        curse = self.cond_cards["Проклятие"]
+        self._gain_condition("curse", target_idx=0)
+        effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "discard_condition", "target": "self",
+                        "name": "Проклятие"}]},
+            {"player_id": self.players[0].id})
+        deck = effects.load_game_state(self.game).condition_deck
+        self.assertIn(curse.id, deck.cards + deck.discard)
+
     # --- Норман Уизерс (9): пассивка «рассудок вместо улики» ---
+
+    def _norman_opt(self) -> str:
+        return option_id(self.players[0].id, "clue_to_sanity")
 
     def test_norman_spends_sanity_instead_of_missing_clue(self):
         self._sheet(0, 9)
+        opt = self._norman_opt()
         self.inv(0)["inventory"]["clues"] = [{"location_id": ""}]
         self.game.save(update_fields=["state"])
         effects.apply_effect(
             self.game,
             {"steps": [{"op": "spend", "target": "self", "clues": 2}]},
-            {"player_id": self.players[0].id})
+            {"player_id": self.players[0].id, "use_options": [opt]})
         inv = self.inv(0)
         self.assertEqual(len(inv["inventory"]["clues"]), 0)
         self.assertEqual(inv["sanity"], 2)
@@ -994,25 +1136,47 @@ class CorePassivesPart3Tests(ActionsTestBase):
             effects.apply_effect(
                 self.game,
                 {"steps": [{"op": "spend", "target": "self", "clues": 1}]},
-                {"player_id": self.players[0].id})
+                {"player_id": self.players[0].id, "use_options": [opt]})
         phases.next_round(self.game)
         effects.apply_effect(
             self.game,
             {"steps": [{"op": "spend", "target": "self", "clues": 1}]},
-            {"player_id": self.players[0].id})
+            {"player_id": self.players[0].id, "use_options": [opt]})
         self.assertEqual(self.inv(0)["sanity"], 1)
 
-    def test_norman_optional_cost_uses_sanity(self):
+    def test_norman_needs_selected_option(self):
         self._sheet(0, 9)
         self.inv(0)["inventory"]["clues"] = [{"location_id": ""}]
         self.game.save(update_fields=["state"])
-        effects.apply_effect(
+        with self.assertRaises(effects.EffectError):
+            effects.apply_effect(
+                self.game,
+                {"steps": [{"op": "spend", "target": "self", "clues": 2}]},
+                {"player_id": self.players[0].id})
+        self.assertEqual(len(self.inv(0)["inventory"]["clues"]), 1)
+        self.assertEqual(self.inv(0)["sanity"], 3)
+
+    def test_norman_optional_cost_uses_sanity(self):
+        self._sheet(0, 9)
+        opt = self._norman_opt()
+        self.inv(0)["inventory"]["clues"] = [{"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        # Без выбранной опции цена не по карману — шаг пропускается
+        res = effects.apply_effect(
             self.game,
             {"steps": [{"op": "optional", "cost": {"clues": 2},
                         "steps": []}]},
             {"player_id": self.players[0].id})
+        self.assertTrue(res["log"][0].skipped)
+        self.assertIsNone(reactions.get_pending(self.game))
+        effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "optional", "cost": {"clues": 2},
+                        "steps": []}]},
+            {"player_id": self.players[0].id, "use_options": [opt]})
         pending = reactions.get_pending(self.game)
         self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.use_options, [opt])
         reactions.resolve(
             self.game, self.players[0].id, pending.id, apply=True)
         inv = self.inv(0)
@@ -1021,11 +1185,17 @@ class CorePassivesPart3Tests(ActionsTestBase):
 
     def test_norman_dreamlands_rest_by_sanity(self):
         self._sheet(0, 9)
+        opt = self._norman_opt()
         self.inv(0)["inventory"]["clues"] = []
         self.game.save(update_fields=["state"])
+        with self.assertRaises(actions.ActionError):
+            actions.do_rest(
+                self.game, self.players[0].id,
+                enter_dreamlands=True, spend_clue=True)
         res = actions.do_rest(
             self.game, self.players[0].id,
-            enter_dreamlands=True, spend_clue=True)
+            enter_dreamlands=True, spend_clue=True,
+            use_options=[opt])
         self.assertEqual(res.dreamlands, "clue")
         # отдых +1 рассудок (3→4), затем потрачен 1 рассудок (4→3)
         self.assertEqual(self.inv(0)["sanity"], 3)

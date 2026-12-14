@@ -192,6 +192,28 @@ def _consume_granted(turn: TurnState, player_id: int, action: str) -> bool:
     return False
 
 
+def validate_action(game: Game, player_id: int, action: str) -> None:
+    """Проверяет допустимость действия БЕЗ регистрации (для pre-flight).
+
+    Те же условия, что в `register_action`: фаза действий, кредит доп.
+    действия или ход активного игрока, действие ещё не выполнялось, лимит
+    двух действий. Нужно, чтобы не задавать вопросы игроку о «можете»
+    для заведомо невозможного действия.
+    """
+    turn = get_turn_state(game)
+    if turn.phase != PHASE_ACTION:
+        raise PhaseError("Сейчас не фаза действий")
+    for entry in turn.granted_actions.get(int(player_id), []):
+        if entry.action is None or entry.action == action:
+            return
+    if turn.active_player_id != player_id:
+        raise PhaseError("Сейчас не ваш ход")
+    if action in turn.actions_done:
+        raise PhaseError("Это действие уже выполнено в этом раунде")
+    if len(turn.actions_done) >= MAX_ACTIONS_PER_TURN:
+        raise PhaseError("За ход можно выполнить не больше двух действий")
+
+
 def register_action(game: Game, player_id: int, action: str) -> TurnState:
     """Регистрирует выполненное действие активного игрока.
 

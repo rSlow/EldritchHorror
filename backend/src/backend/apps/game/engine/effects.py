@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from apps.game.engine import combat, effect_models, log_models, traits
 from apps.game.engine.dice import roll_check
@@ -153,6 +153,9 @@ class EffectContext(BaseModel):
     # нужен пассивкам, зависящим от вида контакта (Акачи: закрытие врат
     # в Ином мире).
     encounter_kind: str | None = None
+    # Выбранные игроком pre-flight опции «можете» (id из engine/options.py):
+    # например, `passive:<id>:bonus_dice`, `passive:<id>:clue_to_sanity`.
+    use_options: list[str] = Field(default_factory=list)
     choice: Choice | None = None
     rng: Any = None
     successes: int | None = None
@@ -252,21 +255,28 @@ def mark_passive_use(game: Game, player_id: int, op: str) -> bool:
 
 
 def plan_clue_payment(
-    game: Game, inv: InvestigatorState, player_id: int, count: int
+    game: Game, inv: InvestigatorState, player_id: int, count: int,
+    *, use_options=(),
 ) -> tuple[int, int] | None:
     """Сколько улик/рассудка потратить за `count` улик (None — не хватает).
 
     Учитывает пассивку `clue_to_sanity` (Норман: раз в раунд 1 рассудок
-    вместо 1 улики): если улик не хватает ровно на одну и пассивка ещё не
-    использована в этом раунде — недостающая улика заменяется рассудком.
+    вместо 1 улики) ТОЛЬКО если игрок выбрал её опцию в pre-flight
+    (`use_options` содержит `passive:<player_id>:clue_to_sanity`): если
+    улик не хватает ровно на одну и пассивка ещё не использована в этом
+    раунде — недостающая улика заменяется рассудком.
     """
+    from apps.game.engine.options import option_id
+
     count = int(count or 0)
     if count <= 0:
         return (0, 0)
     clues = inv.inventory.clue_count()
     if clues >= count:
         return (count, 0)
-    if clues == count - 1 and inv.sanity >= 1:
+    selected = set(use_options or ())
+    if (option_id(player_id, "clue_to_sanity") in selected
+            and clues == count - 1 and inv.sanity >= 1):
         from apps.game.engine import effect_hooks
 
         if (effect_hooks.investigator_has_passive_op(
@@ -277,15 +287,18 @@ def plan_clue_payment(
 
 
 def pay_clues(
-    game: Game, inv: InvestigatorState, player_id: int, count: int
+    game: Game, inv: InvestigatorState, player_id: int, count: int,
+    *, use_options=(),
 ) -> tuple[int, int]:
     """Списывает `count` улик с учётом пассивки `clue_to_sanity`.
 
+    Замена улики рассудком — только если выбрана опция в `use_options`.
     Возвращает (потрачено улик, потрачено рассудка). Меняет `inv` (копию
     модели — вызывающий сохраняет её сам); отметку пассивки пишет в state.
     При нехватке — `EffectError`.
     """
-    plan = plan_clue_payment(game, inv, player_id, count)
+    plan = plan_clue_payment(
+        game, inv, player_id, count, use_options=use_options)
     if plan is None:
         raise EffectError("Недостаточно улик")
     clues, sanity = plan
@@ -751,19 +764,37 @@ def _op_reallocate_improvements(
         return _skip("суммы потраченных и улучшенных жетонов не совпадают")
     if set(spend) & set(improve):
         return _skip("нельзя одновременно тратить и улучшать один навык")
+
+    # Подбираем ЦЕЛЫЕ жетоны к трате: «+2»-жетон нельзя разменять на
+    # один пункт — он тратится целиком (даёт 2 улучшения).
+    spend_plan: dict[str, list[int]] = {}
     for skill, amount in spend.items():
-        if amount > max(0, int(inv.skill_modifiers.get(skill, 0))):
-            return _skip(f"недостаточно жетонов улучшений: {skill}")
+        tokens = ensure_improvement_tokens(inv, skill)
+        picked = _pick_whole_tokens(tokens, amount)
+        if picked is None:
+            return _skip(
+                f"недостаточно жетонов улучшений или «+2» нельзя "
+                f"разменять: {skill}")
+        spend_plan[skill] = picked
+
+    nets = {
+        skill: int(inv.skill_modifiers.get(skill, 0))
+        for skill in set(spend) | set(improve)
+    }
+    for skill, amount in spend.items():
+        nets[skill] = nets.get(skill, 0) - amount
     for skill, amount in improve.items():
-        if int(inv.skill_modifiers.get(skill, 0)) + amount > 2:
+        if nets.get(skill, 0) + amount > 2:
             return _skip(f"навык нельзя улучшить выше +2: {skill}")
 
-    for skill, amount in spend.items():
+    for skill, picked in spend_plan.items():
+        tokens = ensure_improvement_tokens(inv, skill)
+        inv.improvement_tokens[skill] = _remove_whole_tokens(tokens, picked)
         inv.skill_modifiers[skill] = (
-            int(inv.skill_modifiers.get(skill, 0)) - amount)
+            int(inv.skill_modifiers.get(skill, 0)) - sum(picked))
     for skill, amount in improve.items():
-        inv.skill_modifiers[skill] = (
-            int(inv.skill_modifiers.get(skill, 0)) + amount)
+        for _ in range(amount):
+            _apply_improve_skill(inv, skill, 1)
     _save_inv(game, pid, inv)
     return log_models.ReallocateImprovementsLog(
         player_id=pid, spent=spend, improved=improve)
@@ -832,9 +863,11 @@ def _op_spend(game, step: effect_models.SpendStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     if step.clues is not None:
-        if plan_clue_payment(game, inv, pid, step.clues) is None:
+        if plan_clue_payment(
+                game, inv, pid, step.clues,
+                use_options=ctx.use_options) is None:
             raise EffectError("Недостаточно улик для эффекта")
-        pay_clues(game, inv, pid, step.clues)
+        pay_clues(game, inv, pid, step.clues, use_options=ctx.use_options)
     if step.focus is not None:
         if inv.inventory.focus_count() < step.focus:
             raise EffectError("Недостаточно собранности для эффекта")
@@ -859,16 +892,87 @@ def _op_gain_ticket(game, step: effect_models.GainTicketStep, ctx: EffectContext
         player_id=pid, transport=step.transport, count=count)
 
 
-def _apply_improve_skill(inv: InvestigatorState, skill: str, amount: int = 1) -> int:
-    """Улучшает навык (жетон улучшения) с потолком +2.
+def ensure_improvement_tokens(
+    inv: InvestigatorState, skill: str
+) -> list[int]:
+    """Жетоны улучшений навыка (при отсутствии — из `skill_modifiers`).
 
-    Возвращает новое значение модификатора навыка. Отрицательные
-    модификаторы (ухудшения) могут быть нейтрализованы улучшением;
-    выше +2 улучшение не поднимает (правило «Улучшение навыков»).
+    Обратная совместимость: если в state положительный модификатор, но
+    ведомости жетонов ещё нет (старые партии/тесты) — считаем его суммой
+    жетонов «+1» (не больше +2). Отрицательный/нулевой — жетонов нет.
     """
+    tokens = inv.improvement_tokens.setdefault(skill, [])
+    if not tokens:
+        current = int(inv.skill_modifiers.get(skill, 0))
+        if current > 0:
+            tokens.extend([1] * min(2, current))
+    return tokens
+
+
+def _pick_whole_tokens(tokens: list[int], amount: int) -> list[int] | None:
+    """Подбирает ЦЕЛЫЕ жетоны на сумму `amount` (None — нельзя).
+
+    «+2»-жетон нельзя разменять на два «+1»: он тратится целиком.
+    """
+    amount = int(amount)
+    if amount == 0:
+        return []
+    if amount < 0 or amount > sum(tokens):
+        return None
+    for mask in range(1 << len(tokens)):
+        picked = [tokens[i] for i in range(len(tokens)) if mask & (1 << i)]
+        if sum(picked) == amount:
+            return picked
+    return None
+
+
+def _remove_whole_tokens(tokens: list[int], picked: list[int]) -> list[int]:
+    """Убирает выбранные жетоны (по значениям) из списка."""
+    rest = list(tokens)
+    for value in picked:
+        rest.remove(value)
+    return rest
+
+
+def _remove_improvement_points(
+    inv: InvestigatorState, skill: str, points: int
+) -> None:
+    """Гасит `points` пунктов улучшения (ухудшением/эффектом).
+
+    «+2»-жетон при частичном гашении превращается в «+1» (остаток).
+    """
+    remaining = int(points)
+    if remaining <= 0:
+        return
+    tokens = ensure_improvement_tokens(inv, skill)
+    kept: list[int] = []
+    for token in tokens:
+        if remaining <= 0:
+            kept.append(token)
+        elif token <= remaining:
+            remaining -= token
+        else:
+            kept.append(token - remaining)
+            remaining = 0
+    inv.improvement_tokens[skill] = kept
+
+
+def _apply_improve_skill(inv: InvestigatorState, skill: str, amount: int = 1) -> int:
+    """Улучшает навык с потолком +2 и ведёт ведомость жетонов.
+
+    Каждое улучшение добавляет жетон «+1»; отрицательный модификатор
+    (ухудшение) сначала нейтрализуется. Возвращает новое значение
+    `skill_modifiers[skill]`. Выше +2 улучшение не поднимает (правило
+    «Улучшение навыков»).
+    """
+    ensure_improvement_tokens(inv, skill)
     current = int(inv.skill_modifiers.get(skill, 0))
     new_value = min(2, current + int(amount))
     inv.skill_modifiers[skill] = new_value
+    positive_delta = max(0, new_value) - max(0, current)
+    if positive_delta > 0:
+        tokens = inv.improvement_tokens.setdefault(skill, [])
+        tokens.extend([1] * positive_delta)
     return new_value
 
 
@@ -900,7 +1004,18 @@ def _op_modify_skill(game, step: effect_models.ModifySkillStep, ctx: EffectConte
     inv = _inv(game, pid)
     skill = step.skill
     amount = step.amount
-    inv.skill_modifiers[skill] = inv.skill_modifiers.get(skill, 0) + amount
+    ensure_improvement_tokens(inv, skill)
+    old = int(inv.skill_modifiers.get(skill, 0))
+    new = old + amount
+    inv.skill_modifiers[skill] = new
+    if new > old:
+        delta = max(0, new) - max(0, old)
+        if delta > 0:
+            inv.improvement_tokens.setdefault(skill, []).extend([1] * delta)
+    elif new < old:
+        loss = max(0, old) - max(0, new)
+        if loss > 0:
+            _remove_improvement_points(inv, skill, loss)
     _save_inv(game, pid, inv)
     return log_models.ModifySkillLog(
         player_id=pid, skill=skill, amount=amount)
@@ -1248,11 +1363,11 @@ def _op_gain_condition(game, step: effect_models.GainConditionStep, ctx: EffectC
         inv.inventory.add_condition(
             name, card_id=card.id, subtype=card.subtype or "")
     _save_inv(game, pid, inv)
-    watchers, removed_by = notify_condition_gained(
+    clue_offers, debt_offers = notify_condition_gained(
         game, pid, card, rng=ctx.rng)
     return log_models.GainConditionLog(
         player_id=pid, name=name, replaced=replaced,
-        clue_watchers=watchers, removed_by=removed_by)
+        clue_offers=clue_offers, debt_offers=debt_offers)
 
 
 def _is_debt_card(card: Card) -> bool:
@@ -1265,21 +1380,24 @@ def _is_debt_card(card: Card) -> bool:
 
 def notify_condition_gained(
     game: Game, target_pid: int, card: Card, *, rng=None
-) -> tuple[list[int], int | None]:
-    """Пассивки-наблюдатели за получением состояния.
+) -> tuple[list[int], list[int]]:
+    """Пассивки-наблюдатели за получением состояния — задают вопрос игроку.
 
-    - Жаклин (`clue_on_other_condition`): раз в раунд +1 улика, когда
-      ДРУГОЙ сыщик берёт состояние, кроме обычных (признак не «обычный»);
-    - Дженни (`remove_debt_once`): раз в раунд сбросить только что взятое
-      состояние «Долг» (карта возвращается в колоду состояний).
+    - Жаклин (`clue_on_other_condition`): раз в раунд, когда ДРУГОЙ сыщик
+      берёт состояние (кроме обычных, признак не «обычный»), ей ставится
+      `pending kind="optional"` с предложением посмотреть оборот карты
+      (`reveal_card_id`) и получить 1 улику; пассивка отмечается
+      использованной только при согласии;
+    - Дженни (`remove_debt_once`): раз в раунд, когда кто-либо (она или
+      другой) берёт «Долг», ей ставится `pending kind="optional"` с
+      предложением сбросить это состояние.
 
-    Возвращает (список получивших улику, кто сбросил «Долг»).
+    Возвращает (кому задан вопрос по улике, кому — по «Долгу»).
     """
-    from apps.game.engine import effect_hooks
-    from apps.game.engine.state import return_card_to_deck
+    from apps.game.engine import effect_hooks, reactions
 
-    watchers: list[int] = []
-    removed_by: int | None = None
+    clue_offers: list[int] = []
+    debt_offers: list[int] = []
     subtype = card.subtype or ""
     is_common = (
         traits.ItemSubtype.COMMON.value
@@ -1291,37 +1409,69 @@ def notify_condition_gained(
         owner = state.investigators.get(owner_id)
         if owner is None or owner.defeated:
             continue
-        ops = effect_hooks.investigator_passive_ops(game, int(owner_id))
-        if (not is_common and int(owner_id) != int(target_pid)
-                and "clue_on_other_condition" in ops):
-            if mark_passive_use(game, int(owner_id), "clue_on_other_condition"):
-                owner_inv = _inv(game, int(owner_id))
-                owner_inv.inventory.add_clues(1)
-                _save_inv(game, int(owner_id), owner_inv)
-                watchers.append(int(owner_id))
-        if is_debt and "remove_debt_once" in ops and removed_by is None:
-            if mark_passive_use(game, int(owner_id), "remove_debt_once"):
-                target = _inv(game, int(target_pid))
-                if target.inventory.remove_condition(card.name):
-                    _save_inv(game, int(target_pid), target)
-                    return_card_to_deck(game, card, rng=rng)
-                    removed_by = int(owner_id)
-    return watchers, removed_by
+        oid = int(owner_id)
+        ops = effect_hooks.investigator_passive_ops(game, oid)
+        if (not is_common and oid != int(target_pid)
+                and "clue_on_other_condition" in ops
+                and not passive_was_used(game, oid, "clue_on_other_condition")
+                and not reactions.has_pending_passive(
+                    game, oid, "clue_on_other_condition")):
+            reactions.build_optional_pending(
+                game, player_id=oid,
+                steps=[{"op": "gain", "target": "self", "clues": 1}],
+                prompt=(
+                    f"Другой сыщик взял состояние «{card.name}». "
+                    "Посмотреть оборот карты и получить 1 улику?"
+                ),
+                location=owner.location_id,
+                passive_op="clue_on_other_condition",
+                reveal_card_id=card.id,
+            )
+            clue_offers.append(oid)
+        if (is_debt and "remove_debt_once" in ops
+                and not passive_was_used(game, oid, "remove_debt_once")
+                and not reactions.has_pending_passive(
+                    game, oid, "remove_debt_once")):
+            reactions.build_optional_pending(
+                game, player_id=oid,
+                steps=[{"op": "discard_condition", "target": int(target_pid),
+                        "name": card.name}],
+                prompt="Сбросить только что взятое состояние «Долг»?",
+                location=owner.location_id,
+                passive_op="remove_debt_once",
+            )
+            debt_offers.append(oid)
+    return clue_offers, debt_offers
 
 
 def _op_discard_condition(game, step: effect_models.DiscardConditionStep, ctx: EffectContext):
-    """Сбросить состояние по имени или категории (`subtype`)."""
+    """Сбросить состояние по имени или категории (`subtype`).
+
+    Карта состояния возвращается в колоду по правилам сброса (двусторонние
+    замешиваются, остальные — в сброс). По умолчанию цель — `self`.
+    """
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     name = step.name
+    removed_item = None
     if not name and step.subtype:
         for item in reversed(inv.inventory.conditions):
             if _item_matches(item, step.subtype):
                 name = item.name
+                removed_item = item
                 break
+    elif name:
+        removed_item = next(
+            (c for c in inv.inventory.conditions if c.name == name), None)
     if name:
         inv.inventory.remove_condition(name)
     _save_inv(game, pid, inv)
+    if removed_item is not None and removed_item.card_id:
+        card = Card.objects.filter(id=removed_item.card_id).first()
+        if card is not None:
+            from apps.game.engine.state import return_card_to_deck
+
+            return_card_to_deck(game, card, rng=ctx.rng)
     return log_models.DiscardConditionLog(player_id=pid, name=name)
 
 
@@ -1367,7 +1517,8 @@ def _op_check(game, step: effect_models.CheckStep, ctx: EffectContext):
     modifier = step.modifier
     rerolls = step.rerolls
     from apps.game.engine import effect_hooks
-    bonus = effect_hooks.investigator_check_bonus(game, pid, skill)
+    bonus = effect_hooks.investigator_check_bonus(
+        game, pid, skill, use_options=ctx.use_options)
     check = roll_check(
         effective_skill(inv, skill) + bonus,
         modifier=modifier,
@@ -1404,7 +1555,8 @@ def _op_check_by_successes(
         successes = int(ctx.successes)
     else:
         from apps.game.engine import effect_hooks
-        bonus = effect_hooks.investigator_check_bonus(game, pid, skill)
+        bonus = effect_hooks.investigator_check_bonus(
+            game, pid, skill, use_options=ctx.use_options)
         check = roll_check(
             effective_skill(inv, skill) + bonus,
             modifier=modifier,
@@ -2598,7 +2750,9 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
     # Проверка цены: если не хватает — не предлагаем
     if cost is not None:
         if (cost.clues is not None
-                and plan_clue_payment(game, inv, pid, cost.clues) is None):
+                and plan_clue_payment(
+                    game, inv, pid, cost.clues,
+                    use_options=ctx.use_options) is None):
             return _skip_with_else("недостаточно clues")
         if cost.focus is not None and inv.inventory.focus_count() < cost.focus:
             return _skip_with_else("недостаточно focus")
@@ -2629,6 +2783,7 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
         resume=resume,
         location=ctx.location or None,
         monster_token_id=ctx.monster_token_id,
+        use_options=list(ctx.use_options),
         replace_id=active_combat.id if active_combat else None,
     )
     if active_combat is not None:

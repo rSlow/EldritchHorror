@@ -224,6 +224,7 @@ def resolve_encounter(
     *,
     zone: str | None = None,
     choice: Choice | None = None,
+    use_options: list[str] | None = None,
     rng: random.Random | None = None,
 ) -> EncounterResult:
     """Разыгрывает контакт указанного вида (код колоды) для сыщика.
@@ -258,6 +259,7 @@ def resolve_encounter(
         zone=zone,
         encounter_kind=kind,
         choice=choice or {},
+        use_options=list(use_options or []),
         rng=rng,
     )
     res = effect_hooks.apply_card_effect(

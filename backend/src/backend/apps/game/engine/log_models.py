@@ -224,17 +224,18 @@ class DiscardItemLog(LogEntryBase):
 class GainConditionLog(LogEntryBase):
     """op=gain_condition: получение состояния (replaced — заменённое).
 
-    `clue_watchers` — сыщики с пассивкой «улика за чужое состояние»
-    (Жаклин), получившие улику; `removed_by` — кто сбросил «Долг»
-    пассивкой (Дженни).
+    `clue_offers` — сыщики с пассивкой «улика за чужое состояние»
+    (Жаклин), которым задан вопрос (`pending kind="optional"`);
+    `debt_offers` — кому предложено сбросить взятый «Долг» (Дженни).
+    Решение принимает игрок при разрешении pending.
     """
 
     op: Literal["gain_condition"] = "gain_condition"
     player_id: int
     name: str = ""
     replaced: str | None = None
-    clue_watchers: list[int] = Field(default_factory=list)
-    removed_by: int | None = None
+    clue_offers: list[int] = Field(default_factory=list)
+    debt_offers: list[int] = Field(default_factory=list)
 
 
 class DiscardConditionLog(LogEntryBase):

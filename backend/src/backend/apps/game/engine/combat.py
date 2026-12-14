@@ -165,6 +165,7 @@ def fight_monster(
     token_id: int,
     *,
     rng=None,
+    use_options: list[str] | None = None,
 ) -> FightResult:
     """Проводит бой сыщика с одним монстром.
 
@@ -212,7 +213,8 @@ def fight_monster(
     if horror:
         from apps.game.engine import effect_hooks
         bonus = effect_hooks.investigator_check_bonus(
-            game, player_id, horror.skill, combat=True)
+            game, player_id, horror.skill, combat=True,
+            use_options=use_options or [])
         horror_cap, _ = effect_hooks.investigator_monster_caps(
             game, player_id)
         horror_amount = (
@@ -311,7 +313,8 @@ def fight_monster(
     if damage and not result.skipped_damage:
         from apps.game.engine import effect_hooks
         bonus = effect_hooks.investigator_check_bonus(
-            game, player_id, damage.skill, combat=True)
+            game, player_id, damage.skill, combat=True,
+            use_options=use_options or [])
         _, damage_cap = effect_hooks.investigator_monster_caps(
             game, player_id)
         damage_amount = (

@@ -227,10 +227,15 @@ def _iter_passive_logs(entries):
                 yield from _iter_passive_logs(sub)
 
 
+def investigator_passive_entries(game, player_id: int) -> list:
+    """Записи лога применения passive-эффектов листа сыщика."""
+    run = apply_investigator_passive(game, player_id)
+    return list(_iter_passive_logs(run.log))
+
+
 def investigator_passive_ops(game, player_id: int) -> set[str]:
     """Множество `op` passive-шагов листа сыщика (по логу применения)."""
-    run = apply_investigator_passive(game, player_id)
-    return {entry.op for entry in _iter_passive_logs(run.log)}
+    return {entry.op for entry in investigator_passive_entries(game, player_id)}
 
 
 def investigator_has_passive_op(game, player_id: int, op: str) -> bool:
@@ -239,18 +244,22 @@ def investigator_has_passive_op(game, player_id: int, op: str) -> bool:
 
 
 def investigator_check_bonus(
-    game, actor_id: int, skill: str, *, combat: bool = False
+    game, actor_id: int, skill: str, *, combat: bool = False,
+    use_options=(),
 ) -> int:
     """Суммарные доп. кубики к проверке от пассивок сыщиков в локации.
 
     Применяет passive-эффекты сыщиков, находящихся в той же локации, что
     и `actor_id` (Джим/Лео/Сайлас/Лола и т.п.), и суммирует `bonus_dice`
     с учётом навыка (`skill=None` — любой) и области (`any`/`combat`).
-    Бонусы с `once_per_round` расходуют отметку «раз в раунд»
-    (`GameState.passive_uses`, ключ `<owner_id>:bonus_dice`).
+    Бонусы с `once_per_round` («можете … раз в раунд», Лола) учитываются
+    ТОЛЬКО если игрок выбрал соответствующую опцию в pre-flight
+    (`use_options` содержит `passive:<owner_id>:bonus_dice`), и расходуют
+    отметку `GameState.passive_uses` (`<owner_id>:bonus_dice`).
     """
     from apps.game.engine.state import load_game_state, save_game_state
 
+    selected = set(use_options or ())
     state = load_game_state(game)
     actor = state.investigators.get(int(actor_id))
     if actor is None:
@@ -261,11 +270,8 @@ def investigator_check_bonus(
     for owner_id, owner in state.investigators.items():
         if owner.location_id != actor.location_id:
             continue
-        run = apply_investigator_passive(
-            game, int(owner_id),
-            ctx=effects.EffectContext(
-                player_id=int(owner_id), location=owner.location_id))
-        for entry in _iter_passive_logs(run.log):
+        oid = int(owner_id)
+        for entry in investigator_passive_entries(game, oid):
             if entry.op != "bonus_dice":
                 continue
             if entry.skill and entry.skill != skill:
@@ -273,7 +279,10 @@ def investigator_check_bonus(
             if entry.scope == "combat" and not combat:
                 continue
             if getattr(entry, "once_per_round", False):
-                key = f"{int(owner_id)}:bonus_dice"
+                oid_key = f"passive:{oid}:bonus_dice"
+                if oid_key not in selected:
+                    continue
+                key = f"{oid}:bonus_dice"
                 if key in used or key in once_keys:
                     continue
                 once_keys.append(key)

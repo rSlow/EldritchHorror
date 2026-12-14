@@ -405,6 +405,11 @@ class InvestigatorState(BaseModel):
     max_sanity: int = 0
     skills: dict[str, int] = Field(default_factory=dict)
     skill_modifiers: dict[str, int] = Field(default_factory=dict)
+    # Жетоны улучшений навыков: навык -> список значений жетонов (1 или 2).
+    # `skill_modifiers` остаётся суммарным модификатором (сеть с ухудшениями
+    # и временными модификаторами); для «+2»-жетона важен сам факт жетона:
+    # Лола тратит жетоны целиком (см. effects.reallocate_improvements).
+    improvement_tokens: dict[str, list[int]] = Field(default_factory=dict)
     inventory: Inventory = Field(default_factory=Inventory)
     defeated: bool = False
     delayed: bool = False
@@ -616,6 +621,55 @@ PendingResume = Annotated[
 ]
 
 
+class PendingOption(BaseModel):
+    """Опция «можете», предлагаемая игроку (pre-flight `pending kind="confirm"`).
+
+    `id` — стабильный ключ (например, `passive:<owner_id>:bonus_dice`);
+    `owner_id` — чей это выбор; `kind` — тип опции (`check_bonus`,
+    `clue_to_sanity`, …); `label`/`description` — для UI; `data` — данные
+    для применения (например, сколько кубиков и на какой навык).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    owner_id: int
+    kind: str = ""
+    label: str = ""
+    description: str = ""
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class PendingIntent(BaseModel):
+    """Намерение игрока, отложенное до ответов на pre-flight «можете».
+
+    Действие/бой/контакт сначала спрашивает игроков о необязательных
+    опциях (`PendingOption`), сохраняя намерение здесь. Когда все
+    confirm-pending разрешены (`pending_ids` пуст), сервис выполняет
+    намерение с выбранными `selected` (id опций).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    kind: Literal["action", "fight", "encounter"]
+    actor_id: int
+    # kind="action"
+    action: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+    # kind="fight"
+    token_id: int | None = None
+    # Сохранённый боевой pending (засада): переносится в намерение, чтобы
+    # confirm-pending стал головой очереди.
+    combat_pending: dict[str, Any] | None = None
+    # kind="encounter"
+    encounter_kind: str | None = None
+    zone: str | None = None
+    choice: dict[str, Any] = Field(default_factory=dict)
+    # Собранные ответы
+    selected: list[str] = Field(default_factory=list)
+    pending_ids: list[str] = Field(default_factory=list)
+
+
 class PendingChoice(BaseModel):
     """Ожидающий выбор игрока (`state["pending_choices"][0]`).
 
@@ -642,7 +696,9 @@ class PendingChoice(BaseModel):
       `$choice.player_id`), `prompt`.
     - `kind="monster"` — выбор монстра на поле: `options` (token_id
       строками), `steps` (что применить с `$choice.monster_token_id`),
-      `prompt`.
+      `prompt`;
+    - `kind="confirm"` — pre-flight выбор опций «можете»: `choices`
+      (`PendingOption`), ответ `/reaction` с `choice={"selected": [...]}`.
 
     `resume` — данные продолжения после ответа:
     - бой: `{"stage": "horror"|"damage", "token_id": ..., "loss": ...}`;
@@ -657,7 +713,7 @@ class PendingChoice(BaseModel):
     id: str
     kind: Literal[
         "reaction", "optional", "grant", "combat", "location", "skill",
-        "player", "monster",
+        "player", "monster", "confirm",
     ] = "reaction"
     player_id: int
     card_id: int | None = None
@@ -677,6 +733,18 @@ class PendingChoice(BaseModel):
     location: str | None = None
     # kind="optional": что применить при ОТКАЗЕ («в противном случае»)
     else_steps: list[dict[str, Any]] = Field(default_factory=list)
+    # kind="optional": пассивка «раз в раунд» (<op>), которую нужно
+    # отметить использованной ТОЛЬКО при согласии игрока (Жаклин/Дженни:
+    # «раз в раунд … можете …»).
+    passive_op: str | None = None
+    # kind="optional": карта, оборот которой игрок может посмотреть,
+    # принимая решение (Жаклин: «посмотреть оборот взятой карты»).
+    reveal_card_id: int | None = None
+    # kind="confirm": предложенные опции «можете» (id в `options` тоже).
+    choices: list[PendingOption] = Field(default_factory=list)
+    # Выбранные pre-flight опции (для kind="optional": что разрешено в
+    # отложенных шагах/оплате — например, замена улики рассудком).
+    use_options: list[str] = Field(default_factory=list)
     # Послебоевые шаги засады: применяются по итогу боевого контакта
     # («если победили» / «в противном случае»). Ссылки `$ctx.*` в них
     # разрешаются при применении (контекст боя: player_id, location,
@@ -776,6 +844,9 @@ class GameState(BaseModel):
     # Использованные «раз в раунд» пассивки: ключи "player_id:op"
     # (сбрасываются в phases._reset_round_flags).
     passive_uses: list[str] = Field(default_factory=list)
+    # Отложенное намерение игрока (действие/бой/контакт), ожидающее
+    # ответов на pre-flight «можете» (см. engine/options.py).
+    pending_intent: PendingIntent | None = None
 
     # Колоды
     # mythos_deck — ссылки на карты в порядке колоды (этапы I → II → III)

@@ -385,6 +385,7 @@ def do_rest(
     *,
     enter_dreamlands: bool = False,
     spend_clue: bool = False,
+    use_options: list[str] | None = None,
     rng=None,
 ) -> dict[str, Any]:
     """Отдых: +1 здоровье И +1 рассудок (до максимума).
@@ -412,7 +413,9 @@ def do_rest(
         if spend_clue:
             from apps.game.engine import effects as effects_mod
             try:
-                effects_mod.pay_clues(game, inv, player_id, 1)
+                effects_mod.pay_clues(
+                    game, inv, player_id, 1,
+                    use_options=use_options or [])
             except effects_mod.EffectError:
                 raise ActionError("Нет улики для входа в Мир грёз")
             inv.location_id = dreamlands_id
@@ -420,7 +423,8 @@ def do_rest(
         else:
             from apps.game.engine import effect_hooks
             bonus = effect_hooks.investigator_check_bonus(
-                game, player_id, "Воля")
+                game, player_id, "Воля",
+                use_options=use_options or [])
             check = roll_check(
                 effective_skill(inv, "Воля") + bonus,
                 modifier=-1,
@@ -468,6 +472,7 @@ def do_acquire(
     discard_reserve_id: int | None = None,
     take_loan: bool = False,
     recipients: dict[int, int] | None = None,
+    use_options: list[str] | None = None,
     rng=None,
 ) -> dict[str, Any]:
     """Приобретение активов.
@@ -545,7 +550,7 @@ def do_acquire(
 
     # Проверка Общения (+ бонусы пассивок сыщиков в локации)
     bonus = effect_hooks.investigator_check_bonus(
-        game, player_id, "Общение")
+        game, player_id, "Общение", use_options=use_options or [])
     check = roll_check(
         effective_skill(inv, "Общение") + bonus, skill="Общение", rng=rng)
     money = check.successes
@@ -993,6 +998,7 @@ def do_special(
     card_id: int | None = None,
     monster_token_id: int | None = None,
     choice: Choice | None = None,
+    use_options: list[str] | None = None,
     rng=None,
     **payload,
 ) -> dict[str, Any]:
@@ -1055,6 +1061,7 @@ def do_special(
             location=inv.location_id,
             monster_token_id=monster_token_id,
             choice=choice,
+            use_options=list(use_options or []),
             rng=rng,
         )
         loss_guard = reactions.make_loss_guard(game)
@@ -1102,6 +1109,7 @@ def do_special(
         location=inv.location_id,
         monster_token_id=monster_token_id,
         choice=choice,
+        use_options=list(use_options or []),
         rng=rng,
     )
 
@@ -1203,6 +1211,7 @@ def perform_action(
     action: str,
     payload: ActionPayload,
     *,
+    use_options: list[str] | None = None,
     rng=None,
 ) -> dict[str, Any]:
     """Выполняет действие по типу и регистрирует его в фазе.
@@ -1241,7 +1250,9 @@ def perform_action(
                 int(inv.skill_modifiers.get(temp_skill, 0)) + temp_mod)
             save_investigator(game, player_id, inv)
     try:
-        return _dispatch_action(game, player_id, action, payload, rng)
+        return _dispatch_action(
+            game, player_id, action, payload, rng,
+            use_options=use_options)
     finally:
         if temp_skill:
             from apps.game.engine.state import get_investigator, save_investigator
@@ -1258,6 +1269,8 @@ def _dispatch_action(
     action: str,
     payload: ActionPayload,
     rng=None,
+    *,
+    use_options: list[str] | None = None,
 ) -> dict[str, Any]:
     """Диспетчер payload действия → соответствующая do_*-функция."""
     if isinstance(payload, RestPayload):
@@ -1265,6 +1278,7 @@ def _dispatch_action(
             game, player_id,
             enter_dreamlands=payload.enter_dreamlands,
             spend_clue=payload.spend_clue,
+            use_options=use_options,
             rng=rng,
         )
     if isinstance(payload, AcquirePayload):
@@ -1274,6 +1288,7 @@ def _dispatch_action(
             discard_reserve_id=payload.discard_reserve_id,
             take_loan=payload.take_loan,
             recipients=payload.recipients,
+            use_options=use_options,
             rng=rng,
         )
     if isinstance(payload, TradePayload):
@@ -1295,6 +1310,7 @@ def _dispatch_action(
             card_id=payload.card_id,
             monster_token_id=payload.monster_token_id,
             choice=payload.choice,
+            use_options=use_options,
             rng=rng,
         )
     if isinstance(payload, LocalPayload):

@@ -53,6 +53,7 @@ from apps.game.engine.state_models import (
     CombatResume,
     OptionalCost,
     PendingChoice,
+    PendingOption,
     PendingResume,
 )
 from apps.game.engine.triggers import EffectTrigger
@@ -250,6 +251,9 @@ def build_optional_pending(
     resume: PendingResume | dict[str, Any] | None = None,
     location: str | None = None,
     monster_token_id: int | None = None,
+    passive_op: str | None = None,
+    reveal_card_id: int | None = None,
+    use_options: list[str] | None = None,
     replace_id: str | None = None,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="optional") для шага «можете …».
@@ -259,6 +263,9 @@ def build_optional_pending(
     («В противном случае …»). `location` — локация события: отложенные
     шаги могут её использовать (`take_clue` и т.п.). `monster_token_id` —
     монстр события (для продолжения боя после ответа).
+    `passive_op` — пассивка «раз в раунд», отмечаемая использованной
+    только при согласии; `reveal_card_id` — карта, оборот которой можно
+    посмотреть (Жаклин).
     """
     pending = PendingChoice(
         id=uuid.uuid4().hex,
@@ -271,9 +278,46 @@ def build_optional_pending(
         resume=resume or None,
         location=location,
         monster_token_id=monster_token_id,
+        passive_op=passive_op,
+        reveal_card_id=reveal_card_id,
+        use_options=list(use_options or []),
     )
     _store_pending(game, pending, replace_id=replace_id)
     return pending
+
+
+def build_confirm_pending(
+    game: Game,
+    *,
+    player_id: int,
+    choices: list[PendingOption],
+    prompt: str = "",
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="confirm") — pre-flight выбор опций «можете».
+
+    `choices` — доступные опции владельца (`PendingOption`); ответ —
+    `/reaction` с `choice={"selected": [id, ...]}`. Используется
+    `engine/options.py` для отложенного намерения игрока.
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="confirm",
+        player_id=player_id,
+        options=[choice.id for choice in choices],
+        choices=list(choices),
+        prompt=prompt,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
+def has_pending_passive(game: Game, player_id: int, op: str) -> bool:
+    """Есть ли в очереди выбор-пассивка этого сыщика с данным `op`."""
+    for item in get_pending_queue(game):
+        if (item.passive_op == op
+                and int(item.player_id) == int(player_id)):
+            return True
+    return False
 
 
 def build_combat_pending(
@@ -593,6 +637,8 @@ def resolve(
     if kind == "optional":
         return _resolve_optional(
             game, pending, apply, rng=rng, choice=choice)
+    if kind == "confirm":
+        return _resolve_confirm(game, pending, apply, choice=choice)
     if kind == "grant":
         return _resolve_grant(game, pending, apply, rng=rng)
     if kind == "combat":
@@ -658,7 +704,7 @@ def _resolve_optional(
     chosen = Choice.model_validate(choice or {})
     ctx = effects.EffectContext(
         player_id=player_id, location=pending.location,
-        choice=chosen, rng=rng)
+        choice=chosen, use_options=list(pending.use_options), rng=rng)
 
     # Ответ получен — снимаем ДО шагов (шаги могут поставить новый pending:
     # например, ambush в ветке «иначе»).
@@ -671,13 +717,22 @@ def _resolve_optional(
         inv = get_investigator(game, player_id)
         if inv is None:
             raise ReactionError("Сыщик не найден")
+        # Пассивка «раз в раунд» отмечается использованной только при
+        # согласии игрока (Жаклин/Дженни).
+        if pending.passive_op:
+            if not effects.mark_passive_use(game, player_id, pending.passive_op):
+                raise ReactionError("Пассивка уже использована в этом раунде")
         # Проверяем и списываем цену
         if cost is not None and cost.clues is not None:
             amount = cost.clues
             try:
-                effects.pay_clues(game, inv, player_id, amount)
+                effects.pay_clues(
+                    game, inv, player_id, amount,
+                    use_options=pending.use_options)
             except effects.EffectError:
-                raise ReactionError("Недостаточно улик для оплаты")
+                raise ReactionError(
+                    "Недостаточно улик для оплаты (замену улики "
+                    "рассудком нужно выбрать в pre-flight опциях)")
         if cost is not None and cost.focus is not None:
             amount = cost.focus
             if inv.inventory.focus_count() < amount:
@@ -732,6 +787,38 @@ def _resolve_optional(
         remaining=remaining,
         log=log,
     )
+
+
+def _resolve_confirm(
+    game: Game, pending: PendingChoice, apply: bool, *, choice=None
+) -> ReactionResolveResult:
+    """Разрешает pre-flight выбор опций (kind="confirm").
+
+    Ответ — `choice={"selected": [id, ...]}` (подмножество `pending.options`);
+    при `apply=False` выбор пустой. Отмечает выбор в `GameState.pending_intent`
+    (`engine/options.record_selected`); выполнение самого намерения — в
+    сервисе (`services.resolve_reaction`), когда все confirm разрешены.
+    """
+    from apps.game.engine import options
+
+    chosen = Choice.model_validate(choice or {})
+    raw = getattr(chosen, "selected", None)
+    if raw is None:
+        raw = getattr(chosen, "options", None)
+    if raw is None or not apply:
+        selected: list[str] = []
+    elif isinstance(raw, (list, tuple)):
+        selected = [str(item) for item in raw]
+    else:
+        raise ReactionError("selected должен быть списком id опций")
+    allowed = set(pending.options)
+    for oid in selected:
+        if oid not in allowed:
+            raise ReactionError(f"Недопустимая опция: {oid}")
+    # Снимаем ожидание ДО записи выбора (оно уже не нужно).
+    clear_pending(game, pending.id)
+    options.record_selected(game, pending.id, selected)
+    return ReactionResolveResult(pending=pending, applied=True, log=[])
 
 
 def _resolve_location(

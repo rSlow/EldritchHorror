@@ -586,6 +586,140 @@ def _player_of(game: Game, user) -> Player:
     return player
 
 
+def _actor_user(game: Game, actor_id: int):
+    """User сыщика-исполнителя (для логов отложенных намерений)."""
+    player = Player.objects.select_related("user").filter(id=actor_id).first()
+    return player.user if player is not None else None
+
+
+def _execute_action(
+    game: Game,
+    actor_id: int,
+    action: str,
+    payload: ActionPayload,
+    *,
+    use_options: list[str] | None = None,
+    actor_user=None,
+) -> dict[str, Any]:
+    """Непосредственное выполнение действия (после pre-flight выбора)."""
+    from apps.game.engine import actions as actions_mod
+    from apps.game.engine.phases import PhaseError
+
+    try:
+        result = actions_mod.perform_action(
+            game, actor_id, action, payload,
+            use_options=use_options or [])
+    except (actions_mod.ActionError, PhaseError) as e:
+        raise LobbyError(str(e))
+    game.save(update_fields=["state", "current_phase", "current_round"])
+    actor_user = actor_user or _actor_user(game, actor_id)
+    name = actor_user.name if actor_user is not None else f"Игрок {actor_id}"
+    log(game, f"{name}: действие {action}")
+    data = result.model_dump(by_alias=True)
+    broadcast_game_update(game, {"action": "action_performed", "result": data})
+    return data
+
+
+def _execute_fight(
+    game: Game,
+    actor_id: int,
+    token_id: int,
+    combat_pending,
+    *,
+    use_options: list[str] | None = None,
+    actor_user=None,
+) -> dict[str, Any]:
+    """Непосредственный бой (после pre-flight выбора опций)."""
+    from apps.game.engine import combat, reactions
+
+    try:
+        result = combat.fight_monster(
+            game, actor_id, token_id, use_options=use_options or [])
+    except combat.CombatError as e:
+        raise LobbyError(str(e))
+    # Снимаем ТОЛЬКО тот бой, который ждали. Если бой приостановлен на
+    # реакцию/выбор способности, боевой pending уже заменён паузой —
+    # его не трогаем, а послебоевые шаги засады переехали в неё (см. combat).
+    aftermath = None
+    if combat_pending is not None and result.pending_reaction is None:
+        aftermath = combat.apply_combat_aftermath(
+            game, combat_pending,
+            monster_defeated=bool(result.monster_defeated))
+        reactions.remove_pending(game, combat_pending.id)
+    game.save(update_fields=["state"])
+    actor_user = actor_user or _actor_user(game, actor_id)
+    name = actor_user.name if actor_user is not None else f"Игрок {actor_id}"
+    log(game, f"{name}: бой с монстром {result.monster}")
+    data = result.model_dump(by_alias=True)
+    if aftermath is not None:
+        data["aftermath"] = aftermath.model_dump(by_alias=True)
+    broadcast_game_update(game, {"action": "combat", "result": data})
+    return data
+
+
+def _execute_encounter(
+    game: Game,
+    actor_id: int,
+    kind: str,
+    *,
+    zone: str | None = None,
+    choice=None,
+    use_options: list[str] | None = None,
+    actor_user=None,
+) -> dict[str, Any]:
+    """Непосредственный розыгрыш контакта (после pre-flight выбора)."""
+    from apps.game.engine import encounters
+
+    try:
+        result = encounters.resolve_encounter(
+            game, actor_id, kind, zone=zone, choice=choice,
+            use_options=use_options or [])
+    except encounters.EncounterError as e:
+        raise LobbyError(str(e))
+    game.save(update_fields=["state"])
+    actor_user = actor_user or _actor_user(game, actor_id)
+    name = actor_user.name if actor_user is not None else f"Игрок {actor_id}"
+    log(game, f"{name}: контакт «{result.card.name}»")
+    data = result.model_dump(by_alias=True)
+    broadcast_game_update(game, {"action": "encounter_resolved", "result": data})
+    return data
+
+
+def _execute_intent(game: Game, user, intent) -> dict[str, Any]:
+    """Выполняет отложенное намерение (action/fight/encounter) после ответов."""
+    from apps.game.engine.actions import ACTION_PAYLOADS
+    from apps.game.engine.state_models import Choice, PendingChoice
+
+    if intent.kind == "action":
+        action = intent.action or ""
+        payload_cls = ACTION_PAYLOADS.get(action)
+        if payload_cls is None:
+            raise LobbyError(f"Неизвестное отложенное действие: {action}")
+        payload = payload_cls.model_validate(intent.payload or {})
+        return _execute_action(
+            game, intent.actor_id, action, payload,
+            use_options=list(intent.selected),
+            actor_user=_actor_user(game, intent.actor_id))
+    if intent.kind == "fight":
+        combat_pending = None
+        if intent.combat_pending:
+            combat_pending = PendingChoice.model_validate(intent.combat_pending)
+        return _execute_fight(
+            game, intent.actor_id, int(intent.token_id or 0), combat_pending,
+            use_options=list(intent.selected),
+            actor_user=_actor_user(game, intent.actor_id))
+    if intent.kind == "encounter":
+        choice = None
+        if intent.choice:
+            choice = Choice.model_validate(intent.choice)
+        return _execute_encounter(
+            game, intent.actor_id, intent.encounter_kind or "",
+            zone=intent.zone, choice=choice,
+            use_options=list(intent.selected),
+            actor_user=_actor_user(game, intent.actor_id))
+    raise LobbyError("Неизвестное отложенное намерение")
+
+
 @transaction.atomic
 def perform_action(
     user, game: Game, action: str, payload: ActionPayload
@@ -595,20 +729,33 @@ def perform_action(
     payload — типизированная модель действия (валидируется Django Ninja
     на границе API); сервис только пробрасывает её в движок.
     """
-    from apps.game.engine import actions as actions_mod
+    from apps.game.engine import phases
     from apps.game.engine.phases import PhaseError
 
     _require_in_progress(game)
     player = _player_of(game, user)
+    from apps.game.engine import reactions
+
+    if reactions.get_pending(game) is not None:
+        raise LobbyError("Сначала разрешите ожидающий выбор")
     try:
-        result = actions_mod.perform_action(game, player.id, action, payload)
-    except (actions_mod.ActionError, PhaseError) as e:
+        phases.validate_action(game, player.id, action)
+    except PhaseError as e:
         raise LobbyError(str(e))
-    game.save(update_fields=["state", "current_phase", "current_round"])
-    log(game, f"{user.name}: действие {action}")
-    data = result.model_dump(by_alias=True)
-    broadcast_game_update(game, {"action": "action_performed", "result": data})
-    return data
+    from apps.game.engine import options
+    from apps.game.engine.state_models import PendingIntent
+
+    intent = PendingIntent(
+        kind="action", actor_id=player.id, action=action,
+        payload=payload.model_dump())
+    if options.begin_intent(game, intent):
+        game.save(update_fields=["state"])
+        data = options.pending_response(game)
+        broadcast_game_update(
+            game, {"action": "choices_requested", "result": data})
+        return data
+    return _execute_action(
+        game, player.id, action, payload, use_options=[], actor_user=user)
 
 
 def local_move(user, game: Game, to_location: str) -> dict[str, Any]:
@@ -654,8 +801,9 @@ def pass_turn(user, game: Game) -> dict[str, Any]:
 
 @transaction.atomic
 def fight(user, game: Game, token_id: int) -> dict[str, Any]:
-    """Бой сыщика с монстром."""
-    from apps.game.engine import combat, reactions
+    """Бой сыщика с монстром (с pre-flight опциями «можете»)."""
+    from apps.game.engine import options, reactions
+    from apps.game.engine.state_models import PendingIntent
 
     _require_in_progress(game)
     player = _player_of(game, user)
@@ -669,27 +817,24 @@ def fight(user, game: Game, token_id: int) -> dict[str, Any]:
         if pending.monster_token_id != token_id:
             raise LobbyError("Сейчас нужно сразиться с другим монстром")
         combat_pending = pending
-    try:
-        result = combat.fight_monster(game, player.id, token_id)
-    except combat.CombatError as e:
-        raise LobbyError(str(e))
-    # Снимаем ТОЛЬКО тот бой, который ждали. Если бой приостановлен на
-    # реакцию/выбор способности, боевой pending уже заменён паузой —
-    # его не трогаем, а послебоевые шаги засады переехали в неё (см. combat).
-    aftermath = None
-    if combat_pending is not None and result.pending_reaction is None:
-        # Контакт завершён: «если победили / в противном случае»
-        aftermath = combat.apply_combat_aftermath(
-            game, combat_pending,
-            monster_defeated=bool(result.monster_defeated))
-        reactions.remove_pending(game, combat_pending.id)
-    game.save(update_fields=["state"])
-    log(game, f"{user.name}: бой с монстром {result.monster}")
-    data = result.model_dump(by_alias=True)
-    if aftermath is not None:
-        data["aftermath"] = aftermath.model_dump(by_alias=True)
-    broadcast_game_update(game, {"action": "combat", "result": data})
-    return data
+    intent = PendingIntent(
+        kind="fight", actor_id=player.id, token_id=token_id,
+        combat_pending=(
+            combat_pending.model_dump() if combat_pending is not None else None
+        ),
+    )
+    if options.begin_intent(game, intent):
+        # Боевой pending переносится в намерение: confirm становится головой.
+        if combat_pending is not None:
+            reactions.remove_pending(game, combat_pending.id)
+        game.save(update_fields=["state"])
+        data = options.pending_response(game)
+        broadcast_game_update(
+            game, {"action": "choices_requested", "result": data})
+        return data
+    return _execute_fight(
+        game, player.id, token_id, combat_pending,
+        use_options=[], actor_user=user)
 
 
 @transaction.atomic
@@ -701,13 +846,9 @@ def resolve_encounter(
     zone: str | None = None,
     choice: Choice | None = None,
 ) -> dict[str, Any]:
-    """Разыгрывает контакт в фазе контактов от имени игрока.
-
-    Проверяет, что сейчас фаза контактов и ход игрока, что контакт
-    доступен в его локации, вытягивает карту и применяет эффект
-    on_encounter. Сохраняет state и рассылает обновление.
-    """
-    from apps.game.engine import encounters, phases
+    """Разыгрывает контакт в фазе контактов (с pre-flight опциями «можете»)."""
+    from apps.game.engine import encounters, options, phases
+    from apps.game.engine.state_models import PendingIntent
 
     _require_in_progress(game)
     player = _player_of(game, user)
@@ -717,19 +858,26 @@ def resolve_encounter(
         raise LobbyError("Сейчас не фаза контактов")
     if turn.active_player_id != player.id:
         raise LobbyError("Сейчас не ваш ход")
+    from apps.game.engine import reactions
 
-    try:
-        result = encounters.resolve_encounter(
-            game, player.id, kind, zone=zone, choice=choice
-        )
-    except encounters.EncounterError as e:
-        raise LobbyError(str(e))
+    if reactions.get_pending(game) is not None:
+        raise LobbyError("Сначала разрешите ожидающий выбор")
+    if not encounters.is_encounter_available(game, player.id, kind):
+        raise LobbyError(f"Контакт «{kind}» недоступен в этой локации")
 
-    game.save(update_fields=["state"])
-    log(game, f"{user.name}: контакт «{result.card.name}»")
-    data = result.model_dump(by_alias=True)
-    broadcast_game_update(game, {"action": "encounter_resolved", "result": data})
-    return data
+    intent = PendingIntent(
+        kind="encounter", actor_id=player.id, encounter_kind=kind,
+        zone=zone,
+        choice=choice.model_dump() if choice is not None else {})
+    if options.begin_intent(game, intent):
+        game.save(update_fields=["state"])
+        data = options.pending_response(game)
+        broadcast_game_update(
+            game, {"action": "choices_requested", "result": data})
+        return data
+    return _execute_encounter(
+        game, player.id, kind, zone=zone, choice=choice,
+        use_options=[], actor_user=user)
 
 
 @transaction.atomic
@@ -789,6 +937,7 @@ def resolve_reaction(
 
     resume_result = None
     aftermath = None
+    intent_result = None
     pending = res.pending
     resume = pending.resume
     from apps.game.engine.state_models import EffectLossResume
@@ -816,11 +965,18 @@ def resolve_reaction(
         else:
             reactions.adopt_combat_pending(game, pending, new_pending.id)
 
+    if pending.kind == "confirm":
+        from apps.game.engine import options as options_mod
+
+        intent = options_mod.take_ready_intent(game)
+        if intent is not None:
+            intent_result = _execute_intent(game, user, intent)
     game.save(update_fields=["state"])
     kind = pending.kind
     label = {"reaction": "реакция", "optional": "необязательный шаг",
              "grant": "передача действия", "location": "выбор локации",
-             "skill": "выбор навыка", "player": "выбор сыщика"}.get(
+             "skill": "выбор навыка", "player": "выбор сыщика",
+             "monster": "выбор монстра", "confirm": "выбор опций"}.get(
                  kind, "выбор")
     log(game, f"{user.name}: {label} {'применён' if apply else 'отклонён'}")
     # API/WebSocket получают JSON — модели конвертируем в dict.
@@ -834,6 +990,7 @@ def resolve_reaction(
             aftermath.model_dump(by_alias=True)
             if aftermath is not None else None
         ),
+        "intent_result": intent_result,
     }
     broadcast_game_update(game, {
         "action": "reaction_resolved",
