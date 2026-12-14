@@ -6,7 +6,7 @@ import random
 
 from django.test import TestCase
 
-from apps.game.engine import mythos, reactions
+from apps.game.engine import effects, mythos, reactions
 from apps.game.engine.results import (
     DoomResult,
     GateResult,
@@ -772,3 +772,250 @@ class OnSpawnMarkupTests(MythosTestBase):
         inv = self.state()["investigators"][str(self.player.id)]
         names = [c["name"] for c in inv["inventory"]["conditions"]]
         self.assertIn("Проклятие", names)
+
+
+class MythosTextMarkupTests(MythosTestBase):
+    """Разметка текстов карт Мифа (`on_mythos`) из data/effects/core.json.
+
+    Проверяются core-карты: 3002, 3005, 3008, 3012, 3015, 3019, 3029, 3039.
+    В контексте текста `player_id` — ведущий сыщик.
+    """
+
+    EXT_IDS = (3002, 3005, 3008, 3012, 3015, 3019, 3029, 3039)
+    _seq = 0
+
+    def setUp(self):
+        super().setUp()
+        self.game.lead_investigator = self.player
+        self.state()["world"]["space-8"] = {"type": "sea", "decks": []}
+        self.game.save(update_fields=["lead_investigator", "state"])
+
+    def _load_effect(self, ext_id: int):
+        import io as _io
+        import json as _json
+        data = _json.load(
+            _io.open("data/effects/core.json", encoding="utf-8"))
+        return data[str(ext_id)]
+
+    def _inv_of(self, player_id: int) -> dict:
+        return self.state()["investigators"][str(player_id)]
+
+    def _add_investigator(self, location: str = "arkham") -> Player:
+        type(self)._seq += 1
+        user = User.objects.create_user(
+            email=f"mt{type(self)._seq}@test.ru", password="x")
+        player = Player.objects.create(
+            game=self.game, user=user, seat_order=type(self)._seq)
+        self.state()["investigators"][str(player.id)] = self._inv(location)
+        self.game.save(update_fields=["state"])
+        return player
+
+    def _add_condition(self, player_id: int, name: str) -> None:
+        inv = self._inv_of(player_id)
+        card = self.cond_cards[name]
+        inv["inventory"]["conditions"].append(
+            {"card_id": card.id, "name": name, "side": 0})
+        self.game.save(update_fields=["state"])
+
+    def _text_card(self, ext_id: int, name: str) -> Card:
+        card = Card.objects.create(
+            external_id=ext_id, name=name, card_type="Карта Мифа",
+            data={"meta": {"Признак": "Событие"},
+                  "sides": [{"body_text": "текст"}], "symbols": []},
+            effect=self._load_effect(ext_id),
+        )
+        self.state()["mythos_deck"].append(
+            {"card_id": card.id, "name": name})
+        self.game.save(update_fields=["state"])
+        return card
+
+    def _resolve(self, ext_id: int, name: str, rng=None):
+        self._text_card(ext_id, name)
+        return mythos.resolve_mythos(self.game, rng=rng or random.Random(1))
+
+    def test_markup_valid(self):
+        for ext_id in self.EXT_IDS:
+            self.assertEqual(
+                effects.validate_effect(self._load_effect(ext_id)), [],
+                ext_id)
+
+    # --- 3002 «Пора отчаяния» ---
+
+    def test_3002_lose_without_blessing(self):
+        res = self._resolve(3002, "Пора отчаяния")
+        self.assertEqual(res.effect_errors, [])
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["health"], 3)
+        self.assertEqual(inv["sanity"], 3)
+        self.assertIsNone(reactions.get_pending(self.game))
+
+    def test_3002_optional_discard_blessing(self):
+        self._add_condition(self.player.id, "Благословение")
+        self._resolve(3002, "Пора отчаяния")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.player_id, self.player.id)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True)
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["health"], 5)
+        self.assertEqual(inv["sanity"], 5)
+        self.assertEqual(
+            [c["name"] for c in inv["inventory"]["conditions"]], [])
+
+    def test_3002_decline_loses_health_and_sanity(self):
+        self._add_condition(self.player.id, "Благословение")
+        self._resolve(3002, "Пора отчаяния")
+        pending = reactions.get_pending(self.game)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=False)
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["health"], 3)
+        self.assertEqual(inv["sanity"], 3)
+        self.assertEqual(
+            [c["name"] for c in inv["inventory"]["conditions"]],
+            ["Благословение"])
+
+    # --- 3005 «Бермудский треугольник» ---
+
+    def test_3005_low_roll_moves_and_delays(self):
+        rng = random.Random()
+        rng.randint = lambda a, b: 1
+        self._resolve(3005, "Бермудский треугольник", rng=rng)
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["location_id"], "space-8")
+        self.assertTrue(inv["delayed"])
+
+    def test_3005_high_roll_keeps_place(self):
+        rng = random.Random()
+        rng.randint = lambda a, b: 4
+        self._resolve(3005, "Бермудский треугольник", rng=rng)
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["location_id"], "arkham")
+        self.assertFalse(inv["delayed"])
+
+    # --- 3008 «Отчаянные времена» ---
+
+    def test_3008_optional_dark_pact(self):
+        self._resolve(3008, "Отчаянные времена")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.player_id, self.player.id)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True)
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(
+            [c["name"] for c in inv["inventory"]["conditions"]],
+            ["Тёмная сделка"])
+        self.assertEqual(self.state()["doom"], 15)
+
+    def test_3008_decline_raises_doom(self):
+        self._resolve(3008, "Отчаянные времена")
+        pending = reactions.get_pending(self.game)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=False)
+        self.assertEqual(self.state()["doom"], 17)
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["inventory"]["conditions"], [])
+
+    # --- 3012 «Сплотить людей» ---
+
+    def test_3012_lead_gets_random_ally(self):
+        ally = Card.objects.create(
+            external_id=96301, name="Помощник", card_type="Актив",
+            subtype="Союзник — Персонаж", cost=1, data={"meta": {}},
+            effect={})
+        weapon = Card.objects.create(
+            external_id=96302, name="Револьвер", card_type="Актив",
+            subtype="Вещь — Оружие", cost=1, data={"meta": {}}, effect={})
+        self.state()["asset_deck"] = {
+            "cards": [ally.id, weapon.id], "discard": []}
+        self.game.save(update_fields=["state"])
+        res = self._resolve(3012, "Сплотить людей")
+        self.assertEqual(res.effect_errors, [])
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(
+            [a["name"] for a in inv["inventory"]["assets"]], ["Помощник"])
+
+    # --- 3015 «Навязчивые кошмары» ---
+
+    def _add_madness_card(self) -> None:
+        card = Card.objects.create(
+            external_id=96310, name="Галлюцинации", card_type="Состояние",
+            subtype="Безумие", data={"meta": {"code": "hallucinations"}})
+        deck = self.state()["condition_deck"]
+        deck["cards"].append(card.id)
+        self.game.save(update_fields=["state"])
+
+    def test_3015_without_clues_loses_sanity_and_madness(self):
+        self._add_madness_card()
+        inv = self._inv_of(self.player.id)
+        inv["inventory"]["clues"] = []
+        self.game.save(update_fields=["state"])
+        self._resolve(3015, "Навязчивые кошмары")
+        self.assertIsNone(reactions.get_pending(self.game))
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["sanity"], 3)
+        self.assertEqual(
+            [c["name"] for c in inv["inventory"]["conditions"]],
+            ["Галлюцинации"])
+
+    def test_3015_can_spend_clue(self):
+        self._add_madness_card()
+        inv = self._inv_of(self.player.id)
+        inv["inventory"]["clues"] = [{"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        self._resolve(3015, "Навязчивые кошмары")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True)
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["inventory"]["clues"], [])
+        self.assertEqual(inv["sanity"], 5)
+        self.assertEqual(inv["inventory"]["conditions"], [])
+
+    # --- 3019 «Аномальная жара» ---
+
+    def test_3019_delay_instead_of_health_loss(self):
+        self._resolve(3019, "Аномальная жара")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True)
+        inv = self._inv_of(self.player.id)
+        self.assertTrue(inv["delayed"])
+        self.assertEqual(inv["health"], 5)
+
+    def test_3019_decline_loses_health(self):
+        self._resolve(3019, "Аномальная жара")
+        pending = reactions.get_pending(self.game)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=False)
+        inv = self._inv_of(self.player.id)
+        self.assertFalse(inv["delayed"])
+        self.assertEqual(inv["health"], 2)
+
+    def test_3019_each_investigator_gets_choice(self):
+        other = self._add_investigator()
+        self._resolve(3019, "Аномальная жара")
+        queue = reactions.get_pending_queue(self.game)
+        self.assertEqual(len(queue), 2)
+        self.assertEqual(
+            {p.player_id for p in queue}, {self.player.id, other.id})
+        self.assertTrue(all(p.kind == "optional" for p in queue))
+
+    # --- 3029 «Банковские услуги» и 3039 «Поддержка церкви» ---
+
+    def test_3029_lead_takes_debt(self):
+        self._resolve(3029, "Банковские услуги")
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(
+            [c["name"] for c in inv["inventory"]["conditions"]], ["Долг"])
+
+    def test_3039_lead_gets_blessing(self):
+        self._resolve(3039, "Поддержка церкви")
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(
+            [c["name"] for c in inv["inventory"]["conditions"]],
+            ["Благословение"])

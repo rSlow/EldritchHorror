@@ -209,9 +209,17 @@ def _parse_tc(section) -> dict[str, Any]:
 
 
 def _parse_sides(soup: BeautifulSoup) -> list[dict[str, Any]]:
-    """Парсит стороны карты (лицо/оборот) с текстом и зонами."""
+    """Парсит стороны карты (лицо/оборот) с текстом и зонами.
+
+    Секция `.plainback` («Общая рубашка колоды …, текста на обороте нет»)
+    — не сторона карты: у односторонних карт (карты Мифа, контакты,
+    обычные активы) оборота нет. Такие секции пропускаем, иначе
+    `is_two_sided_card` (`len(sides) > 1`) считал бы их двусторонними.
+    """
     sides: list[dict[str, Any]] = []
     for section in soup.select("section.tside"):
+        if section.select_one(".plainback"):
+            continue
         side_index = section.get("data-side", "0")
         side: dict[str, Any] = {"side": int(side_index)}
 
@@ -273,10 +281,6 @@ def _parse_sides(soup: BeautifulSoup) -> list[dict[str, Any]]:
                     paragraphs.append(txt)
         if paragraphs:
             side["text"] = paragraphs
-
-        plainback = section.select_one(".plainback")
-        if plainback:
-            side["plainback"] = plainback.get_text(" ", strip=True)
 
         sides.append(side)
     return sides

@@ -677,8 +677,16 @@ def resolve_mythos(
         clues = CluesResult()
 
     # 6) Текст карты (эффект on_mythos) — всегда.
+    # В контексте `player_id` — ведущий сыщик: карты вида «Ведущий сыщик
+    # берёт …» адресуются `target: "self"`, а «Каждый сыщик …» обходят
+    # всех через `for_each_investigator`.
     kind = _card_kind(card)
-    ctx = EffectContext(rng=rng, mythos_kind=kind)
+    lead_id = game.lead_investigator_id
+    ctx = EffectContext(
+        rng=rng,
+        mythos_kind=kind,
+        player_id=int(lead_id) if lead_id else None,
+    )
     res = effect_hooks.apply_card_effect(
         game, card, player_id=0, trigger=EffectTrigger.ON_MYTHOS, side=0, ctx=ctx
     )

@@ -2139,5 +2139,192 @@
         }
       ]
     }
+  },
+  "3002": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "has_condition",
+              "name": "Благословение"
+            },
+            "then": [
+              {
+                "op": "optional",
+                "prompt": "Сбросить «Благословение», чтобы не потерять 2 здоровья и 2 рассудка?",
+                "steps": [
+                  {
+                    "op": "discard_condition",
+                    "target": "self",
+                    "name": "Благословение"
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "lose",
+                    "target": "self",
+                    "health": 2,
+                    "sanity": 2
+                  }
+                ]
+              }
+            ],
+            "else": [
+              {
+                "op": "lose",
+                "target": "self",
+                "health": 2,
+                "sanity": 2
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "3005": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "roll_die",
+            "branches": [
+              {
+                "min": 1,
+                "max": 2,
+                "steps": [
+                  {
+                    "op": "move",
+                    "target": "self",
+                    "to_location": "space-8"
+                  },
+                  {
+                    "op": "delay",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "3008": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "optional",
+        "target": "self",
+        "prompt": "Ведущий сыщик: взять состояние «Тёмная сделка»? Иначе безысходность повысится на 2.",
+        "steps": [
+          {
+            "op": "gain_condition",
+            "target": "self",
+            "code": "dark_pact"
+          }
+        ],
+        "else": [
+          {
+            "op": "modify_doom",
+            "amount": 2
+          }
+        ]
+      }
+    ]
+  },
+  "3012": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "subtype": "Союзник"
+      }
+    ]
+  },
+  "3015": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "optional",
+            "cost": {
+              "clues": 1
+            },
+            "prompt": "Потратить 1 улику, чтобы не потерять 2 рассудка и не взять «Безумие»?",
+            "steps": [],
+            "else": [
+              {
+                "op": "lose",
+                "target": "self",
+                "sanity": 2
+              },
+              {
+                "op": "gain_condition",
+                "target": "self",
+                "subtype": "Безумие"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "3019": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "optional",
+            "prompt": "Стать задержанным, чтобы не потерять 3 здоровья?",
+            "steps": [
+              {
+                "op": "delay",
+                "target": "self"
+              }
+            ],
+            "else": [
+              {
+                "op": "lose",
+                "target": "self",
+                "health": 3
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "3029": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "gain_condition",
+        "target": "self",
+        "code": "debt"
+      }
+    ]
+  },
+  "3039": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "gain_condition",
+        "target": "self",
+        "code": "blessing"
+      }
+    ]
   }
 }
