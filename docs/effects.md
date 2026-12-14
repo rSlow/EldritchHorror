@@ -288,6 +288,7 @@
 | `combat`   | Немедленный бой из эффекта                | через `POST /fight` |
 | `grant`    | Передача действия (Этап 3)                | согласиться/отказаться |
 | `confirm`  | Pre-flight выбор опций «можете» (`engine/options.py`) | `choice={"selected": [id, ...]}` |
+| `gate_token` | Выбор верхнего жетона врат (`op=choose_gate_token`) | `choice={"gate_token": N}` |
 
 Поля модели:
 - `id`, `kind`, `player_id` — обязательные;
@@ -614,13 +615,13 @@ class EffectContext(BaseModel):
 | `move_monster`    | `token_id?`, `to_location`                  | Переместить монстра                 |
 | `move_toward`     | `target_kind`, `player_id?`/`token_id?`, `toward_player_id?`/`toward_token_id?`/`toward_location?`, `distance?` | Двинуть сыщика/монстра на N локаций к цели по кратчайшему пути (BFS) |
 | `nearest_location`| `target_kind`, `from?`, `exclude?`, `store_as?`, `store_player_as?`, `store_ties_as?` | Ближайшая локация: объект (investigator/monster/clue/gate/expedition) или тип (city/wild/sea); BFS по путям, расстояние — число путей; `store_ties_as` — все равноудалённые ближайшие (при равенстве выбирает игрок) |
-| `open_gate`       | `location?`, `symbol?`, `random_location?`  | Открыть врата (с монстром); `random_location` — в случайной локации без врат |
-| `close_gate`      | `location?`                                 | Убрать (сбросить) врата с поля в локации (по умолчанию ctx.location) |
+| `open_gate`       | `location?`, `symbol?`, `random_location?`  | Открыть врата (с монстром). Без локации (в т.ч. `random_location`) тянет верхний жетон стопки врат: локация и знак — с жетона; пустая стопка → сброс в стопку; пусто → +1 doom. Явная локация — берёт совпадающий жетон или открывает без жетона |
+| `close_gate`      | `location?`                                 | Убрать (сбросить) врата с поля в локации (по умолчанию ctx.location); жетон врат возвращается лицом вверх в сброс |
 | `skip_damage`     | —                                           | Способность монстра: пропустить проверку ущерба (combat читает флаг из лога) |
 | `start_combat`    | `token_id?`, `player_id?`                   | Немедленный бой (pending kind=combat) |
 | `ambush`          | `card_external_id?`/`card_id?`, `name?`, `player_id?`, `victory_steps?`, `otherwise_steps?` | Засада: бой сразу; после контакта применяются `victory_steps` («если победили») или `otherwise_steps` («в противном случае»); монстр сбрасывается |
 | `modify_doom`     | `amount`                                    | Сдвинуть безысходность              |
-| `place_clue`      | `location`, `count?`                        | Выложить улику на поле (в конкретную локацию; лицо жетона игнорируется, возможны несколько) |
+| `place_clue`      | `location?`, `count?`, `from_bank?`         | Выложить улику из банка жетонов: без `location` — в локацию с лица жетона; с `location` — в указанную (лицо игнорируется, но помнится в `token_location_id`); `from_bank: false` — не тянуть жетон (шаги после выбора ведущего); пустой банк/сброс → `pending kind="location"` ведущему |
 | `discard_clue`    | `location?`                                 | Сбросить улику с поля               |
 | `take_clue`       | `target`, `location?`                       | Взять улику с поля в локации (в инвентарь сыщика); нет улики — `taken=False` |
 | `move_clue`       | `from?`, `to`                               | Переместить улику с поля (в занятую локацию можно — по справочнику) |
@@ -644,11 +645,33 @@ class EffectContext(BaseModel):
 `$ctx.player_id`, `$ctx.location`, `$ctx.monster_token_id` (контекст
 боя); значения внешнего контекста эффекта не переносятся.
 
-**Случайная локация (`random_location`).** По правилам локацию определяет
-жетон улики из банка (если жетонов нет — выбирает ведущий). Банк жетонов
-улик/врат пока не смоделирован, поэтому `random_location` — упрощение:
-равномерно случайная локация без врат (`mythos._open_random_gate`).
-Точное правило — в `docs/backlog.md`.
+**Случайная локация и жетоны.** В `Game.state`:
+`gate_deck: Deck[GateToken] | None` — стопка жетонов врат (`cards` лицом
+вниз, `cards[0]` — верх; `discard` лицом вверх) и
+`clue_deck: Deck[ClueToken] | None` — банк жетонов улик (та же модель
+`Deck`, что у карт). Данные — `data/tokens.json` (парсер
+`scripts/parse_token_components.py`): 27 жетонов врат (локация + знак +
+дополнение) и 55 улик (по одной на локацию карты мира). `None` — партия
+без модели жетонов (legacy-состояния): тогда `open_gate`/`place_clues`
+работают по упрощённым правилам.
+
+- **Открытие врат** (`open_gate` без локации, `random_location` у
+  `open_gate`): верхний жетон стопки → врата в локацию с его лица, знак —
+  с жетона; пустая стопка → сброс перемешивается в стопку; пусты оба →
+  +1 безысходность. Закрытие врат (`close_gate`) кладёт жетон в сброс.
+- **Случайная локация**: `mythos.random_location(game)` сбрасывает
+  верхний жетон банка улик (лицом вверх в сброс) и возвращает локацию с
+  его лица; банк при исчерпании перемешивается из сброса; если пусты оба —
+  `None` (локацию выбирает ведущий, см. `mythos.lead_location_pending`).
+- **Улики**: `place_clues`/`place_clue` тянут жетон из банка (лицо →
+  локация; явная локация лицо игнорирует, но запоминает в
+  `ClueOnBoard.token_location_id`); `discard_clue` возвращает жетон в
+  сброс, `take_clue` переносит лицо в `ClueItem.location_id`, `gain` улик
+  тянет жетоны из банка, `pay_clues` возвращает потраченные жетоны в
+  сброс. Если для случайной улики жетонов нет — `pending kind="location"`
+  ведущему (`CluesResult.pending_ids`).
+- **Публичный state**: `gate_deck`/`clue_deck` — в `HIDDEN_DECK_KEYS`
+  (`remaining` + открытый `discard`); лицо улик на поле скрыто.
 
 ### Служебные
 
@@ -670,6 +693,7 @@ class EffectContext(BaseModel):
 | `optional`        | `cost?`, `steps`, `else?`, `prompt?`        | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional); цена — улики/собранность/предмет (`item_type`+`subtype`); `else` — «В противном случае» |
 | `choose_location` | `from?`, `adjacent?`, `path_type?`, `any_location?`, `locations?`, `player_id?`, `steps`, `prompt?` | Выбор локации игроком: `pending_choice` (kind=location), шаги с `$choice.location`; `path_type` — соседи только этого типа пути, `any_location` — любая другая локация карты мира |
 | `choose_monster`  | `location?`, `name?`, `gate_location?`, `epic?`, `player_id?`, `steps`, `prompt?` | Выбор монстра игроком: `pending_choice` (kind=monster), шаги с `$choice.monster_token_id`; нет монстров — skipped, один — сразу |
+| `choose_gate_token` | `count?` (по умолчанию 2), `prompt?`, `steps` | Посмотреть верхние жетоны врат и выбрать один: выбранный — наверх стопки, остальные — под низ; при нехватке сброс кладётся под низ; `pending_choice` (kind=gate_token), ответ `choice={"gate_token": N}` |
 | `choose_player`   | `player_id?`, `exclude_self?`, `location_type?`, `steps`, `prompt?` | Выбор сыщика игроком: `pending_choice` (kind=player), шаги с `$choice.player_id`; один вариант — сразу; `location_type` (city/wild/sea) фильтрует варианты |
 | `grant_action`    | `target`, `action?`, `skill?`, `modifier?`  | Выдать сыщику доп. действие (вне очереди, `turn.granted_actions`); `action` ограничивает вид действия; `skill`+`modifier` — временный модификатор навыка на это действие |
 | `modify_cost`     | `amount?`, `min?`                           | Пассивка: изменить цену карт резерва (читает `do_acquire`; Боб: −1, min 1) |
@@ -711,10 +735,13 @@ pre-flight опции (`engine/options.py`, `pending kind="confirm"`,
 ### Предметные колоды и резерв
 
 В `Game.state`: `asset_deck`, `artifact_deck`, `spell_deck`, `unique_deck`,
-`condition_deck`, `monster_deck` и колоды контактов; `asset_reserve`
-(4 карты активов лицом вверх). **`Deck` = неоткрытые + сброс**:
-`{"cards": [...], "discard": [...]}`; `cards[0]` — верх, `cards[-1]` — низ.
-Пустая колода сразу перетасовывается из сброса (`Deck.take_top/…`).
+`condition_deck`, `monster_deck`, колоды контактов, а также `gate_deck` и
+`clue_deck` (жетоны); `asset_reserve` (4 карты активов лицом вверх).
+**`Deck[T]` = неоткрытые + сброс**: `{"cards": [...], "discard": [...]}`;
+`cards[0]` — верх, `cards[-1]` — низ. Пустая колода сразу
+перетасовывается из сброса (`Deck.take_top/…`); у дженерик-`Deck` есть
+`take_at`/`peek_top`/`put_top`/`put_bottom`/`ensure_cards` — для жетонов
+врат/улик и эффектов вроде «посмотреть верхние жетоны».
 
 - **Модели карт-предметов** — отдельные классы от общей базы `CardItem`:
   `AssetItem`, `UniqueItem`, `SpellItem`, `ArtifactItem`, `ConditionItem`
