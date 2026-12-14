@@ -582,6 +582,10 @@ class EffectContext(BaseModel):
 | `discard_self`    | —                                           | Сбросить карту-источник             |
 | `flip_self`       | `apply_back?`                               | Перевернуть карту (лицо/оборот); `apply_back` — сразу применить оборот (откат) |
 | `prevent_loss`    | `amount`                                    | Защита от потери (реакция): уменьшить остаток потери |
+| `bonus_dice`      | `amount?`, `skill?`, `scope?`               | Пассивка: доп. кубики на проверку (любой навык/указанный; `scope`: any/combat) — читает `investigator_check_bonus` |
+| `monster_check_cap` | `horror?`, `damage?`                      | Пассивка: ограничить ужас/ущерб монстра (Диана: ужас до 1) — читает `combat` |
+| `prevent_delay`   | —                                           | Пассивка: сыщика нельзя задержать (Марк) — читает `_op_delay` |
+| `double_improve`  | —                                           | Пассивка: улучшение навыка срабатывает дважды (Лили) — читает `improve_skill` |
 | `roll_die`        | `branches`                                  | Простой бросок d6 (НЕ проверка): ветвление по результату (`min`/`max`; границы могут быть `"half_investigators"` / `"investigators"`) |
 | `optional`        | `cost?`, `steps`, `else?`, `prompt?`        | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional); цена — улики/собранность/предмет (`item_type`+`subtype`); `else` — «В противном случае» |
 | `choose_location` | `from?`, `adjacent?`, `locations?`, `player_id?`, `steps`, `prompt?` | Выбор локации игроком: `pending_choice` (kind=location), шаги с `$choice.location` |
@@ -668,6 +672,7 @@ class EffectContext(BaseModel):
 {"type": "has_item", "item_type": "asset", "card_id": 123}
 {"type": "clues_at_least", "amount": 2}
 {"type": "skill_at_least", "skill": "Общение", "amount": 3}
+{"type": "location_type", "value": "wild"}   // city | wild | sea
 {"type": "in_location", "location": "Аркхэм"}
 {"type": "in_neighbor_location", "location": "Аркхэм"}  // в СОСЕДНЕЙ локации
 {"type": "health_below", "amount": 3}

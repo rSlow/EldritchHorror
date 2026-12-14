@@ -125,6 +125,13 @@ class CluesAtLeastCondition(ConditionBase):
     amount: int
 
 
+class LocationTypeCondition(ConditionBase):
+    """Локация сыщика указанного типа: city/wild/sea (type=location_type)."""
+
+    type: Literal["location_type"] = "location_type"
+    value: Literal["city", "wild", "sea"]
+
+
 class InLocationCondition(ConditionBase):
     """Сыщик в указанной локации (type=in_location)."""
 
@@ -229,6 +236,7 @@ CONDITION_MODELS = (
     HasAnyConditionCondition,
     HasItemCondition,
     CluesAtLeastCondition,
+    LocationTypeCondition,
     InLocationCondition,
     InNeighborLocationCondition,
     HealthBelowCondition,
@@ -732,9 +740,16 @@ class MoveClueStep(StepBase):
 
 
 class ForEachInvestigatorStep(StepBase):
-    """Применить шаги к каждому сыщику (op=for_each_investigator)."""
+    """Применить шаги к каждому сыщику (op=for_each_investigator).
+
+    Фильтры: `same_location` — только в локации `ctx.location` (или
+    локации сыщика `ctx.player_id`); `location_type` — только те, чья
+    локация указанного типа (city/wild/sea).
+    """
 
     op: Literal["for_each_investigator"] = "for_each_investigator"
+    same_location: bool = False
+    location_type: Literal["city", "wild", "sea"] | None = None
     steps: list["Step"] = Field(default_factory=list)
 
 
@@ -756,6 +771,44 @@ class PreventLossStep(StepBase):
 
     op: Literal["prevent_loss"] = "prevent_loss"
     amount: int = 0
+
+
+class BonusDiceStep(StepBase):
+    """Пассивка: дополнительные кубики на проверку (op=bonus_dice).
+
+    `skill` — только для этого навыка (None — любой); `scope` — any или
+    combat (проверки в боевом контакте). Читается хуком
+    `effect_hooks.investigator_check_bonus`.
+    """
+
+    op: Literal["bonus_dice"] = "bonus_dice"
+    amount: int = 1
+    skill: Skill | None = None
+    scope: Literal["any", "combat"] = "any"
+
+
+class MonsterCheckCapStep(StepBase):
+    """Пассивка: ограничить ужас/ущерб монстра (op=monster_check_cap).
+
+    Например, Диана Стэнли: ужас монстров, с которыми она вступает в
+    контакт, снижается до 1.
+    """
+
+    op: Literal["monster_check_cap"] = "monster_check_cap"
+    horror: int | None = None
+    damage: int | None = None
+
+
+class PreventDelayStep(StepBase):
+    """Пассивка: сыщика нельзя задержать (op=prevent_delay, Марк)."""
+
+    op: Literal["prevent_delay"] = "prevent_delay"
+
+
+class DoubleImproveStep(StepBase):
+    """Пассивка: улучшение навыка срабатывает дважды (op=double_improve)."""
+
+    op: Literal["double_improve"] = "double_improve"
 
 
 class RollDieStep(StepBase):
@@ -896,6 +949,10 @@ STEP_MODELS = (
     DiscardSelfStep,
     FlipSelfStep,
     PreventLossStep,
+    BonusDiceStep,
+    MonsterCheckCapStep,
+    PreventDelayStep,
+    DoubleImproveStep,
     RollDieStep,
     OptionalStep,
     GrantActionStep,

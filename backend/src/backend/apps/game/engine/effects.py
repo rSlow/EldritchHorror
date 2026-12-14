@@ -99,6 +99,10 @@ OPS = (
     "discard_self",
     "flip_self",
     "prevent_loss",
+    "bonus_dice",
+    "monster_check_cap",
+    "prevent_delay",
+    "double_improve",
     "roll_die",
     "optional",
     "grant_action",
@@ -509,6 +513,34 @@ def _op_prevent_loss(game, step: effect_models.PreventLossStep, ctx: EffectConte
         amount=amount, prevented_total=ctx.prevented)
 
 
+def _op_bonus_dice(game, step: effect_models.BonusDiceStep, ctx: EffectContext):
+    """Пассивка: доп. кубики на проверку (читает хук проверок)."""
+    return log_models.BonusDiceLog(
+        player_id=int(ctx.player_id or 0), amount=int(step.amount),
+        skill=step.skill, scope=step.scope)
+
+
+def _op_monster_check_cap(
+    game, step: effect_models.MonsterCheckCapStep, ctx: EffectContext
+):
+    """Пассивка: ограничить ужас/ущерб монстра (читает combat)."""
+    return log_models.MonsterCheckCapLog(
+        player_id=int(ctx.player_id or 0), horror=step.horror,
+        damage=step.damage)
+
+
+def _op_prevent_delay(game, step: effect_models.PreventDelayStep, ctx: EffectContext):
+    """Пассивка: сыщика нельзя задержать (читает _op_delay)."""
+    return log_models.PreventDelayLog(player_id=int(ctx.player_id or 0))
+
+
+def _op_double_improve(
+    game, step: effect_models.DoubleImproveStep, ctx: EffectContext
+):
+    """Пассивка: улучшение навыка срабатывает дважды (читает improve_skill)."""
+    return log_models.DoubleImproveLog(player_id=int(ctx.player_id or 0))
+
+
 def _op_gain(game, step: effect_models.GainStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
@@ -573,10 +605,13 @@ def _apply_improve_skill(inv: InvestigatorState, skill: str, amount: int = 1) ->
 
 def _op_improve_skill(game, step: effect_models.ImproveSkillStep, ctx: EffectContext):
     """Улучшить навык; без `skill` — спросить игрока (pending kind=skill)."""
-    from apps.game.engine import reactions
+    from apps.game.engine import effect_hooks, reactions
 
     pid = _target_player_id(step, ctx)
     amount = int(step.amount or 1)
+    # Пассивка double_improve (Лили Чен): улучшение срабатывает дважды.
+    if effect_hooks.investigator_has_passive_op(game, pid, "double_improve"):
+        amount *= 2
     if step.skill is None:
         pending = reactions.build_skill_pending(
             game, player_id=pid, options=list(SKILL_NAMES), amount=amount,
@@ -916,6 +951,10 @@ def _op_move(game, step: effect_models.MoveStep, ctx: EffectContext):
 
 def _op_delay(game, step, ctx):
     pid = _target_player_id(step, ctx)
+    from apps.game.engine import effect_hooks
+    if effect_hooks.investigator_has_passive_op(
+            game, pid, "prevent_delay"):
+        return log_models.DelayLog(player_id=pid, prevented=True)
     inv = _inv(game, pid)
     inv.delayed = True
     _save_inv(game, pid, inv)
@@ -936,8 +975,10 @@ def _op_check(game, step: effect_models.CheckStep, ctx: EffectContext):
     skill = step.skill
     modifier = step.modifier
     rerolls = step.rerolls
+    from apps.game.engine import effect_hooks
+    bonus = effect_hooks.investigator_check_bonus(game, pid, skill)
     check = roll_check(
-        effective_skill(inv, skill),
+        effective_skill(inv, skill) + bonus,
         modifier=modifier,
         rerolls=rerolls,
         skill=skill,
@@ -951,6 +992,7 @@ def _op_check(game, step: effect_models.CheckStep, ctx: EffectContext):
     sub_log = apply_steps(game, branch, ctx)
     return log_models.CheckLog(
         skill=skill,
+        dice_count=check.dice_count,
         successes=check.successes,
         passed=check.passed,
         branch=sub_log,
@@ -970,8 +1012,10 @@ def _op_check_by_successes(
     if step.use_ctx_successes and ctx.successes is not None:
         successes = int(ctx.successes)
     else:
+        from apps.game.engine import effect_hooks
+        bonus = effect_hooks.investigator_check_bonus(game, pid, skill)
         check = roll_check(
-            effective_skill(inv, skill),
+            effective_skill(inv, skill) + bonus,
             modifier=modifier,
             skill=skill,
             success_min=success_threshold(inv),
@@ -1857,12 +1901,25 @@ def _op_for_each_investigator(
     game, step: effect_models.ForEachInvestigatorStep, ctx: EffectContext
 ):
     state = _state(game)
+    target_loc = ctx.location
+    if not target_loc and ctx.player_id is not None:
+        actor = state.investigators.get(int(ctx.player_id))
+        if actor is not None:
+            target_loc = actor.location_id
     results = []
     for pid_str in list(state.investigators.keys()):
-        sub_ctx = ctx.model_copy(update={"player_id": int(pid_str)})
+        pid = int(pid_str)
+        inv = state.investigators[pid_str]
+        if step.same_location and inv.location_id != target_loc:
+            continue
+        if step.location_type:
+            place = state.world.get(inv.location_id)
+            if place is None or place.type != step.location_type:
+                continue
+        sub_ctx = ctx.model_copy(update={"player_id": pid})
         sub_log = apply_steps(game, step.steps, sub_ctx)
         results.append(log_models.InvestigatorLog(
-            player_id=int(pid_str), log=sub_log))
+            player_id=pid, log=sub_log))
     return log_models.ForEachInvestigatorLog(results=results)
 
 
@@ -2139,6 +2196,10 @@ _HANDLERS = {
     "discard_self": _op_discard_self,
     "flip_self": _op_flip_self,
     "prevent_loss": _op_prevent_loss,
+    "bonus_dice": _op_bonus_dice,
+    "monster_check_cap": _op_monster_check_cap,
+    "prevent_delay": _op_prevent_delay,
+    "double_improve": _op_double_improve,
     "roll_die": _op_roll_die,
     "optional": _op_optional,
     "grant_action": _op_grant_action,
@@ -2219,6 +2280,9 @@ def evaluate_condition(
         return inv.sanity < condition.amount
     if ctype == "skill_at_least":
         return effective_skill(inv, condition.skill) >= condition.amount
+    if ctype == "location_type":
+        place = _state(game).world.get(inv.location_id)
+        return place is not None and place.type == condition.value
     if ctype == "no_condition":
         return not inv.inventory.has_condition(condition.name)
     if ctype == "has_any_condition":

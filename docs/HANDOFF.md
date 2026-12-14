@@ -23,8 +23,13 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **559 тест OK**, `manage.py check` чистый.
+- **567 тест OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «Core-пассивки и хуки проверок» — `bonus_dice`, `monster_check_cap`,
+    `prevent_delay`, `double_improve`, условие `location_type`, фильтры
+    `for_each_investigator`, хуки `investigator_check_bonus`/`caps`/`ops`,
+    бонусы в проверках/бою/действиях; размечены core-сыщики 2/3/5/6/8/
+    10/11;
   - «grant_action: временный модификатор навыка и Дженни Барнс» —
     `GrantActionStep.action/skill/modifier`, `GrantedAction` (список
     кредитов), `peek_granted_action`, расход кредита в `register_action`
@@ -603,7 +608,7 @@
 монстров (`on_horror_*`/`on_damage_*`/`on_*_lost`, `skip_damage`);
 `engine/traits.py` (таксономия), предметные колоды/резерв и публичный
 `/state`; `nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
-DSL; **559 тест OK**.
+DSL; **567 тест OK**.
 
 Сделано 14.12.2026 (продолжение): **3613 «выбор игрока»** — `optional`
 монстра приостанавливает бой (`pending.resume` = `CombatResume`), при
@@ -679,6 +684,15 @@ DSL; **559 тест OK**.
 фильтрует варианты по типу локации. Размечено действие Дженни Барнс (34):
 выбор сыщика в городе → `grant_action(action="acquire", skill="Общение",
 modifier=2)`.
+
+Сделано следом-7: **core-пассивки и хуки проверок** — операции
+`bonus_dice`/`monster_check_cap`/`prevent_delay`/`double_improve`,
+условие `location_type`, фильтры `for_each_investigator`
+(`same_location`/`location_type`); `effect_hooks.investigator_check_bonus`
+(суммирует пассивки сыщиков в локации), `investigator_monster_caps`,
+`investigator_has_passive_op`; бонусы применены в `_op_check`,
+`do_acquire`, `do_rest`, бою (`combat=True`); `CheckLog.dice_count`;
+размечены 2 Джим, 3 Диана, 5 Лео, 6 Лили, 8 Марк, 10 Сайлас, 11 Триш.
 
 Что дальше (по убыванию приоритета):
 1. **Колоды, фаза 4** (см. backlog): UI/API — корзина `uniques`, выбор
@@ -1008,9 +1022,9 @@ TurnState` (`state` остаётся JSON-границей).
 - `test_starting_items` (12): `on_start` (билеты/ресурсы/`improve_skill`/
   выбор навыка), стартовые локации, разметка 59 сыщиков,
   `apply_start_effects`.
-- `test_investigator_abilities` (12): пассивки и действия Чарли/Боба,
-  Дженни (acquire +2 Общение, фильтр города, временный модификатор с
-  откатом).
+- `test_investigator_abilities` (20): пассивки и действия Чарли/Боба,
+  Дженни (acquire +2 Общение), core-пассивки/действия (Лео/Силиас/Джим/
+  Диана/Марк/Лили/Триш) и хуки проверок.
 - `test_actions`: `AcquireTests` (+1: тег «Долга» при ссуде и сброс по
   категории «Соглашение»).
 - `test_combat`: `AmbushCombatTests` (2) + сохранение reaction-pending
@@ -1022,7 +1036,7 @@ TurnState` (`state` остаётся JSON-границей).
 - `test_reactions`: `LocationChoiceTests` (4) + очередь (3: sequential
   optional/не-голова, две реакции на потери, `adopt_combat_pending`).
 - `test_mythos`: `ReckoningMarkupTests` (20), `OnSpawnMarkupTests` (2).
-- Итого **559 тест OK**.
+- Итого **567 тест OK**.
 
 ## ВАЖНО (окружение)
 

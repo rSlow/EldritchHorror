@@ -29,6 +29,34 @@
         "target": "self",
         "clues": 1
       }
+    ],
+    "extra": [
+      {
+        "trigger": "passive",
+        "steps": [
+          {
+            "op": "bonus_dice",
+            "amount": 1,
+            "scope": "combat"
+          }
+        ]
+      },
+      {
+        "trigger": "on_play",
+        "steps": [
+          {
+            "op": "for_each_investigator",
+            "same_location": true,
+            "steps": [
+              {
+                "op": "restore",
+                "target": "self",
+                "sanity": 1
+              }
+            ]
+          }
+        ]
+      }
     ]
   },
   "3": {
@@ -45,6 +73,17 @@
         "target": "self",
         "item_type": "asset",
         "name": "Оккультный манускрипт"
+      }
+    ],
+    "extra": [
+      {
+        "trigger": "passive",
+        "steps": [
+          {
+            "op": "monster_check_cap",
+            "horror": 1
+          }
+        ]
       }
     ]
   },
@@ -73,6 +112,27 @@
         "item_type": "asset",
         "name": "Наёмный громила"
       }
+    ],
+    "extra": [
+      {
+        "trigger": "passive",
+        "steps": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "location_type",
+              "value": "wild"
+            },
+            "then": [
+              {
+                "op": "bonus_dice",
+                "amount": 1,
+                "scope": "any"
+              }
+            ]
+          }
+        ]
+      }
     ]
   },
   "6": {
@@ -89,6 +149,16 @@
         "target": "self",
         "item_type": "asset",
         "name": "Кроличья лапка"
+      }
+    ],
+    "extra": [
+      {
+        "trigger": "passive",
+        "steps": [
+          {
+            "op": "double_improve"
+          }
+        ]
       }
     ]
   },
@@ -122,6 +192,16 @@
         "item_type": "asset",
         "name": "Револьвер 38-го калибра"
       }
+    ],
+    "extra": [
+      {
+        "trigger": "passive",
+        "steps": [
+          {
+            "op": "prevent_delay"
+          }
+        ]
+      }
     ]
   },
   "9": {
@@ -144,6 +224,27 @@
         "item_type": "asset",
         "name": "Рыболовная сеть"
       }
+    ],
+    "extra": [
+      {
+        "trigger": "passive",
+        "steps": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "location_type",
+              "value": "sea"
+            },
+            "then": [
+              {
+                "op": "bonus_dice",
+                "amount": 1,
+                "scope": "any"
+              }
+            ]
+          }
+        ]
+      }
     ]
   },
   "11": {
@@ -154,6 +255,30 @@
         "target": "self",
         "item_type": "asset",
         "name": "Пистолет 45-го калибра"
+      }
+    ],
+    "extra": [
+      {
+        "trigger": "on_play",
+        "steps": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "not",
+              "of": {
+                "type": "clues_at_least",
+                "amount": 1
+              }
+            },
+            "then": [
+              {
+                "op": "gain",
+                "target": "self",
+                "clues": 1
+              }
+            ]
+          }
+        ]
       }
     ]
   },

@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import io
+import json
 import random
 
-from apps.game.engine import actions, effects, phases, reactions
+from apps.game.engine import (
+    actions, combat, effect_hooks, effects, phases, reactions,
+)
 from apps.game.engine.actions import AcquirePayload, TradeItem
 from apps.game.models import Card, Player
 from apps.game.tests.test_actions import ActionsTestBase
@@ -43,6 +47,11 @@ class InvestigatorAbilitiesTests(ActionsTestBase):
         self.game.state["investigators"][str(player.id)] = self._inv("arkham")
         self.game.save(update_fields=["state"])
         return player
+
+    def _apply(self, steps):
+        return effects.apply_effect(
+            self.game, {"steps": steps},
+            {"player_id": self.players[0].id})
 
     # --- Боб Дженкинс: скидка в резерве (modify_cost) ---
 
@@ -290,4 +299,144 @@ class InvestigatorAbilitiesTests(ActionsTestBase):
             rng=self._rng(1))
         self.assertEqual(len(out.check.rolls), 5)
         self.assertEqual(self.inv(0)["skill_modifiers"]["Общение"], 0)
+
+
+    # --- Core-пассивки: хуки проверок и простые действия ---
+
+    def _markup_sheet(self, idx: int, ext_id: int) -> Card:
+        data = json.load(io.open(
+            "data/effects/investigators.json", encoding="utf-8"))
+        return self._sheet(idx, data[str(ext_id)])
+
+    def test_leo_wild_bonus_and_check_log(self):
+        self._markup_sheet(1, 5)  # Лео у игрока 1
+        self.inv(0)["location_id"] = "amazon"
+        self.inv(1)["location_id"] = "amazon"
+        self.game.save(update_fields=["state"])
+        self.assertEqual(
+            effect_hooks.investigator_check_bonus(
+                self.game, self.players[0].id, "Сила"), 1)
+        res = effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "check", "skill": "Сила", "then": []}]},
+            {"player_id": self.players[0].id, "rng": self._rng(1)})
+        self.assertEqual(res["log"][0].dice_count, 3)  # Сила 2 + 1
+        self.inv(0)["location_id"] = "arkham"
+        self.inv(1)["location_id"] = "arkham"
+        self.game.save(update_fields=["state"])
+        self.assertEqual(
+            effect_hooks.investigator_check_bonus(
+                self.game, self.players[0].id, "Сила"), 0)
+
+    def test_silas_sea_bonus(self):
+        self.game.state["world"]["sea-zone"] = {
+            "id": "sea-zone", "type": "sea"}
+        self._markup_sheet(1, 10)  # Силиас у игрока 1
+        self.inv(0)["location_id"] = "sea-zone"
+        self.inv(1)["location_id"] = "sea-zone"
+        self.game.save(update_fields=["state"])
+        self.assertEqual(
+            effect_hooks.investigator_check_bonus(
+                self.game, self.players[0].id, "Воля"), 1)
+
+    def test_jim_combat_bonus_only(self):
+        from unittest import mock
+
+        self._markup_sheet(1, 2)  # Джим у игрока 1
+        self.assertEqual(
+            effect_hooks.investigator_check_bonus(
+                self.game, self.players[0].id, "Воля", combat=False), 0)
+        self.game.state["monsters"].append({
+            "token_id": 7, "name": "Гуль", "location_id": "arkham",
+            "toughness": 99, "current_health": 0,
+            "horror": {"skill": "Воля", "modifier": 0, "amount": 1},
+            "damage": None, "epic": False, "abilities": [],
+        })
+        self.game.save(update_fields=["state"])
+        captured = []
+        real = combat.roll_check
+
+        def spy(skill_value, **kw):
+            captured.append(skill_value)
+            return real(skill_value, **kw)
+
+        with mock.patch("apps.game.engine.combat.roll_check",
+                        side_effect=spy):
+            combat.fight_monster(
+                self.game, self.players[0].id, 7, rng=self._rng(1))
+        self.assertEqual(captured[0], 3)  # Воля 2 + 1 (Джим)
+
+    def test_jim_action_restores_sanity_in_location(self):
+        self._markup_sheet(0, 2)  # Джим — игрок 0
+        third = self._add_third_player()
+        self.inv(1)["sanity"] = 1
+        self.game.state["investigators"][str(third.id)]["location_id"] = (
+            "london")
+        self.inv(0)["sanity"] = 1
+        self.game.save(update_fields=["state"])
+        actions.do_special(self.game, self.players[0].id)
+        self.assertEqual(self.inv(0)["sanity"], 2)
+        self.assertEqual(self.inv(1)["sanity"], 2)
+        self.assertEqual(
+            self.game.state["investigators"][str(third.id)]["sanity"], 3)
+
+
+    def test_diana_caps_horror(self):
+        self._markup_sheet(0, 3)  # Диана
+        self.inv(0)["sanity"] = 3
+        self.game.state["monsters"].append({
+            "token_id": 7, "name": "Гуль", "location_id": "arkham",
+            "toughness": 99, "current_health": 0,
+            "horror": {"skill": "Воля", "modifier": 0, "amount": 4},
+            "damage": None, "epic": False, "abilities": [],
+        })
+        self.game.save(update_fields=["state"])
+        res = combat.fight_monster(
+            self.game, self.players[0].id, 7, rng=self._rng(1))
+        self.assertEqual(res.horror.sanity_lost, 1)
+        self.assertEqual(self.inv(0)["sanity"], 2)
+
+    def test_mark_cannot_be_delayed(self):
+        self._markup_sheet(0, 8)  # Марк
+        res = effects.apply_effect(
+            self.game, {"steps": [{"op": "delay", "target": "self"}]},
+            {"player_id": self.players[0].id})
+        self.assertTrue(res["log"][0].prevented)
+        self.assertFalse(self.inv(0)["delayed"])
+        plain = Card.objects.create(
+            external_id=98200, name="Без пассивки",
+            card_type="Лист сыщика",
+            effect={"trigger": "on_start", "steps": []})
+        self.inv(0)["card_id"] = plain.id
+        self.game.save(update_fields=["state"])
+        res = effects.apply_effect(
+            self.game, {"steps": [{"op": "delay", "target": "self"}]},
+            {"player_id": self.players[0].id})
+        self.assertFalse(res["log"][0].prevented)
+        self.assertTrue(self.inv(0)["delayed"])
+
+    def test_lili_double_improve(self):
+        self._markup_sheet(0, 6)  # Лили
+        self._apply([{"op": "improve_skill", "target": "self",
+                      "skill": "Воля", "amount": 1}])
+        self.assertEqual(self.inv(0)["skill_modifiers"]["Воля"], 2)
+        self._apply([{"op": "improve_skill", "target": "self"}])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.amount, 2)
+        reactions.resolve(self.game, self.players[0].id, pending.id,
+                          apply=True, choice={"skill": "Знания"})
+        self.assertEqual(self.inv(0)["skill_modifiers"]["Знания"], 2)
+
+    def test_trish_action_gains_clue_if_none(self):
+        self._markup_sheet(0, 11)  # Триш
+        self.inv(0)["inventory"]["clues"] = []
+        self.game.save(update_fields=["state"])
+        actions.do_special(self.game, self.players[0].id)
+        self.assertEqual(len(self.inv(0)["inventory"]["clues"]), 1)
+        # Раз в раунд: сбрасываем отметку и пробуем снова — улика уже есть
+        state = effects.load_game_state(self.game)
+        state.special_actions_used = []
+        effects.save_game_state(self.game, state)
+        actions.do_special(self.game, self.players[0].id)
+        self.assertEqual(len(self.inv(0)["inventory"]["clues"]), 1)
 

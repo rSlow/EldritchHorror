@@ -74,6 +74,39 @@ class LoseLog(LogEntryBase):
     deferred: list[str] = Field(default_factory=list)
 
 
+class BonusDiceLog(LogEntryBase):
+    """op=bonus_dice: пассивка доп. кубиков (читает хук проверок)."""
+
+    op: Literal["bonus_dice"] = "bonus_dice"
+    player_id: int
+    amount: int = 1
+    skill: str | None = None
+    scope: str = "any"
+
+
+class MonsterCheckCapLog(LogEntryBase):
+    """op=monster_check_cap: пассивка ограничения ужаса/ущерба монстра."""
+
+    op: Literal["monster_check_cap"] = "monster_check_cap"
+    player_id: int
+    horror: int | None = None
+    damage: int | None = None
+
+
+class PreventDelayLog(LogEntryBase):
+    """op=prevent_delay: пассивка «нельзя задержать»."""
+
+    op: Literal["prevent_delay"] = "prevent_delay"
+    player_id: int
+
+
+class DoubleImproveLog(LogEntryBase):
+    """op=double_improve: пассивка «улучшить навык дважды»."""
+
+    op: Literal["double_improve"] = "double_improve"
+    player_id: int
+
+
 class PreventLossLog(LogEntryBase):
     """op=prevent_loss: защита от потери."""
 
@@ -176,10 +209,11 @@ class MoveLog(LogEntryBase):
 
 
 class DelayLog(LogEntryBase):
-    """op=delay: задержка сыщика."""
+    """op=delay: задержка сыщика (`prevented` — пассивка prevent_delay)."""
 
     op: Literal["delay"] = "delay"
     player_id: int
+    prevented: bool = False
 
 
 class DefeatLog(LogEntryBase):
@@ -190,10 +224,11 @@ class DefeatLog(LogEntryBase):
 
 
 class CheckLog(LogEntryBase):
-    """op=check: проверка навыка с ветвлением."""
+    """op=check: проверка навыка с ветвлением (`dice_count` — с бонусами)."""
 
     op: Literal["check"] = "check"
     skill: str
+    dice_count: int = 0
     successes: int
     passed: bool
     branch: list["EffectLogEntry"] = Field(default_factory=list)
@@ -534,6 +569,10 @@ LOG_MODELS = (
     ForEachInvestigatorLog,
     DiscardSelfLog,
     FlipSelfLog,
+    BonusDiceLog,
+    MonsterCheckCapLog,
+    PreventDelayLog,
+    DoubleImproveLog,
     RollDieLog,
     OptionalLog,
     GrantActionLog,

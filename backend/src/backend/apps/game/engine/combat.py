@@ -210,13 +210,21 @@ def fight_monster(
     # 1. Проверка ужаса
     horror = monster.horror
     if horror:
+        from apps.game.engine import effect_hooks
+        bonus = effect_hooks.investigator_check_bonus(
+            game, player_id, horror.skill, combat=True)
+        horror_cap, _ = effect_hooks.investigator_monster_caps(
+            game, player_id)
+        horror_amount = (
+            horror.amount if horror_cap is None
+            else min(int(horror.amount), int(horror_cap)))
         check = roll_check(
-            effective_skill(inv, horror.skill),
+            effective_skill(inv, horror.skill) + bonus,
             modifier=horror.modifier,
             skill=horror.skill,
             rng=rng,
         )
-        loss = check.shortfall(horror.amount)
+        loss = check.shortfall(horror_amount)
         result.horror = HorrorCheckResult(
             skill=horror.skill,
             successes=check.successes,
@@ -301,13 +309,21 @@ def fight_monster(
     # 2. Проверка ущерба (если способность не запретила)
     damage = monster.damage
     if damage and not result.skipped_damage:
+        from apps.game.engine import effect_hooks
+        bonus = effect_hooks.investigator_check_bonus(
+            game, player_id, damage.skill, combat=True)
+        _, damage_cap = effect_hooks.investigator_monster_caps(
+            game, player_id)
+        damage_amount = (
+            damage.amount if damage_cap is None
+            else min(int(damage.amount), int(damage_cap)))
         check = roll_check(
-            effective_skill(inv, damage.skill),
+            effective_skill(inv, damage.skill) + bonus,
             modifier=damage.modifier,
             skill=damage.skill,
             rng=rng,
         )
-        loss = check.shortfall(damage.amount)
+        loss = check.shortfall(damage_amount)
         result.damage = DamageCheckResult(
             skill=damage.skill,
             successes=check.successes,
@@ -499,12 +515,19 @@ def _continue_damage_phase(
 ) -> CombatResumeResult:
     """Проверка ущерба после реакции на ужас (без повторного ужаса)."""
     damage = monster.damage
+    from apps.game.engine import effect_hooks
+    bonus = effect_hooks.investigator_check_bonus(
+        game, player_id, damage.skill, combat=True)
+    _, damage_cap = effect_hooks.investigator_monster_caps(game, player_id)
+    damage_amount = (
+        damage.amount if damage_cap is None
+        else min(int(damage.amount), int(damage_cap)))
     check = roll_check(
-        effective_skill(inv, damage.skill),
+        effective_skill(inv, damage.skill) + bonus,
         modifier=damage.modifier,
         skill=damage.skill,
     )
-    loss = check.shortfall(damage.amount)
+    loss = check.shortfall(damage_amount)
     result.damage = CombatCheckResult(
         skill=damage.skill,
         successes=check.successes,

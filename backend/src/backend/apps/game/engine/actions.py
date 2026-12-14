@@ -416,8 +416,11 @@ def do_rest(
             inv.location_id = dreamlands_id
             result.dreamlands = "clue"
         else:
+            from apps.game.engine import effect_hooks
+            bonus = effect_hooks.investigator_check_bonus(
+                game, player_id, "Воля")
             check = roll_check(
-                effective_skill(inv, "Воля"),
+                effective_skill(inv, "Воля") + bonus,
                 modifier=-1,
                 skill="Воля",
                 rng=rng,
@@ -538,8 +541,11 @@ def do_acquire(
             if rid not in state.investigators:
                 raise ActionError("Получатель не найден в партии")
 
-    # Проверка Общения
-    check = roll_check(effective_skill(inv, "Общение"), skill="Общение", rng=rng)
+    # Проверка Общения (+ бонусы пассивок сыщиков в локации)
+    bonus = effect_hooks.investigator_check_bonus(
+        game, player_id, "Общение")
+    check = roll_check(
+        effective_skill(inv, "Общение") + bonus, skill="Общение", rng=rng)
     money = check.successes
 
     # Банковская ссуда: +2 успеха, но состояние «Долг»

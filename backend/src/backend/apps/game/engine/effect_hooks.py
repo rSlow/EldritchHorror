@@ -217,6 +217,75 @@ def apply_investigator_passive(
         loss_guard=loss_guard)
 
 
+def _iter_passive_logs(entries):
+    """Рекурсивно обходит записи лога пассивок (включая ветки if/check)."""
+    for entry in entries:
+        yield entry
+        for attr in ("branch", "back_log", "log"):
+            sub = getattr(entry, attr, None)
+            if isinstance(sub, list):
+                yield from _iter_passive_logs(sub)
+
+
+def investigator_has_passive_op(game, player_id: int, op: str) -> bool:
+    """Есть ли у сыщика passive-шаг с данным `op` (например, prevent_delay)."""
+    run = apply_investigator_passive(game, player_id)
+    return any(entry.op == op for entry in _iter_passive_logs(run.log))
+
+
+def investigator_check_bonus(
+    game, actor_id: int, skill: str, *, combat: bool = False
+) -> int:
+    """Суммарные доп. кубики к проверке от пассивок сыщиков в локации.
+
+    Применяет passive-эффекты сыщиков, находящихся в той же локации, что
+    и `actor_id` (Джим/Лео/Сайлас и т.п.), и суммирует `bonus_dice`
+    с учётом навыка (`skill=None` — любой) и области (`any`/`combat`).
+    """
+    from apps.game.engine.state import load_game_state
+
+    state = load_game_state(game)
+    actor = state.investigators.get(int(actor_id))
+    if actor is None:
+        return 0
+    total = 0
+    for owner_id, owner in state.investigators.items():
+        if owner.location_id != actor.location_id:
+            continue
+        run = apply_investigator_passive(
+            game, int(owner_id),
+            ctx=effects.EffectContext(
+                player_id=int(owner_id), location=owner.location_id))
+        for entry in _iter_passive_logs(run.log):
+            if entry.op != "bonus_dice":
+                continue
+            if entry.skill and entry.skill != skill:
+                continue
+            if entry.scope == "combat" and not combat:
+                continue
+            total += int(entry.amount or 0)
+    return total
+
+
+def investigator_monster_caps(
+    game, player_id: int
+) -> tuple[int | None, int | None]:
+    """Ограничения ужаса/ущерба монстра от пассивок сыщика (Диана: 1)."""
+    run = apply_investigator_passive(game, player_id)
+    horror_cap: int | None = None
+    damage_cap: int | None = None
+    for entry in _iter_passive_logs(run.log):
+        if entry.op != "monster_check_cap":
+            continue
+        if entry.horror is not None:
+            horror_cap = (entry.horror if horror_cap is None
+                          else min(horror_cap, int(entry.horror)))
+        if entry.damage is not None:
+            damage_cap = (entry.damage if damage_cap is None
+                          else min(damage_cap, int(entry.damage)))
+    return horror_cap, damage_cap
+
+
 def apply_inventory_trigger(
     game: Game,
     player_id: int,
