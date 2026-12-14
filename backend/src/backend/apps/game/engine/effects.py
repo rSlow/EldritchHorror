@@ -86,6 +86,10 @@ OPS = (
     "start_combat",
     "ambush",
     "choose_location",
+    "choose_player",
+    "modify_cost",
+    "acquire_gift",
+    "trade_anywhere",
     "modify_doom",
     "place_clue",
     "discard_clue",
@@ -1670,6 +1674,71 @@ def _op_choose_location(
         options=options, pending=True, pending_id=pending.id)
 
 
+def _op_choose_player(
+    game, step: effect_models.ChoosePlayerStep, ctx: EffectContext
+):
+    """Игрок выбирает сыщика; шаги применяются после ответа.
+
+    Варианты — сыщики партии (кроме выбирающего, если `exclude_self`).
+    Один вариант — шаги сразу (без вопроса). Иначе
+    `pending_choice(kind="player")`; ответ — `/reaction` с
+    `choice={"player_id": ...}` (или `player_id` в choice).
+    """
+    from apps.game.engine import reactions
+
+    state = _state(game)
+    raw_pid = _resolve(step.player_id, ctx)
+    if raw_pid is None:
+        raw_pid = ctx.player_id
+    chooser = int(raw_pid) if raw_pid else None
+    if chooser is None or chooser not in state.investigators:
+        chooser = min(state.investigators) if state.investigators else None
+    if chooser is None:
+        raise EffectError("Не указан сыщик для выбора")
+    options = sorted(int(pid) for pid in state.investigators)
+    if step.exclude_self:
+        options = [pid for pid in options if pid != chooser]
+    if not options:
+        return log_models.ChoosePlayerLog(skipped="нет вариантов")
+
+    steps = [bind_ctx(s.model_dump(), ctx) for s in step.steps]
+    if len(options) == 1:
+        local = EffectContext.from_any(ctx)
+        local.choice = Choice(player_id=options[0])
+        substeps = apply_steps(game, steps, local)
+        return log_models.ChoosePlayerLog(
+            options=[str(o) for o in options], chosen=options[0],
+            log=substeps)
+    pending = reactions.build_player_pending(
+        game, player_id=chooser, options=[str(o) for o in options],
+        steps=steps, prompt=step.prompt, location=ctx.location or None,
+    )
+    return log_models.ChoosePlayerLog(
+        options=[str(o) for o in options], pending=True,
+        pending_id=pending.id)
+
+
+def _op_modify_cost(game, step: effect_models.ModifyCostStep, ctx: EffectContext):
+    """Пассивка: сообщить действию «Приобретение активов» скидку/цену.
+
+    Сама по себе state не меняет — действие читает `ModifyCostLog` из лога
+    пассивок сыщика (`do_acquire`).
+    """
+    return log_models.ModifyCostLog(
+        player_id=int(ctx.player_id or 0),
+        amount=int(step.amount), min_cost=int(step.min_cost))
+
+
+def _op_acquire_gift(game, step: effect_models.AcquireGiftStep, ctx: EffectContext):
+    """Пассивка: разрешить дарить купленные активы другим (флаг для do_acquire)."""
+    return log_models.AcquireGiftLog(player_id=int(ctx.player_id or 0))
+
+
+def _op_trade_anywhere(game, step: effect_models.TradeAnywhereStep, ctx: EffectContext):
+    """Свойство: обмен в любой локации (флаг для do_trade)."""
+    return log_models.TradeAnywhereLog(player_id=int(ctx.player_id or 0))
+
+
 def _op_modify_doom(game, step: effect_models.ModifyDoomStep, ctx: EffectContext):
     state = _state(game)
     amount = step.amount
@@ -1977,16 +2046,36 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
 
 
 def _op_grant_action(game, step: effect_models.GrantActionStep, ctx: EffectContext):
-    """Передать действие другому сыщику (Этап 3 — механика хода).
+    """Выдать сыщику дополнительное действие (немедленно, вне очереди).
 
-    Пока регистрируется как операция, но фактическая передача действия
-    (временная, с модификатором навыков) реализуется в phases.py на
-    Этапе 3. Здесь — только отметка в логе, чтобы разметка карт не
-    падала. См. docs/backlog.md.
+    `target` — сыщик (id или `$choice.player_id`). Кредит хранится в
+    `turn.granted_actions[player_id]`; `phases.register_action` разрешает
+    такому сыщику выполнить действие, даже когда он не активный.
+    Если цель не определена — пишем `deferred=True` (не падаем).
     """
-    target = step.target
-    modifier = step.modifier
-    return log_models.GrantActionLog(target=target, modifier=modifier)
+    from apps.game.engine import phases
+
+    raw = _resolve(step.target, ctx)
+    target_id: int | None
+    if raw == "self":
+        target_id = ctx.player_id
+    elif raw in ("other", "active"):
+        target_id = ctx.target_player_id
+    else:
+        try:
+            target_id = int(raw) if raw is not None else None
+        except (TypeError, ValueError):
+            target_id = ctx.target_player_id
+    if target_id is None:
+        return log_models.GrantActionLog(
+            player_id=ctx.player_id, target=step.target,
+            modifier=step.modifier, deferred=True)
+    phases.grant_action(
+        game, int(target_id), count=1, modifier=step.modifier)
+    return log_models.GrantActionLog(
+        player_id=ctx.player_id, target=step.target,
+        target_player_id=int(target_id), modifier=step.modifier,
+        deferred=False)
 
 
 def _op_log(game, step: effect_models.LogStep, ctx: EffectContext):
@@ -2025,6 +2114,10 @@ _HANDLERS = {
     "start_combat": _op_start_combat,
     "ambush": _op_ambush,
     "choose_location": _op_choose_location,
+    "choose_player": _op_choose_player,
+    "modify_cost": _op_modify_cost,
+    "acquire_gift": _op_acquire_gift,
+    "trade_anywhere": _op_trade_anywhere,
     "modify_doom": _op_modify_doom,
     "place_clue": _op_place_clue,
     "discard_clue": _op_discard_clue,

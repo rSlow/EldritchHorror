@@ -361,6 +361,34 @@ def build_skill_pending(
     return pending
 
 
+def build_player_pending(
+    game: Game,
+    *,
+    player_id: int,
+    options: list[str],
+    steps: list[dict[str, Any]],
+    prompt: str = "",
+    location: str | None = None,
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="player") — выбор сыщика игроком.
+
+    `options` — player_id строками, `steps` — шаги с `$choice.player_id`.
+    Ответ — `/reaction` с `choice={"player_id": ...}`.
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="player",
+        player_id=player_id,
+        target_player_id=player_id,
+        options=list(options),
+        steps=list(steps or []),
+        prompt=prompt,
+        location=location,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
 def _store_pending(
     game: Game, pending: PendingChoice, *, replace_id: str | None = None
 ) -> None:
@@ -526,6 +554,8 @@ def resolve(
     kind = pending.kind
     if kind == "location":
         return _resolve_location(game, pending, location, rng=rng)
+    if kind == "player":
+        return _resolve_player(game, pending, choice=choice, rng=rng)
     if kind == "skill":
         return _resolve_skill(game, pending, choice=choice, rng=rng)
     if kind == "optional":
@@ -702,6 +732,32 @@ def _resolve_location(
 
     return ReactionResolveResult(
         pending=pending, applied=True, log=log)
+
+
+def _resolve_player(
+    game: Game, pending: PendingChoice, *, rng=None, choice=None
+) -> ReactionResolveResult:
+    """Применяет выбранного сыщика (kind="player"): шаги с `$choice.player_id`."""
+    chosen = Choice.model_validate(choice or {})
+    raw = getattr(chosen, "player_id", None)
+    try:
+        player_id = int(raw)
+    except (TypeError, ValueError):
+        raise ReactionError("Недопустимый сыщик")
+    if str(player_id) not in pending.options:
+        raise ReactionError("Недопустимый сыщик")
+    ctx = effects.EffectContext(
+        player_id=pending.player_id,
+        location=pending.location,
+        choice=Choice(player_id=player_id),
+        rng=rng,
+    )
+    clear_pending(game, pending.id)
+    try:
+        log = effects.apply_steps(game, pending.steps, ctx)
+    except effects.EffectError as e:
+        raise ReactionError(str(e))
+    return ReactionResolveResult(pending=pending, applied=True, log=log)
 
 
 def _resolve_skill(

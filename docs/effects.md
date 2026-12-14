@@ -152,7 +152,7 @@
 | `on_health_lost` / `on_sanity_lost` | После применения потери здоровья/рассудка в бою |
 | `on_mythos`      | В фазе Мифа (карта мифа)                            |
 | `on_reckoning`   | Расплата (шаг фазы Мифа): монстры, Древний, слухи/процессы, инвентарь (активы, заклинания/ауры, артефакты, состояния) |
-| `passive`        | Постоянный модификатор (навык, лимиты)              |
+| `passive`        | Пассивка листа сыщика (читается действиями: `do_acquire`, `do_trade` и т.п.) |
 | `manual`         | Только по явному запросу (действие «Особое»)        |
 | `on_event`       | Реакция на событие (см. «Реактивные триггеры»)      |
 
@@ -283,6 +283,7 @@
 | `optional` | Необязательный шаг `op=optional` («можете …») | согласиться/отказаться |
 | `location` | Выбор локации `op=choose_location`        | `location` (id из `options`) |
 | `skill`    | Выбор навыка (`improve_skill` без `skill`) | `choice={"skill": "..."}` |
+| `player`   | Выбор сыщика (`op=choose_player`)         | `choice={"player_id": ...}` |
 | `combat`   | Немедленный бой из эффекта                | через `POST /fight` |
 | `grant`    | Передача действия (Этап 3)                | согласиться/отказаться |
 
@@ -297,6 +298,8 @@
   `prompt`;
 - для `kind="skill"`: `options` (имена навыков), `amount` (на сколько
   улучшить), `prompt`;
+- для `kind="player"`: `options` (player_id строками), `steps` (шаги с
+  `$choice.player_id`), `prompt`;
 - для `kind="combat"`: `monster_token_id`, `prompt`;
 - `location` — локация события: отложенные шаги (`take_clue`, `move`
   и т.п.) используют её после ответа игрока;
@@ -582,7 +585,11 @@ class EffectContext(BaseModel):
 | `roll_die`        | `branches`                                  | Простой бросок d6 (НЕ проверка): ветвление по результату (`min`/`max`; границы могут быть `"half_investigators"` / `"investigators"`) |
 | `optional`        | `cost?`, `steps`, `else?`, `prompt?`        | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional); цена — улики/собранность/предмет (`item_type`+`subtype`); `else` — «В противном случае» |
 | `choose_location` | `from?`, `adjacent?`, `locations?`, `player_id?`, `steps`, `prompt?` | Выбор локации игроком: `pending_choice` (kind=location), шаги с `$choice.location` |
-| `grant_action`    | `target`, `modifier?`                       | Передать действие другому сыщику (Этап 3 — заглушка) |
+| `choose_player`   | `player_id?`, `exclude_self?`, `steps`, `prompt?` | Выбор сыщика игроком: `pending_choice` (kind=player), шаги с `$choice.player_id`; один вариант — сразу |
+| `grant_action`    | `target`, `modifier?`                       | Выдать сыщику доп. действие (вне очереди, `turn.granted_actions`); `target` — id или `$choice.player_id` |
+| `modify_cost`     | `amount?`, `min?`                           | Пассивка: изменить цену карт резерва (читает `do_acquire`; Боб: −1, min 1) |
+| `acquire_gift`    | —                                           | Пассивка: разрешить дарить купленные активы (Чарли; `AcquirePayload.recipients`) |
+| `trade_anywhere`  | —                                           | Свойство: обмен в любой локации (читает `do_trade`; Боб) |
 | `log`             | `message`                                   | Записать в лог применения           |
 
 Лог применения шага — модель из `log_models` (union `EffectLogEntry` по

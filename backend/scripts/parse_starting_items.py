@@ -32,6 +32,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CARDS_GLOB = ROOT / "data" / "cards"
 OUTPUT_PATH = ROOT / "data" / "effects" / "investigators.json"
+# Ручная разметка способностей (passive/on_play): подмешивается в extra.
+ABILITIES_PATH = ROOT / "data" / "investigator_abilities.json"
 
 # Опечатки/разночтения в текстах листов сыщиков: нормализованное имя листа ->
 # нормализованное имя карты.
@@ -190,6 +192,9 @@ def parse_item(
 def main() -> None:
     all_cards, by_name = load_cards()
     investigators = [c for c in all_cards if c.get("type") == "Лист сыщика"]
+    abilities: dict[str, list[dict]] = {}
+    if ABILITIES_PATH.exists():
+        abilities = json.loads(ABILITIES_PATH.read_text(encoding="utf-8"))
     markup: dict[str, dict] = {}
     errors: list[str] = []
 
@@ -200,10 +205,12 @@ def main() -> None:
             steps.extend(parse_item(
                 line, by_name,
                 investigator=card.get("name") or "", errors=errors))
-        if steps:
-            markup[str(card["id"])] = {
-                "trigger": "on_start", "steps": steps,
-            }
+        extra = abilities.get(str(card["id"]))
+        if steps or extra:
+            effect: dict = {"trigger": "on_start", "steps": steps}
+            if extra:
+                effect["extra"] = extra
+            markup[str(card["id"])] = effect
 
     OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT_PATH.write_text(

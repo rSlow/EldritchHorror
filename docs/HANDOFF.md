@@ -23,8 +23,14 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **547 тест OK**, `manage.py check` чистый.
+- **557 тест OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «Пассивки: хук passive и Чарли/Боб» — `apply_investigator_passive`,
+    `modify_cost`, `acquire_gift`, `trade_anywhere`, реальный
+    `grant_action` (`turn.granted_actions`, действие вне очереди),
+    `choose_player` (`pending kind="player"`), `do_acquire`
+    (`base_cost`/`recipients`/подарки), `do_special` с листа сыщика,
+    разметка 12/45 (`data/investigator_abilities.json`);
   - «Стартовые предметы всех сыщиков (`on_start`)» — триггер `on_start`,
     `apply_start_effects` в `start_game`, `gain_ticket`, `improve_skill`
     (+`pending kind="skill"`), ресурсы (`ResourceItem`), именованный актив
@@ -591,7 +597,7 @@
 монстров (`on_horror_*`/`on_damage_*`/`on_*_lost`, `skip_damage`);
 `engine/traits.py` (таксономия), предметные колоды/резерв и публичный
 `/state`; `nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
-DSL; **547 тест OK**.
+DSL; **557 тест OK**.
 
 Сделано 14.12.2026 (продолжение): **3613 «выбор игрока»** — `optional`
 монстра приостанавливает бой (`pending.resume` = `CombatResume`), при
@@ -647,14 +653,24 @@ DSL; **547 тест OK**.
 (`Токио, Япония`→`tokyo`, `(локация 8)`→`space-8`, Люк — пусто, backlog).
 Пассивки/действия сыщиков (118 текстов) — следующий этап.
 
+Сделано следом-5: **хук `passive` и Чарли/Боб** — `apply_investigator_passive`
+(лист сыщика, сторона 0); `modify_cost` (скидка Боба, `PurchasedItem`
+`base_cost`/`cost`), `acquire_gift` (Чарли: `AcquirePayload.recipients`,
+`on_acquire` у получателя), `trade_anywhere` (Боб: обмен в любой локации),
+`grant_action` (реальное доп. действие вне очереди через
+`turn.granted_actions` + `phases.register_action`), `choose_player`
+(`pending kind="player"`), `do_special(card_id=None)` — особое действие с
+листа (`on_play`). Разметка Чарли/Боба — `data/investigator_abilities.json`
+(генератор подмешивает в `extra`). Остальные 57 сыщиков — backlog.
+
 Что дальше (по убыванию приоритета):
 1. **Колоды, фаза 4** (см. backlog): UI/API — корзина `uniques`, выбор
    карт при приобретении, выбор предмета из резерва (`from_reserve`),
    выдача «Задач» по Древнему/локации.
 2. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
-3. **Пассивки/действия сыщиков** (118 текстов, 59 сыщиков) — стартовые
-   предметы уже сделаны; пассивки размечать порциями (Чарли/Боб — см.
-   backlog), нужны `modify_cost`, `acquire_gift`, `grant_action`.
+3. **Пассивки/действия сыщиков** (остальные 57; 118 текстов) — стартовые
+   предметы и Чарли/Боб сделаны; остальные размечать порциями (нужны хуки
+   `on_check`/`on_combat` и модификаторы бросков по мере разметки).
 
 Сделано (13.12.2026): результаты боя (`FightResult`,
 `HorrorCheckResult`/`DamageCheckResult`, `MonsterDamageResult`,
@@ -975,6 +991,9 @@ TurnState` (`state` остаётся JSON-границей).
 - `test_starting_items` (12): `on_start` (билеты/ресурсы/`improve_skill`/
   выбор навыка), стартовые локации, разметка 59 сыщиков,
   `apply_start_effects`.
+- `test_investigator_abilities` (10): пассивки и действия Чарли/Боба
+  (скидка в резерве, подарки/`on_acquire` у получателя, выбор сыщика и
+  доп. действие вне очереди, обмен в любой локации).
 - `test_actions`: `AcquireTests` (+1: тег «Долга» при ссуде и сброс по
   категории «Соглашение»).
 - `test_combat`: `AmbushCombatTests` (2) + сохранение reaction-pending
@@ -986,7 +1005,7 @@ TurnState` (`state` остаётся JSON-границей).
 - `test_reactions`: `LocationChoiceTests` (4) + очередь (3: sequential
   optional/не-голова, две реакции на потери, `adopt_combat_pending`).
 - `test_mythos`: `ReckoningMarkupTests` (20), `OnSpawnMarkupTests` (2).
-- Итого **547 тест OK**.
+- Итого **557 тест OK**.
 
 ## ВАЖНО (окружение)
 

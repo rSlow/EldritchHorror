@@ -480,6 +480,9 @@ class TurnState(BaseModel):
     active_player_id: int | None = None
     actions_done: list[str] = Field(default_factory=list)
     passed: list[int] = Field(default_factory=list)
+    # Выданные дополнительные действия (player_id -> сколько осталось):
+    # Чарли Кейн / эффекты «немедленно совершить 1 дополнительное действие».
+    granted_actions: dict[int, int] = Field(default_factory=dict)
 
 
 class Deck(BaseModel):
@@ -615,7 +618,10 @@ class PendingChoice(BaseModel):
     - `kind="location"` — выбор локации игроком: `options` (допустимые
       id), `steps` (что применить с `$choice.location`), `prompt`.
     - `kind="skill"` — выбор навыка (улучшение): `options` (имена
-      навыков), `amount` (на сколько улучшить), `prompt`.
+      навыков), `amount` (на сколько улучшить), `prompt`;
+    - `kind="player"` — выбор сыщика (например, кому передать действие):
+      `options` (player_id строками), `steps` (что применить с
+      `$choice.player_id`), `prompt`.
 
     `resume` — данные продолжения после ответа:
     - бой: `{"stage": "horror"|"damage", "token_id": ..., "loss": ...}`;
@@ -630,6 +636,7 @@ class PendingChoice(BaseModel):
     id: str
     kind: Literal[
         "reaction", "optional", "grant", "combat", "location", "skill",
+        "player",
     ] = "reaction"
     player_id: int
     card_id: int | None = None

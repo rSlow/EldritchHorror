@@ -434,13 +434,50 @@ class OptionalLog(LogEntryBase):
     log: list["EffectLogEntry"] = Field(default_factory=list)
 
 
+class ModifyCostLog(LogEntryBase):
+    """op=modify_cost: пассивка изменения цены карт резерва (читает do_acquire)."""
+
+    op: Literal["modify_cost"] = "modify_cost"
+    player_id: int
+    amount: int = -1
+    min_cost: int = 0
+
+
+class AcquireGiftLog(LogEntryBase):
+    """op=acquire_gift: пассивка «можно позволить другим взять карты»."""
+
+    op: Literal["acquire_gift"] = "acquire_gift"
+    player_id: int
+
+
+class TradeAnywhereLog(LogEntryBase):
+    """op=trade_anywhere: обмен в любой локации (флаг для do_trade)."""
+
+    op: Literal["trade_anywhere"] = "trade_anywhere"
+    player_id: int = 0
+
+
+class ChoosePlayerLog(LogEntryBase):
+    """op=choose_player: выбор сыщика игроком."""
+
+    op: Literal["choose_player"] = "choose_player"
+    options: list[str] = Field(default_factory=list)
+    pending: bool = False
+    pending_id: str | None = None
+    chosen: int | None = None
+    skipped: str | None = None
+    log: list["EffectLogEntry"] = Field(default_factory=list)
+
+
 class GrantActionLog(LogEntryBase):
-    """op=grant_action: передача действия (заглушка)."""
+    """op=grant_action: выдано дополнительное действие (target_player_id)."""
 
     op: Literal["grant_action"] = "grant_action"
+    player_id: int | None = None
     target: str | int = "other"
+    target_player_id: int | None = None
     modifier: int | None = None
-    deferred: bool = True
+    deferred: bool = False
 
 
 class LogLog(LogEntryBase):
@@ -483,6 +520,10 @@ LOG_MODELS = (
     StartCombatLog,
     AmbushLog,
     ChooseLocationLog,
+    ChoosePlayerLog,
+    ModifyCostLog,
+    AcquireGiftLog,
+    TradeAnywhereLog,
     ModifyDoomLog,
     PlaceClueLog,
     DiscardClueLog,
@@ -508,6 +549,7 @@ for _model in (
     FlipSelfLog,
     RollDieLog,
     ChooseLocationLog,
+    ChoosePlayerLog,
     OptionalLog,
     SpawnMonsterLog,
 ):

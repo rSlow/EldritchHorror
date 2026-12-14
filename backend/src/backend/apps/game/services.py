@@ -820,7 +820,7 @@ def resolve_reaction(
     kind = pending.kind
     label = {"reaction": "реакция", "optional": "необязательный шаг",
              "grant": "передача действия", "location": "выбор локации",
-             "skill": "выбор навыка"}.get(
+             "skill": "выбор навыка", "player": "выбор сыщика"}.get(
                  kind, "выбор")
     log(game, f"{user.name}: {label} {'применён' if apply else 'отклонён'}")
     # API/WebSocket получают JSON — модели конвертируем в dict.

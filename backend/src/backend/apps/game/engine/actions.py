@@ -107,6 +107,9 @@ class AcquirePayload(ActionPayload):
     buy_card_ids: list[int] = Field(default_factory=list)
     discard_reserve_id: int | None = None
     take_loan: bool = False
+    # Кому передать купленные карты (card_id -> player_id). Только при
+    # пассивке `acquire_gift` (Чарли Кейн).
+    recipients: dict[int, int] = Field(default_factory=dict)
 
 
 class TradeItem(ActionPayload):
@@ -221,6 +224,10 @@ class PurchasedItem(BaseModel):
     card_id: int
     name: str = ""
     cost: int = 0
+    # Цена до скидки (пассивка modify_cost, Боб Дженкинс)
+    base_cost: int = 0
+    # Кому ушла карта (acquire_gift; None — сам покупатель)
+    recipient_id: int | None = None
 
 
 class RestResult(BaseModel):
@@ -455,6 +462,7 @@ def do_acquire(
     buy_card_ids: list[int] | None = None,
     discard_reserve_id: int | None = None,
     take_loan: bool = False,
+    recipients: dict[int, int] | None = None,
     rng=None,
 ) -> dict[str, Any]:
     """Приобретение активов.
@@ -464,6 +472,14 @@ def do_acquire(
     ещё нет. Покупка — только карты ИЗ РЕЗЕРВА (4 открытые карты активов);
     сумма цен ≤ денег. Вместо покупки можно сбросить 1 карту резерва.
     После действия резерв добирается до 4 из колоды.
+
+    Пассивки листа сыщика (`passive`) читаются здесь:
+    - `modify_cost` — меняет цену карт резерва (Боб: −1, минимум 1);
+      в результате `PurchasedItem.base_cost` — цена до скидки, `cost` —
+      фактическая;
+    - `acquire_gift` — можно позволить другим сыщикам взять купленные
+      карты: `recipients` (card_id → player_id), `on_acquire` подаренной
+      карты срабатывает у получателя.
 
     buy_card_ids — какие активы купить (id карт из резерва);
     discard_reserve_id — какую карту резерва сбросить (вместо покупки).
@@ -480,6 +496,48 @@ def do_acquire(
     if _monsters_in_location(game, location):
         raise ActionError("В городе есть монстры — покупка невозможна")
 
+    # Пассивки листа сыщика: скидка в резерве (modify_cost) и право
+    # дарить купленные карты (acquire_gift).
+    from apps.game.engine import effect_hooks
+    from apps.game.engine.effects import EffectContext
+    from apps.game.engine.state import get_investigator
+
+    passive_run = effect_hooks.apply_investigator_passive(
+        game, player_id, ctx=EffectContext(location=location))
+    cost_mods: list[tuple[int, int]] = []
+    gift_allowed = False
+
+    def _read_passive_log(entries) -> None:
+        nonlocal gift_allowed
+        for entry in entries:
+            if entry.op == "modify_cost":
+                cost_mods.append((int(entry.amount), int(entry.min_cost)))
+            elif entry.op == "acquire_gift":
+                gift_allowed = True
+            for attr in ("branch", "back_log", "log"):
+                sub = getattr(entry, attr, None)
+                if isinstance(sub, list):
+                    _read_passive_log(sub)
+
+    _read_passive_log(list(passive_run.log))
+
+    def _price(card_cost: int) -> int:
+        value = int(card_cost or 0)
+        for amount_step, minimum in cost_mods:
+            value = max(int(minimum), value + int(amount_step))
+        return max(0, value)
+
+    receivers = {int(k): int(v) for k, v in (recipients or {}).items()}
+    if receivers:
+        if not gift_allowed:
+            raise ActionError(
+                "Нет свойства позволять другим сыщикам брать карты")
+        if not set(receivers).issubset(set(buy_card_ids)):
+            raise ActionError("Получатель указан для некупленной карты")
+        for rid in receivers.values():
+            if rid not in state.investigators:
+                raise ActionError("Получатель не найден в партии")
+
     # Проверка Общения
     check = roll_check(effective_skill(inv, "Общение"), skill="Общение", rng=rng)
     money = check.successes
@@ -495,19 +553,34 @@ def do_acquire(
     # Покупка активов из резерва
     purchased: list[PurchasedItem] = []
     spent = 0
+    invs: dict[int, InvestigatorState] = {player_id: inv}
+
+    def _recipient_inv(recipient_id: int) -> InvestigatorState:
+        if recipient_id in invs:
+            return invs[recipient_id]
+        target_inv = get_investigator(game, recipient_id)
+        if target_inv is None:
+            raise ActionError("Получатель не найден в партии")
+        invs[recipient_id] = target_inv
+        return target_inv
+
     for card_id in buy_card_ids:
         if card_id not in reserve:
             raise ActionError("Актив не в резерве")
         card = Card.objects.filter(id=card_id, card_type="Актив").first()
         if not card:
             raise ActionError(f"Актив {card_id} не найден")
-        price = int(card.cost or 0)
+        base_price = int(card.cost or 0)
+        price = _price(base_price)
         if spent + price > money:
             raise ActionError("Недостаточно средств для покупки")
         spent += price
+        recipient_id = receivers.get(card_id, player_id)
+        target_inv = _recipient_inv(recipient_id)
         purchased.append(PurchasedItem(
-            card_id=card.id, name=card.name, cost=price))
-        inv.inventory.assets.append(
+            card_id=card.id, name=card.name, cost=price,
+            base_cost=base_price, recipient_id=recipient_id))
+        target_inv.inventory.assets.append(
             make_card_item(
                 "asset", card_id=card.id, name=card.name,
                 subtype=card.subtype or "")
@@ -534,7 +607,8 @@ def do_acquire(
                 "Долг", card_id=debt.id, subtype=debt.subtype or ""
             )
 
-    _save_inv(game, player_id, inv)
+    for pid, inv_model in invs.items():
+        _save_inv(game, pid, inv_model)
 
     # Резерв: сохранить изменения и добрать до 4 (один раз в конце действия)
     from apps.game.engine.state import refill_asset_reserve, return_card_to_deck
@@ -551,28 +625,32 @@ def do_acquire(
     # Эффекты «Взяв эту карту, …» (on_acquire) для каждого купленного актива.
     # Применяются ПОСЛЕ добавления в инвентарь, чтобы discard_self/flip_self
     # могли найти карту-источник. Карта-услуга (discard_self) при этом
-    # убирается из инвентаря.
-    from apps.game.engine import effect_hooks, reactions
-    from apps.game.engine.effects import EffectContext
+    # убирается из инвентаря. Подаренная карта (acquire_gift) срабатывает
+    # у получателя (он её «берёт»).
+    from apps.game.engine import reactions
 
     loss_guard = reactions.make_loss_guard(game)
     acquire_effects: list[CardEffectRun] = []
     for item in purchased:
+        recipient_id = int(item.recipient_id or player_id)
         card = Card.objects.filter(id=item.card_id).first()
         if not card:
             continue
+        recipient_inv = get_investigator(game, recipient_id)
+        recipient_location = (
+            recipient_inv.location_id if recipient_inv else location)
         res = effect_hooks.apply_card_effect(
-            game, card, player_id=player_id, trigger=EffectTrigger.ON_ACQUIRE,
-            side=0, ctx=EffectContext(location=location),
+            game, card, player_id=recipient_id, trigger=EffectTrigger.ON_ACQUIRE,
+            side=0, ctx=EffectContext(location=recipient_location),
             loss_guard=loss_guard,
         )
         if res.applied or res.error:
             acquire_effects.append(CardEffectRun(
                 card_id=card.id, applied=res.applied,
                 log=res.log, error=res.error))
-        # discard_self: убираем карту-услугу из инвентаря
+        # discard_self: убираем карту-услугу из инвентаря получателя
         if _effect_discards_self(res):
-            _remove_from_inventory(game, player_id, card.id)
+            _remove_from_inventory(game, recipient_id, card.id)
 
     return AcquireResult(
         check=CheckSummary(successes=check.successes, rolls=check.rolls),
@@ -643,7 +721,26 @@ def do_trade(
     if to_inv is None:
         raise ActionError("Получатель не найден в партии")
 
-    if from_inv.location_id != to_inv.location_id:
+    # Пассивка/свойство trade_anywhere (Боб Дженкинс): обмен возможен с
+    # сыщиком в любой локации (упрощение его «Действия:» через обычный обмен).
+    from apps.game.engine import effect_hooks
+    from apps.game.engine.effects import EffectContext
+
+    passive_run = effect_hooks.apply_investigator_passive(
+        game, player_id, ctx=EffectContext(location=from_inv.location_id))
+
+    def _has_trade_anywhere(entries) -> bool:
+        for entry in entries:
+            if entry.op == "trade_anywhere":
+                return True
+            for attr in ("branch", "back_log", "log"):
+                sub = getattr(entry, attr, None)
+                if isinstance(sub, list) and _has_trade_anywhere(sub):
+                    return True
+        return False
+
+    if (from_inv.location_id != to_inv.location_id
+            and not _has_trade_anywhere(list(passive_run.log))):
         raise ActionError("Обмен возможен только в одной локации")
 
     if not items:
@@ -881,7 +978,58 @@ def do_special(
     inv = _inv(game, player_id)
 
     if card_id is None:
-        return SpecialResult(payload=payload)
+        # Особое действие с ЛИСТА сыщика: эффект стороны 0 с триггером
+        # on_play («Действие:» на листе — например, Чарли Кейн).
+        if inv.card_id is None:
+            return SpecialResult(payload=payload)
+        sheet = Card.objects.filter(id=inv.card_id).first()
+        if sheet is None or not sheet.effect:
+            return SpecialResult(payload=payload)
+        from pydantic import ValidationError
+
+        from apps.game.engine import effect_models
+
+        try:
+            model = effect_models.parse_effect(sheet.effect)
+            side_eff = effect_models.side_of(model, 0)
+            steps = effect_models.side_trigger_steps(
+                side_eff, EffectTrigger.ON_PLAY)
+        except ValidationError:
+            steps = None
+        if not steps:
+            return SpecialResult(card_id=sheet.id, payload=payload)
+
+        state = load_game_state(game)
+        used = list(state.special_actions_used)
+        if sheet.id in used:
+            raise ActionError(
+                "Особое действие этого компонента уже выполнено в этом раунде")
+
+        from apps.game.engine import effect_hooks, reactions
+        from apps.game.engine.effects import EffectContext
+
+        ctx = EffectContext(
+            location=inv.location_id,
+            monster_token_id=monster_token_id,
+            choice=choice,
+            rng=rng,
+        )
+        loss_guard = reactions.make_loss_guard(game)
+        res = effect_hooks.apply_card_effect(
+            game, sheet, player_id=player_id, trigger=EffectTrigger.ON_PLAY,
+            side=0, ctx=ctx, loss_guard=loss_guard,
+        )
+        if res.error:
+            raise ActionError(res.error)
+        state = load_game_state(game)
+        used = list(state.special_actions_used)
+        if sheet.id not in used:
+            used.append(sheet.id)
+        state.special_actions_used = used
+        save_game_state(game, state)
+        return SpecialResult(
+            card_id=sheet.id, side=0, applied=res.applied,
+            log=res.log, payload=payload)
 
     # Карта должна быть в инвентаре сыщика
     item = _find_inventory_item(inv, card_id)
@@ -1049,6 +1197,7 @@ def perform_action(
             buy_card_ids=payload.buy_card_ids,
             discard_reserve_id=payload.discard_reserve_id,
             take_loan=payload.take_loan,
+            recipients=payload.recipients,
             rng=rng,
         )
     if isinstance(payload, TradePayload):

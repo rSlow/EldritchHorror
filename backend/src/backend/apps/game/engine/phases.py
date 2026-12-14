@@ -129,13 +129,41 @@ def init_turn(game: Game) -> TurnState:
 # ---------------------------------------------------------------------------
 
 
+def grant_action(
+    game: Game, player_id: int, *, count: int = 1, modifier: int | None = None
+) -> TurnState:
+    """Выдать сыщику дополнительное действие (немедленно, вне очереди).
+
+    Например, действие Чарли Кейна. Кредит хранится в
+    `turn.granted_actions[player_id]`; `register_action` разрешает такому
+    сыщику выполнить действие, даже когда он не активный. `modifier`
+    (временный модификатор навыков) пока не применяется — хранится на
+    будущее (см. backlog).
+    """
+    from apps.game.engine.state import load_game_state
+
+    if int(player_id) not in load_game_state(game).investigators:
+        raise PhaseError("Сыщик не найден в партии")
+    turn = get_turn_state(game)
+    if turn.phase != PHASE_ACTION:
+        raise PhaseError("Дополнительное действие доступно только в фазе действий")
+    pid = int(player_id)
+    turn.granted_actions[pid] = (
+        int(turn.granted_actions.get(pid, 0)) + max(1, int(count)))
+    _save_turn_state(game, turn)
+    return turn
+
+
 def register_action(game: Game, player_id: int, action: str) -> TurnState:
     """Регистрирует выполненное действие активного игрока.
 
     Правила:
     - ход только активного игрока;
     - одно и то же действие нельзя дважды за раунд;
-    - не больше двух действий за ход.
+    - не больше двух действий за ход;
+    - выданное дополнительное действие (`granted_actions`, Чарли Кейн)
+      позволяет сыщику выполнить действие вне очереди, не меняя
+      активного игрока.
 
     Возвращает обновлённый turn. НЕ переключает ход — это делает
     advance_turn (после 2 действий или явного «пас»).
@@ -144,7 +172,16 @@ def register_action(game: Game, player_id: int, action: str) -> TurnState:
     if turn.phase != PHASE_ACTION:
         raise PhaseError("Сейчас не фаза действий")
     if turn.active_player_id != player_id:
-        raise PhaseError("Сейчас не ваш ход")
+        granted = int(turn.granted_actions.get(player_id, 0))
+        if granted <= 0:
+            raise PhaseError("Сейчас не ваш ход")
+        # Дополнительное действие вне очереди: расходуем кредит.
+        if granted == 1:
+            turn.granted_actions.pop(player_id, None)
+        else:
+            turn.granted_actions[player_id] = granted - 1
+        _save_turn_state(game, turn)
+        return turn
 
     if action in turn.actions_done:
         raise PhaseError("Это действие уже выполнено в этом раунде")
@@ -181,6 +218,8 @@ def advance_turn(game: Game) -> TurnState:
     if active not in turn.passed:
         turn.passed.append(active)
     turn.actions_done = []
+    # Выданные дополнительные действия не переживают конец хода
+    turn.granted_actions = {}
 
     order = turn_order(game)
     all_ids = [p.id for p in order]
@@ -208,6 +247,7 @@ def advance_phase(game: Game) -> TurnState:
         turn.phase = new_phase
         turn.passed = []
         turn.actions_done = []
+        turn.granted_actions = {}
         order = turn_order(game)
         turn.active_player_id = order[0].id if order else None
         _save_turn_state(game, turn)
@@ -236,6 +276,8 @@ def _reset_round_flags(game: Game) -> None:
         inv.local_actions_used = []
         inv.local_paths_used = False
     state.special_actions_used = []
+    if state.turn is not None:
+        state.turn.granted_actions = {}
     save_game_state(game, state)
 
 

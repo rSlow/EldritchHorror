@@ -166,6 +166,31 @@
         "item_type": "asset",
         "name": "Личный помощник"
       }
+    ],
+    "extra": [
+      {
+        "trigger": "passive",
+        "steps": [
+          {
+            "op": "acquire_gift"
+          }
+        ]
+      },
+      {
+        "trigger": "on_play",
+        "steps": [
+          {
+            "op": "choose_player",
+            "prompt": "Кому дать дополнительное действие?",
+            "steps": [
+              {
+                "op": "grant_action",
+                "target": "$choice.player_id"
+              }
+            ]
+          }
+        ]
+      }
     ]
   },
   "13": {
@@ -689,6 +714,21 @@
         "op": "gain",
         "target": "self",
         "clues": 1
+      }
+    ],
+    "extra": [
+      {
+        "trigger": "passive",
+        "steps": [
+          {
+            "op": "modify_cost",
+            "amount": -1,
+            "min": 1
+          },
+          {
+            "op": "trade_anywhere"
+          }
+        ]
       }
     ]
   },

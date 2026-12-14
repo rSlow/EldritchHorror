@@ -184,6 +184,39 @@ def apply_start_effects(game, *, rng: Any = None) -> list:
     return results
 
 
+def apply_investigator_passive(
+    game,
+    player_id: int,
+    *,
+    ctx: effects.EffectContext | dict | None = None,
+    loss_guard: Any = None,
+) -> CardEffectRun:
+    """Применяет `passive`-эффект листа сыщика (сторона 0).
+
+    Пассивки читаются действиями (например, `do_acquire` — скидка Боба
+    `modify_cost` и подарки Чарли `acquire_gift`): эффект применяется,
+    действие смотрит его лог. Контекст дополняется `player_id` и
+    локацией сыщика.
+    """
+    from apps.game.engine.state import get_investigator
+
+    inv = get_investigator(game, player_id)
+    if inv is None or inv.card_id is None:
+        return CardEffectRun()
+    card = Card.objects.filter(id=inv.card_id).first()
+    if card is None or not card.effect:
+        return CardEffectRun()
+    full_ctx = effects.EffectContext.from_any(ctx)
+    if full_ctx.player_id is None:
+        full_ctx.player_id = int(player_id)
+    if not full_ctx.location:
+        full_ctx.location = inv.location_id
+    return apply_card_effect(
+        game, card, player_id=int(player_id),
+        trigger=EffectTrigger.PASSIVE, side=0, ctx=full_ctx,
+        loss_guard=loss_guard)
+
+
 def apply_inventory_trigger(
     game: Game,
     player_id: int,

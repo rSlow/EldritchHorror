@@ -780,8 +780,55 @@ class OptionalStep(TargetedStep):
     else_steps: list["Step"] = Field(default_factory=list, alias="else")
 
 
+class ChoosePlayerStep(StepBase):
+    """Выбор сыщика игроком (op=choose_player).
+
+    Варианты — сыщики партии (кроме выбирающего, если `exclude_self`).
+    Отложенные `steps` применяются с `$choice.player_id`. Если вариант
+    один — шаги применяются сразу без вопроса.
+    """
+
+    op: Literal["choose_player"] = "choose_player"
+    player_id: Ref | None = None
+    exclude_self: bool = True
+    steps: list["Step"] = Field(default_factory=list)
+    prompt: str = ""
+
+
+class ModifyCostStep(StepBase):
+    """Пассивка: изменить цену карт резерва (op=modify_cost).
+
+    Читается действием «Приобретение активов» (например, Боб Дженкинс:
+    `amount=-1`, `min=1`).
+    """
+
+    op: Literal["modify_cost"] = "modify_cost"
+    amount: int = -1
+    min_cost: int = Field(0, alias="min")
+
+
+class AcquireGiftStep(StepBase):
+    """Пассивка: разрешить дарить купленные активы другим (op=acquire_gift)."""
+
+    op: Literal["acquire_gift"] = "acquire_gift"
+
+
+class TradeAnywhereStep(StepBase):
+    """Пассивка/свойство: обмен с сыщиком в любой локации (op=trade_anywhere).
+
+    Читается действием «Обмен» (Боб Дженкинс; упрощение его «Действия:»).
+    """
+
+    op: Literal["trade_anywhere"] = "trade_anywhere"
+
+
 class GrantActionStep(StepBase):
-    """Передать действие другому сыщику (op=grant_action, заглушка)."""
+    """Передать дополнительное действие сыщику (op=grant_action).
+
+    `target` — сыщик (id или `$choice.player_id`); он может немедленно
+    совершить 1 дополнительное действие (вне очереди, через
+    `phases.register_action`).
+    """
 
     op: Literal["grant_action"] = "grant_action"
     target: str | int = "other"
@@ -828,6 +875,10 @@ STEP_MODELS = (
     StartCombatStep,
     AmbushStep,
     ChooseLocationStep,
+    ChoosePlayerStep,
+    ModifyCostStep,
+    AcquireGiftStep,
+    TradeAnywhereStep,
     ModifyDoomStep,
     PlaceClueStep,
     DiscardClueStep,
