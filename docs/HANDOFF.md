@@ -23,8 +23,17 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **567 тест OK**, `manage.py check` чистый.
+- **591 тест OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «Core-действия сыщиков, часть 2: выбор монстра и новые операции»
+    (`eba0e5e`) — операции `choose_monster` (+`pending kind="monster"`),
+    `remove_monsters_in_location`, `exchange_health_sanity`;
+    `choose_location` (`path_type`/`any_location`); `gain_item`
+    (`from_discard` + fallback по `$choice`-ссылке); `trade_anywhere.items`;
+    `monsters_in_location` (фильтры `name`/`gate_location`);
+    `effects.bind_deferred` (вложенные выборы); размечены действия core
+    Дианы/Жаклин/Лео/Лили/Марка/Нормана/Сайласа; `investigator_abilities.json`
+    теперь версионируется (исключение в `.gitignore`);
   - «Core-пассивки и хуки проверок» — `bonus_dice`, `monster_check_cap`,
     `prevent_delay`, `double_improve`, условие `location_type`, фильтры
     `for_each_investigator`, хуки `investigator_check_bonus`/`caps`/`ops`,
@@ -593,10 +602,12 @@
 
 ## Следующий шаг
 
-**Актуальный следующий шаг (14.12.2026):** продолжить пассивки/действия
-сыщиков по core (см. ниже), затем колоды фаза 4 и тексты Мифа. Всё
-сделанное — в коммитах до `cba6300` включительно, дерево чистое,
-**567 тестов OK**.
+**Актуальный следующий шаг (14.12.2026):** по core-сыщикам остались
+действия Акачи (стопка жетонов врат — см. backlog) и Лолы (жетоны
+улучшений `+1/+2` — нужна отдельная модель жетонов), пассивки Акачи/
+Жаклин/Лолы/Нормана/Триш и Дженни («Долг»); затем колоды фаза 4 и
+тексты Мифа. Всё сделанное — в коммитах до `eba0e5e` включительно,
+дерево чистое, **591 тест OK**.
 
 **Дальнейшая разметка эффектов** (см. `docs/backlog.md`):
 `extra="forbid"` уже включён, разметка `data/effects/core.json` проходит.
@@ -705,10 +716,11 @@ modifier=2)`.
    выдача «Задач» по Древнему/локации.
 2. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
 3. **Пассивки/действия сыщиков** — стартовые предметы (все 59), хук
-   `passive`, Чарли/Боб, действие Дженни и core-пассивки
-   2/3/5/6/8/10/11 сделаны. Осталось по core: действия Акачи/Дианы/Лео/
-   Лили/Жаклин/Лолы/Марка/Нормана/Сайласа и пассивки Жаклин/Лолы/
-   Нормана/Триш/Дженни («Долг»); остальные 46 сыщиков — порциями.
+   `passive`, Чарли/Боб, действие Дженни, core-пассивки 2/3/5/6/8/10/11
+   и core-действия 3/4/5/6/8/9/10/11/12 сделаны. Осталось по core:
+   действия Акачи (стопка жетонов врат) и Лолы (жетоны улучшений),
+   пассивки Акачи/Жаклин/Лолы/Нормана/Триш и Дженни («Долг»);
+   остальные 46 сыщиков — порциями.
 4. Банк жетонов улик/врат (случайные локации), мелочи.
 
 Сделано (13.12.2026): результаты боя (`FightResult`,
@@ -1044,7 +1056,52 @@ TurnState` (`state` остаётся JSON-границей).
 - `test_reactions`: `LocationChoiceTests` (4) + очередь (3: sequential
   optional/не-голова, две реакции на потери, `adopt_combat_pending`).
 - `test_mythos`: `ReckoningMarkupTests` (20), `OnSpawnMarkupTests` (2).
-- Итого **567 тест OK**.
+- Итого **591 тест OK**.
+
+### Сессия 14.12.2026 — core-действия сыщиков, часть 2
+
+Коммит `eba0e5e`. Закрыты действия core-сыщиков (кроме Акачи/Лолы):
+
+- **Диана (3)**: «если в локации есть культист — либо сбросьте всех
+  монстров, либо переместите этого культиста в любую другую локацию».
+  Разметка: `if monsters_in_location(name="Культист")` → `optional`
+  (`steps`: `remove_monsters_in_location`, `else`: `choose_monster` →
+  `choose_location(any_location)` → `move_monster`). «Либо…либо…»
+  выражено через `optional` (ветка отказа = перемещение культиста).
+- **Марк (8)**: `lose health 1` + `choose_monster` → `damage_monster`
+  (один монстр — сразу, несколько — `kind="monster"`).
+- **Лили (6)**: `exchange_health_sanity` — направление/количество в
+  `choice={"source": "health"|"sanity", "amount": N}`.
+- **Жаклин (4)**: действие «обмен уликами в любой локации» — пассивка
+  `trade_anywhere.items=["clue"]` (обычное действие «Обмен»; как у Боба).
+- **Лео (5)**: `check Общение` → `gain_item asset subtype="Союзник"
+  from_reserve+from_discard` (колоду не трогает; `choice.card_id` —
+  явный выбор).
+- **Норман (9)**: `if monsters_in_location(gate_location)` → `optional
+  cost.clues=2` → `choose_monster(gate_location)` → `remove_monster`.
+- **Сайлас (10)**: `choose_location(path_type="ship")` → `move` +
+  `grant_action(target="self")`.
+- **Новое в DSL/движке**: `choose_monster` (`pending kind="monster"`,
+  ответ `/reaction` с `choice={"monster_token_id": N}`, оба ключа
+  `monster_token_id`/`token_id`); `remove_monsters_in_location` (эпические
+  пропускаются); `exchange_health_sanity`; `choose_location.path_type`/
+  `any_location`; `gain_item.from_discard` (+`state.draw_from_discard`,
+  `state.take_card_from_sources`, fallback для `$choice`-ссылки карты);
+  `trade_anywhere.items` (фильтр видов в `do_trade`); `monsters_in_location`
+  — фильтры `name`/`gate_location`; `effects.bind_deferred` (привязка
+  выбранных значений родительского выбора для вложенных pending).
+- **Логи**: `ChooseMonsterLog`, `RemoveMonstersInLocationLog`,
+  `ExchangeHealthSanityLog`, `TradeAnywhereLog.items`.
+- **Тесты**: `test_investigator_abilities.CoreAbilitiesPart2Tests` (24
+  теста: все действия выше, pending/ошибки выбора, резерв/сброс/колода
+  Лео, эпический монстр у Дианы, нехватка улик у Нормана и т.п.).
+- **`.gitignore`**: добавлено исключение `!backend/data/investigator_abilities.json`
+  (файл ручной разметки раньше был в игноре — теперь версионируется).
+- **Осталось по core**: действие Акачи (стопка жетонов врат), действие
+  Лолы (нужна модель жетонов улучшений `+1/+2`, сейчас навык — единый
+  `skill_modifiers`), пассивки Акачи/Жаклин/Лолы/Нормана/Триш и Дженни
+  («Долг») — им нужен учёт «раз в раунд» у пассивок и/или модель
+  перебросов уликами.
 
 ## ВАЖНО (окружение)
 

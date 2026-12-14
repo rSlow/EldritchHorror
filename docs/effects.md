@@ -284,6 +284,7 @@
 | `location` | Выбор локации `op=choose_location`        | `location` (id из `options`) |
 | `skill`    | Выбор навыка (`improve_skill` без `skill`) | `choice={"skill": "..."}` |
 | `player`   | Выбор сыщика (`op=choose_player`)         | `choice={"player_id": ...}` |
+| `monster`  | Выбор монстра (`op=choose_monster`)       | `choice={"monster_token_id": N}` |
 | `combat`   | Немедленный бой из эффекта                | через `POST /fight` |
 | `grant`    | Передача действия (Этап 3)                | согласиться/отказаться |
 
@@ -365,9 +366,12 @@
  ]}
 ```
 
-- Варианты — соседние локации от `from` (по карте мира) или явный
+- Варианты — соседние локации от `from` (по карте мира), либо явный
   список `locations` (можно ссылку `$ctx.x` на список, напр. из
-  `nearest_location` с `store_ties_as`).
+  `nearest_location` с `store_ties_as`); `path_type` (`train`/`ship`/
+  `path`/`local`) ограничивает соседей типом пути; `any_location: true`
+  — любая локация карты мира, кроме `from` (напр. «переместите в любую
+  другую локацию»).
 - Если вариант ровно один — вопрос не задаётся, шаги применяются сразу
   (по правилу «Ближайший» игрок выбирает только при равенстве; в логе
   `chosen` и вложенный `log`). Иначе ставится
@@ -377,6 +381,30 @@
   постановки** выбора (`effects.bind_ctx`), `$choice.location` —
   подставляется при ответе. Это же касается `op=optional`.
 - Если вариантов нет или pending уже стоит — шаг пропускается (лог).
+
+### `op=choose_monster` — выбор монстра игроком
+
+```jsonc
+{"op": "choose_monster",
+ "location": "$ctx.location",    // где искать (по умолчанию ctx.location)
+ "name": "Культист",             // фильтр по имени (необязательно)
+ "gate_location": false,         // искать в любой локации с вратами
+ "epic": null,                   // true/false — только эпические/обычные
+ "prompt": "Какого монстра выбрать?",
+ "steps": [
+   {"op": "damage_monster", "token_id": "$choice.monster_token_id",
+    "amount": 1}
+ ]}
+```
+
+- Ставит `pending_choice(kind="monster")` (ответ `/reaction` с
+  `choice={"monster_token_id": N}`); в отложенных шагах доступны
+  `$choice.monster_token_id` и `ctx.monster_token_id`.
+- Нет подходящих монстров — шаг пропускается (`skipped`); ровно один —
+  шаги применяются сразу (`chosen` в логе).
+- Вложенные выборы: `$ctx.*` и уже выбранные значения родительского
+  выбора привязываются к значениям (`bind_deferred`), поэтому цепочка
+  «выбор монстра → выбор локации → `move_monster`» работает.
 
 ### `op=roll_die` — простой бросок кубика
 
@@ -485,12 +513,13 @@ class EffectContext(BaseModel):
 |-------------------|---------------------------------------------|-------------------------------------|
 | `restore`         | `target`, `health?`, `sanity?`              | Восстановить здоровье/рассудок (до max) |
 | `lose`            | `target`, `health?`, `sanity?`              | Потерять здоровье/рассудок          |
+| `exchange_health_sanity` | `target`, `source?` (health/sanity), `amount?` | Потратить здоровье/рассудок, восстановив столько же другого (Лили); направление/число — из `choice` (`source`/`amount`), если не заданы полями; нехватка — `skipped` |
 | `gain`            | `target`, `clues?`, `focus?`, `resources?`  | Получить улики/собранность/ресурсы  |
 | `spend`           | `target`, `clues?`, `focus?`, `resources?`  | Потратить (ошибка, если не хватает) |
 | `gain_ticket`     | `target`, `transport`, `count?`             | Получить билет (train/ship/airship/caravan) |
 | `modify_skill`    | `target`, `skill`, `amount`, `duration?`    | Изменить навык (жетон/эффект)       |
 | `improve_skill`   | `target`, `skill?`, `amount?`               | Улучшить навык (потолок +2); без `skill` — выбор навыка (`pending kind="skill"`) |
-| `gain_item`       | `target`, `item_type`, `card_id?`/`card_external_id?`, `name?`, `subtype?`, `spell_kind?`, `max_cost?`, `from_reserve?` | Получить предмет: по карте (забирается из колоды/сброса/резерва), либо без id — из колоды/резерва по имени или фильтру |
+| `gain_item`       | `target`, `item_type`, `card_id?`/`card_external_id?`, `name?`, `subtype?`, `spell_kind?`, `max_cost?`, `from_reserve?`, `from_discard?` | Получить предмет: по карте (забирается из колоды/сброса/резерва), либо без id — из колоды/резерва по имени или фильтру; `from_reserve`/`from_discard` ОГРАНИЧИВАЮТ источники (только резерв и/или только сброс); `card_id`-ссылка `$choice.x` без выбора — fallback-поиск по фильтру |
 | `discard_item`    | `target`, `item_type`, `card_id?`/`card_external_id?`, `subtype?` | Сбросить предмет (`card_id` может быть ссылкой `$choice.x`; без id — последний подходящий) — в сброс/колоду по правилам |
 | `gain_condition`  | `target`, `code?`, `subtype?`               | Получить состояние (из колоды по коду/категории или случайное) |
 | `discard_condition` | `target`, `name?`, `subtype?`             | Сбросить состояние по имени или категории |
@@ -534,6 +563,7 @@ class EffectContext(BaseModel):
 |-------------------|---------------------------------------------|-------------------------------------|
 | `damage_monster`  | `token_id?` (или из ctx), `amount`          | Урон монстру (работает и для эпических) |
 | `remove_monster`  | `token_id?`                                 | Убрать монстра эффектом (эпического нельзя) |
+| `remove_monsters_in_location` | `location?`                     | Сбросить ВСЕХ монстров локации (по умолчанию ctx.location); эпические пропускаются (`skipped`) |
 | `spawn_monster`   | `location`, `card_external_id?`/`card_id?`, `name?`, `count?` | Выложить монстра(ов); карта по `external_id` — версионируемая разметка |
 | `heal_monster`    | `token_id?`, `amount?`, `full?`             | Восстановить здоровье монстра (снять раны; `full` — полностью) |
 | `move_monster`    | `token_id?`, `to_location`                  | Переместить монстра                 |
@@ -588,12 +618,13 @@ class EffectContext(BaseModel):
 | `double_improve`  | —                                           | Пассивка: улучшение навыка срабатывает дважды (Лили) — читает `improve_skill` |
 | `roll_die`        | `branches`                                  | Простой бросок d6 (НЕ проверка): ветвление по результату (`min`/`max`; границы могут быть `"half_investigators"` / `"investigators"`) |
 | `optional`        | `cost?`, `steps`, `else?`, `prompt?`        | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional); цена — улики/собранность/предмет (`item_type`+`subtype`); `else` — «В противном случае» |
-| `choose_location` | `from?`, `adjacent?`, `locations?`, `player_id?`, `steps`, `prompt?` | Выбор локации игроком: `pending_choice` (kind=location), шаги с `$choice.location` |
+| `choose_location` | `from?`, `adjacent?`, `path_type?`, `any_location?`, `locations?`, `player_id?`, `steps`, `prompt?` | Выбор локации игроком: `pending_choice` (kind=location), шаги с `$choice.location`; `path_type` — соседи только этого типа пути, `any_location` — любая другая локация карты мира |
+| `choose_monster`  | `location?`, `name?`, `gate_location?`, `epic?`, `player_id?`, `steps`, `prompt?` | Выбор монстра игроком: `pending_choice` (kind=monster), шаги с `$choice.monster_token_id`; нет монстров — skipped, один — сразу |
 | `choose_player`   | `player_id?`, `exclude_self?`, `location_type?`, `steps`, `prompt?` | Выбор сыщика игроком: `pending_choice` (kind=player), шаги с `$choice.player_id`; один вариант — сразу; `location_type` (city/wild/sea) фильтрует варианты |
 | `grant_action`    | `target`, `action?`, `skill?`, `modifier?`  | Выдать сыщику доп. действие (вне очереди, `turn.granted_actions`); `action` ограничивает вид действия; `skill`+`modifier` — временный модификатор навыка на это действие |
 | `modify_cost`     | `amount?`, `min?`                           | Пассивка: изменить цену карт резерва (читает `do_acquire`; Боб: −1, min 1) |
 | `acquire_gift`    | —                                           | Пассивка: разрешить дарить купленные активы (Чарли; `AcquirePayload.recipients`) |
-| `trade_anywhere`  | —                                           | Свойство: обмен в любой локации (читает `do_trade`; Боб) |
+| `trade_anywhere`  | `items?`                                    | Свойство: обмен в любой локации (читает `do_trade`; Боб); `items` — какие виды предметов разрешены на расстоянии (None — любые; Жаклин: `["clue"]`) |
 | `log`             | `message`                                   | Записать в лог применения           |
 
 Лог применения шага — модель из `log_models` (union `EffectLogEntry` по
