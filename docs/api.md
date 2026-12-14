@@ -147,7 +147,7 @@ PUT /api/game/games/{code}/mythos-config
 | POST | `/api/game/games/{code}/pass` | Завершить ход / сменить фазу |
 | POST | `/api/game/games/{code}/combat` | Бой с монстром (`token_id`, `clue_rerolls?`) |
 | POST | `/api/game/games/{code}/encounter` | Разыграть контакт (`kind`, `zone?`, `choice?`, `clue_rerolls?`) |
-| POST | `/api/game/games/{code}/reaction` | Ответ на ожидающий выбор (реакция / optional / локация / confirm); поля `apply`, `location`, `choice` |
+| POST | `/api/game/games/{code}/reaction` | Ответ на ожидающий выбор (реакция / optional / локация / confirm / выбор карты из резерва — `choice={"card_id": N}`); поля `apply`, `location`, `choice` |
 | POST | `/api/game/games/{code}/local-move` | Перемещение по местному пути (без действия) |
 | POST | `/api/game/games/{code}/lead` | Передать жетон ведущего |
 

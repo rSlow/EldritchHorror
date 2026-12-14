@@ -289,6 +289,7 @@
 | `grant`    | Передача действия (Этап 3)                | согласиться/отказаться |
 | `confirm`  | Pre-flight выбор опций «можете» (`engine/options.py`) | `choice={"selected": [id, ...]}` |
 | `gate_token` | Выбор верхнего жетона врат (`op=choose_gate_token`) | `choice={"gate_token": N}` |
+| `item`     | Выбор карты из резерва (`gain_item` с `from_reserve`, несколько подходящих) | `choice={"card_id": N}` |
 
 Поля модели:
 - `id`, `kind`, `player_id` — обязательные;
@@ -304,6 +305,10 @@
 - для `kind="player"`: `options` (player_id строками), `steps` (шаги с
   `$choice.player_id`), `prompt`;
 - для `kind="combat"`: `monster_token_id`, `prompt`;
+- для `kind="item"`: `options` (id карт резерва строками), `choices`
+  (`PendingOption`: `label` — название, `data` — `card_id`/`name`/`cost`),
+  `steps` (тот же `gain_item` с `card_id: "$choice.card_id"` и остаток
+  цепочки), `prompt`;
 - для `kind="confirm"`: `choices` — список `PendingOption` (`id`,
   `owner_id`, `kind`, `label`, `description`, `data`); `options` дублирует
   id; ответ — `choice={"selected": [id, ...]}` (подмножество);
@@ -569,7 +574,7 @@ class EffectContext(BaseModel):
 | `gain_ticket`     | `target`, `transport`, `count?`             | Получить билет (train/ship/airship/caravan) |
 | `modify_skill`    | `target`, `skill`, `amount`, `duration?`    | Изменить навык (жетон/эффект)       |
 | `improve_skill`   | `target`, `skill?`, `amount?`               | Улучшить навык (потолок +2); без `skill` — выбор навыка (`pending kind="skill"`) |
-| `gain_item`       | `target`, `item_type`, `card_id?`/`card_external_id?`, `name?`, `subtype?`, `spell_kind?`, `max_cost?`, `from_reserve?`, `from_discard?` | Получить предмет: по карте (забирается из колоды/сброса/резерва), либо без id — из колоды/резерва по имени или фильтру; `from_reserve`/`from_discard` ОГРАНИЧИВАЮТ источники (только резерв и/или только сброс); `card_id`-ссылка `$choice.x` без выбора — fallback-поиск по фильтру |
+| `gain_item`       | `target`, `item_type`, `card_id?`/`card_external_id?`, `name?`, `subtype?`, `spell_kind?`, `max_cost?`, `from_reserve?`, `from_discard?` | Получить предмет: по карте (забирается из колоды/сброса/резерва), либо без id — из колоды/резерва по имени или фильтру; `from_reserve`/`from_discard` ОГРАНИЧИВАЮТ источники (только резерв и/или только сброс); `card_id`-ссылка `$choice.x` без выбора — fallback-поиск по фильтру. `from_reserve` с несколькими подходящими картами — `pending kind="item"` (выбор игрока) |
 | `discard_item`    | `target`, `item_type`, `card_id?`/`card_external_id?`, `subtype?` | Сбросить предмет (`card_id` может быть ссылкой `$choice.x`; без id — последний подходящий) — в сброс/колоду по правилам |
 | `gain_condition`  | `target`, `code?`, `subtype?`               | Получить состояние (из колоды по коду/категории или случайное) |
 | `discard_condition` | `target`, `name?`, `subtype?`             | Сбросить состояние по имени или категории |
@@ -807,8 +812,18 @@ pre-flight опции (`engine/options.py`, `pending kind="confirm"`,
 - **Дубликаты**: заклинание/состояние, копия которого уже есть, сбрасывается
   и тянется снова; если у сыщика уже все копии — карту он не получает
   (`GainItemLog.skipped`, без ошибки).
-- «Задачи» (`Card.subtype` = «Задача») случайно не выдаются — только
-  явным фильтром/картой. «Возьмите случайный актив» берёт только обычные
+- **Выбор карты из резерва** (правило «Получение карты из резерва»):
+  сыщик берёт из резерва одну подходящую карту **на свой выбор**.
+  `gain_item` с `from_reserve`: несколько подходящих карт → `pending
+  kind="item"` (`options` — id карт, `choices` — названия/цены,
+  `GainItemLog.pending/pending_id/options`); одна — берётся сразу; ни
+  одной — добор из сброса (`from_discard`) или пропуск. Ответ —
+  `/reaction` с `choice={"card_id": N}`. Остаток цепочки эффекта после
+  `gain_item` откладывается до ответа (`effects._attach_continuation`,
+  `reactions.append_pending_steps`).
+- «Задача» (`Card.subtype` = «Задача») — обычный подтип (личное задание;
+  бывает и у уникальных, и у обычных активов): отдельного исключения из
+  случайных выдач нет. «Возьмите случайный актив» берёт только обычные
   активы: уникальный — лишь по прямому указанию.
 - `discard_item` возвращает карту по правилам: двусторонние
   (заклинания/состояния/уникальные активы) сразу замешиваются в колоду,
