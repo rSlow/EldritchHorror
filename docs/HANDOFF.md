@@ -20,10 +20,13 @@
   `services.py`, `consumers.py`;
 - `tests/` — все тесты (`test_*.py`, `test_helpers.py`).
 
-## Текущий статус (эстафета, 14.12.2026)
+## Текущий статус (эстафета, 15.12.2026)
 
-- Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **637 тестов OK**, `manage.py check` чистый.
+- Ветка `master`, **665 тестов OK**, `manage.py check` чистый.
+- Последний коммит — «Перебросы уликами и пассивка Триш» (см. сессию
+  15.12.2026 в конце файла): `engine/checks.py` (единый менеджер проверок),
+  `op=clue_reroll` (Триш), `clue_rerolls` в payload/API, `CheckSummary` —
+  база проверочных результатов.
 - Последние коммиты:
   - «Жетоны врат и улик: Deck-стопка/банк, случайные локации, действие
     Акачи» (`100b353`) — обобщённый `Deck[T]` (`Deck[GateToken]` —
@@ -636,13 +639,17 @@
 
 ## Следующий шаг
 
-**Актуальный следующий шаг (14.12.2026):** по core-сыщикам осталась
-только пассивка Триш (переброс 2 кубиков за улику — нужна общая механика
-перебросов уликами); затем колоды фаза 4 и тексты Мифа. Всё сделанное —
-в коммитах до `100b353` включительно, дерево чистое, **637 тестов OK**.
+**Актуальный следующий шаг (15.12.2026):** перебросы уликами и пассивка
+Триш сделаны — core-сыщики закрыты полностью. Дальше по приоритету:
+колоды фаза 4 (UI/API: корзина `uniques`, выбор карт при приобретении,
+выбор предмета из резерва, «Задачи») и тексты карт Мифа (`on_mythos`,
+217 карт); затем остальные 46 сыщиков порциями. Всё сделанное — в
+коммитах до сессии 15.12.2026 включительно, **665 тестов OK**.
 Жетоны врат/улик (стопка/банк, случайные локации, действие Акачи)
 сделаны на обобщённом `Deck[T]`; слой опций «можете» — вариант C (при
 необходимости дорастить до B поверх того же реестра опций).
+Все проверки навыков идут через `engine/checks.py` (`checks.perform_check`) —
+новые проверки добавлять только через него.
 
 **Дальнейшая разметка эффектов** (см. `docs/backlog.md`):
 `extra="forbid"` уже включён, разметка `data/effects/core.json` проходит.
@@ -1264,6 +1271,69 @@ TurnState` (`state` остаётся JSON-границей).
   `skill_modifiers`), пассивки Акачи/Жаклин/Лолы/Нормана/Триш и Дженни
   («Долг») — им нужен учёт «раз в раунд» у пассивок и/или модель
   перебросов уликами.
+
+### Сессия 15.12.2026 — перебросы уликами и пассивка Триш
+
+Закрыта общая механика «потратить улику — перебросить кубики» и последняя
+core-пассивка (Триш). **665 тестов OK.**
+
+- **Единый менеджер проверок `engine/checks.py`**: все проверки навыков
+  (эффекты `op=check`/`check_by_successes`, действия, бой, контакты) идут
+  через `checks.perform_check(game, player_id, skill, *, modifier=0,
+  rerolls=0, clue_rerolls=0, combat=False, use_options=(),
+  rng=None) -> CheckOutcome(check=CheckResult, inv=InvestigatorState)`.
+  Он суммирует бонусы пассивок (`investigator_check_bonus`), считает
+  перебросы уликами, бросает `dice.roll_check` (порог успеха —
+  `effects.success_threshold`: Благословение 4 / Проклятие 6), списывает
+  потраченные улики (`spend_reroll_clues`: жетоны — в сброс банка улик
+  через `tokens.return_clue_token_to_game`) и сохраняет сыщика.
+  `CheckOutcome.inv` — актуальная копия сыщика (вызывающему работать с
+  ней, а не со старой копией).
+- **`dice.roll_check`**: `clue_rerolls` (максимум улик), `dice_per_clue`
+  (сколько кубиков за улику, по умолчанию 1; Триш — 2), `CheckResult.clues_spent`.
+  Перебросы уликами идут ПОСЛЕ бесплатных `rerolls`, перебрасывают худшие
+  промахи и останавливаются, когда все кубики стали успехами (лишние
+  улики не тратятся). Порог успеха (`success_min`) применяется и к ним.
+- **Правило**: улики перебрасывают кубики ТОЛЬКО в проверках навыков.
+  `op=roll_die` (чистый d6, напр. `[Расплата]` «Благословения») — не
+  проверка, `perform_check` не используется, улики не тратятся.
+- **`clue_rerolls` у игрока** (объявленный максимум; ограничивается
+  числом улик в руке): общий `ActionPayload.clue_rerolls` (все действия),
+  `FightIn`/`EncounterIn` (API), `services.fight`/`resolve_encounter`,
+  `PendingIntent.clue_rerolls` (pre-flight), `EffectContext.clue_rerolls`
+  (эффекты, контакты, `do_special`), `CombatResume.clue_rerolls`
+  (продолжение боя после реакции/выбора способности).
+- **Модели результатов**: `CheckSummary` переехала из `actions.py` в
+  `results.py` и стала единой моделью итога проверки
+  (`skill`/`dice_count`/`successes`/`rolls`/`passed`/`clues_spent`,
+  `CheckSummary.from_check(check, **extra)`); боевые результаты
+  `HorrorCheckResult`, `DamageCheckResult`, `CombatCheckResult` наследуются
+  от неё (`sanity_lost`/`health_lost`/`wounds_dealt`) — `clues_spent`
+  объявлено ровно один раз. У логов `CheckLog`/`CheckBySuccessesLog` тоже
+  `clues_spent`.
+- **Пассивка `clue_reroll`** (Триш Скарборо, 11): модель
+  `effect_models.ClueRerollStep` (`dice_per_clue: int = 2`), лог
+  `log_models.ClueRerollLog`, обработчик `effects._op_clue_reroll`; хук
+  `effect_hooks.investigator_clue_reroll_dice(game, actor_id)` — максимум
+  по пассивкам сыщиков в ТОЙ ЖЕ локации, что и актор (включая саму Триш),
+  по умолчанию 1. Разметка в `data/investigator_abilities.json` (ключ
+  `"11"`), `data/effects/investigators.json` перегенерирован скриптом
+  `scripts/parse_starting_items.py` (59 карт, валидно).
+- **Что переведено на `perform_check`**: `effects._op_check`,
+  `effects._op_check_by_successes` (свежий бросок; `use_ctx_successes` —
+  без броска и без улик), `actions.do_rest` (проверка Воли − 1 в Мир
+  грёз; проверка теперь ДО восстановления — при отказе оплаты уликой
+  состояние не меняется), `actions.do_acquire` (Общение),
+  `combat.fight_monster` (ужас и ущерб), `combat._continue_damage_phase`
+  (после реакции на ужас; `clue_rerolls` из `CombatResume`).
+- **`EffectContext.clue_rerolls`** прокидывается также в способности
+  монстра (`apply_monster_trigger(..., clue_rerolls=...)`) и `do_special`.
+- **Тесты**: `tests/test_clue_rerolls.py` (28): движок кубиков (в т.ч.
+  остановка на успехах, `dice_per_clue`, Благословение/Проклятие),
+  `perform_check` (списание, возврат жетонов в сброс банка, ограничение по
+  руке), `op=check` vs `op=roll_die`, Триш (разметка, рядом/далеко, 2
+  кубика за улику), `do_acquire`/`do_rest`, бой (ужас/ущерб), сервис
+  `services.fight`, наследование `CheckSummary`, API-схемы.
 
 ## ВАЖНО (окружение)
 

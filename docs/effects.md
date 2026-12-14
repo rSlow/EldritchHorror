@@ -462,7 +462,9 @@
 ```
 
 Это **не проверка** (навык/улики не помогают) — чистый d6. Результат
-кладётся в `ctx.die`.
+кладётся в `ctx.die`. Перебросы уликами (`clue_rerolls`) здесь НЕ
+работают: они доступны только в проверках (`check`/`check_by_successes`,
+действия, бой, контакты — см. `engine/checks.py`).
 
 ### Контакты (`on_encounter`) — зоны
 
@@ -531,6 +533,8 @@ class EffectContext(BaseModel):
     monster_token_id: int | None = None   # выбранный монстр (бой/урон)
     location: str = ""                    # локация контекста
     zone: str | None = None               # выбранная зона контакта
+    clue_rerolls: int = 0                 # максимум улик на перебросы кубиков
+    use_options: list[str] = []           # выбранные pre-flight опции «можете»
     choice: dict | None = None            # выбор игрока
     rng: Any = None                       # источник случайности (для тестов)
     successes: int | None = None          # успехи проверки (для отката карт)
@@ -602,6 +606,32 @@ class EffectContext(BaseModel):
 | `if`              | `condition`, `then`, `else?`                | Условное ветвление (без броска)     |
 
 `then`/`else`/`branches[*].steps` — вложенные списки шагов.
+
+**Единый менеджер проверок (`engine/checks.py`).** ВСЕ проверки навыков
+(эффекты `check`/`check_by_successes`, действия, бой, контакты) идут через
+`checks.perform_check(game, player_id, skill, *, modifier, rerolls,
+clue_rerolls, combat, use_options, rng)`. Он: суммирует бонусы пассивок
+сыщиков в локации (`investigator_check_bonus`), считает перебросы уликами,
+бросает `dice.roll_check` (порог успеха с учётом Благословения/Проклятия),
+списывает потраченные улики (жетоны — в сброс банка улик) и сохраняет
+сыщика. Возвращает `CheckOutcome(check=CheckResult, inv=...)` —
+`CheckResult.clues_spent` единственный источник правды о числе потраченных
+улик; в результаты/логи оно выводится через `CheckSummary.from_check`.
+
+**Перебросы уликами** (правило: 1 улика — переброс 1 кубика):
+- игрок объявляет максимум `clue_rerolls` (payload действия / бой /
+  контакт → `EffectContext.clue_rerolls`); сервер перебрасывает худшие
+  промахи и **останавливается, когда все кубики стали успехами** — лишние
+  улики не тратятся; фактически потраченное — `CheckResult.clues_spent`
+  (в ответах: `CheckSummary.clues_spent`, у логов `CheckLog.clues_spent`);
+- максимум ограничен числом улик в руке;
+- пассивка `clue_reroll` (Триш Скарборо): «если сыщик в вашей локации
+  тратит улику, чтобы перебросить кубик, вместо этого он может перебросить
+  2 кубика» — `effect_hooks.investigator_clue_reroll_dice` (максимум по
+  пассивкам сыщиков в локации актора; по умолчанию 1);
+- порог успеха (Благословение 4 / Проклятие 6) применяется и к перебросам;
+- **только проверки**: `op=roll_die` (чистый d6, например `[Расплата]`
+  «Благословения») — не проверка, улики на него не тратятся.
 
 ### Монстры и поле
 
@@ -689,6 +719,7 @@ class EffectContext(BaseModel):
 | `monster_check_cap` | `horror?`, `damage?`                      | Пассивка: ограничить ужас/ущерб монстра (Диана: ужас до 1) — читает `combat` |
 | `prevent_delay`   | —                                           | Пассивка: сыщика нельзя задержать (Марк) — читает `_op_delay` |
 | `double_improve`  | —                                           | Пассивка: улучшение навыка срабатывает дважды (Лили) — читает `improve_skill` |
+| `clue_reroll`     | `dice_per_clue?` (по умолчанию 2)           | Пассивка Триш: улика, потраченная на переброс кубика, перебрасывает `dice_per_clue` кубиков — читает `effect_hooks.investigator_clue_reroll_dice` (улики тратятся только в проверках, см. `engine/checks.py`) |
 | `roll_die`        | `branches`                                  | Простой бросок d6 (НЕ проверка): ветвление по результату (`min`/`max`; границы могут быть `"half_investigators"` / `"investigators"`) |
 | `optional`        | `cost?`, `steps`, `else?`, `prompt?`        | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional); цена — улики/собранность/предмет (`item_type`+`subtype`); `else` — «В противном случае» |
 | `choose_location` | `from?`, `adjacent?`, `path_type?`, `any_location?`, `locations?`, `player_id?`, `steps`, `prompt?` | Выбор локации игроком: `pending_choice` (kind=location), шаги с `$choice.location`; `path_type` — соседи только этого типа пути, `any_location` — любая другая локация карты мира |
