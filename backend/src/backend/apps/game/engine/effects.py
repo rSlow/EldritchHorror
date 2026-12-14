@@ -1329,13 +1329,7 @@ def _op_start_combat(
     if pid is None:
         raise EffectError("Не указан сыщик для боя")
 
-    existing = reactions.get_pending(game)
-    if existing is not None:
-        return log_models.StartCombatLog(
-            token_id=int(token_id),
-            player_id=int(pid),
-            pending_id=existing.id,
-        )
+    # Несколько засад/боёв подряд — встают в очередь и разрешаются по одной.
     pending = reactions.build_combat_pending(
         game, player_id=int(pid), monster_token_id=int(token_id))
     return log_models.StartCombatLog(
@@ -1481,16 +1475,6 @@ def _op_ambush(
         raise EffectError("Сыщик не найден в партии")
     location = inv.location_id
 
-    # Один pending на партию: если уже ждём ответа (напр. вторая засада в
-    # той же Расплате), монстра не создаём — иначе он останется на поле
-    # без боя. Пишем лог и выходим.
-    existing = reactions.get_pending(game)
-    if existing is not None:
-        return log_models.AmbushLog(
-            player_id=victim_id, token_id=None, name=step.name,
-            location=location, pending_id=existing.id,
-        )
-
     state = _state(game)
     monsters = list(state.monsters)
     token_id = max([m.token_id for m in monsters], default=0) + 1
@@ -1533,23 +1517,21 @@ def _op_ambush(
     state.monsters = monsters
     _save_state(game, state)
 
-    pending_id = None
-    if reactions.get_pending(game) is None:
-        pending = reactions.build_combat_pending(
-            game,
-            player_id=victim_id,
-            monster_token_id=token_id,
-            prompt=f"{monster.name} нападает из засады",
-            location=location or None,
-            # Исходы боя НЕ привязываем к текущему ctx: они выполняются
-            # после боя (внутри могут быть свои nearest_location и т.п.,
-            # создающие значения контекста уже в момент aftermath).
-            victory_steps=[s.model_dump() for s in step.victory_steps],
-            otherwise_steps=[
-                s.model_dump() for s in step.otherwise_steps
-            ],
-        )
-        pending_id = pending.id
+    # Засады встают в очередь (несколько засад в одной Расплате —
+    # последовательные бои). Исходы боя НЕ привязываем к текущему ctx:
+    # они выполняются после боя (внутри могут быть свои
+    # nearest_location и т.п., создающие значения контекста уже в
+    # момент aftermath).
+    pending = reactions.build_combat_pending(
+        game,
+        player_id=victim_id,
+        monster_token_id=token_id,
+        prompt=f"{monster.name} нападает из засады",
+        location=location or None,
+        victory_steps=[s.model_dump() for s in step.victory_steps],
+        otherwise_steps=[s.model_dump() for s in step.otherwise_steps],
+    )
+    pending_id = pending.id
 
     return log_models.AmbushLog(
         player_id=victim_id,
@@ -1623,12 +1605,6 @@ def _op_choose_location(
         return log_models.ChooseLocationLog(
             options=options, pending=False, chosen=options[0],
             log=substeps)
-
-    existing = reactions.get_pending(game)
-    if existing is not None:
-        return log_models.ChooseLocationLog(
-            options=options, pending_id=existing.id,
-            skipped="уже ждём ответа")
 
     pending = reactions.build_location_pending(
         game, player_id=pid, options=options, steps=steps,
@@ -1876,10 +1852,10 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
     Если цены не хватает:
     - есть `else_steps` → применяем их сразу (по тексту «если не …»);
     - иначе шаг пропускается.
-    Если pending уже стоит — не перезаписываем (пропускаем). Боевой
-    pending (`kind="combat"`) можно заменить: способность монстра во время
-    боя («сбросьте актива-союзника вместо потери здоровья») приостанавливает
-    контакт, сохраняя шаги «если победили / в противном случае».
+    Выбор встаёт в очередь `pending_choices` (голова — текущий). Если это
+    способность монстра во время активного боя (`ctx.resume` = combat и
+    монстр совпадает с головой-боем), она ЗАМЕНЯЕТ боевой pending на его
+    месте, сохраняя шаги «если победили / в противном случае».
 
     Возвращает `OptionalLog` (pending/skipped + вложенный лог else).
     """
@@ -1910,8 +1886,15 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
                 return _skip_with_else("нет предмета для цены")
 
     existing = reactions.get_pending(game)
-    if existing is not None and existing.kind != "combat":
-        return log_models.OptionalLog(skipped="уже ждём ответа")
+    # Если выбор ставит способность монстра во время активного боя
+    # (ctx.resume = combat и монстр совпадает) — заменяем боевой pending
+    # на его месте в очереди, сохраняя «если победили / иначе».
+    resume = ctx.resume or None
+    active_combat = None
+    if (existing is not None and existing.kind == "combat"
+            and isinstance(resume, dict) and resume.get("kind") == "combat"
+            and existing.monster_token_id == ctx.monster_token_id):
+        active_combat = existing
 
     pending = reactions.build_optional_pending(
         game,
@@ -1920,17 +1903,18 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
         else_steps=else_steps,
         cost=cost.model_dump(exclude_none=True) if cost else {},
         prompt=step.prompt,
-        resume=ctx.resume or None,
+        resume=resume,
         location=ctx.location or None,
         monster_token_id=ctx.monster_token_id,
+        replace_id=active_combat.id if active_combat else None,
     )
-    if existing is not None:
+    if active_combat is not None:
         # Боевой контакт приостановлен: послебоевые шаги и монстр должны
         # пережить паузу (иначе «если победили / иначе» потеряются).
-        pending.victory_steps = list(existing.victory_steps)
-        pending.otherwise_steps = list(existing.otherwise_steps)
+        pending.victory_steps = list(active_combat.victory_steps)
+        pending.otherwise_steps = list(active_combat.otherwise_steps)
         if pending.location is None:
-            pending.location = existing.location
+            pending.location = active_combat.location
         reactions.store_pending(game, pending)
     return log_models.OptionalLog(
         pending=True, pending_id=pending.id)

@@ -6,15 +6,17 @@
 его»). Слово «можете» → игрок решает, применять ли реакцию.
 
 Этап 1: реакции поддерживаются только в БОЮ (потеря здоровья/рассудка
-от ужаса/ущерба монстра). Механика — «отложенное событие» (pending
-reaction): сервер НЕ применяет потерю сразу, а кладёт в
-state["pending_choice"] описание и ждёт ответа игрока отдельным
-запросом. Это не блокирует процесс (всё синхронно), но требует, чтобы
-бой умел «приостановиться» и «продолжиться» после ответа.
+от ужаса/ущерба монстра). Механика — «отложенное событие» (pending reaction): сервер НЕ применяет
+потерю сразу, а кладёт в очередь `state["pending_choices"]` описание и
+ждёт ответа игрока отдельным запросом. Это не блокирует процесс (всё
+синхронно), но требует, чтобы бой умел «приостановиться» и «продолжиться»
+после ответа. Если выборов несколько (несколько засад/реакций/«можете…»),
+они встают в очередь и разрешаются по одному; голова очереди — текущий
+выбор.
 
 Структура — модель `state_models.PendingChoice` (пишется в
-state["pending_choice"]; читается через `get_pending`, который валидирует
-dict в модель):
+`state["pending_choices"]`; читается через `get_pending` (голова) /
+`get_pending_queue`, которые валидируют dict в модель):
     PendingChoice(id, kind="reaction", player_id, card_id, side, event,
                   amount, target_player_id, monster_token_id, resume)
 Для kind="optional" — steps/cost/prompt; поле resume — данные
@@ -38,6 +40,7 @@ ctx.prevented); итоговая потеря = amount - prevented.
 from __future__ import annotations
 
 import uuid
+from collections import deque
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -205,8 +208,9 @@ def build_pending(
     resume: PendingResume | dict[str, Any] | None = None,
     victory_steps: list[dict[str, Any]] | None = None,
     otherwise_steps: list[dict[str, Any]] | None = None,
+    replace_id: str | None = None,
 ) -> PendingChoice:
-    """Создаёт и сохраняет PendingChoice (kind="reaction").
+    """Создаёт и ставит в очередь PendingChoice (kind="reaction").
 
     Параметры: reaction — найденная карта (ReactionOption); event — тип
     события (health_lost/sanity_lost); amount — сколько потери под
@@ -231,7 +235,7 @@ def build_pending(
         victory_steps=list(victory_steps or []),
         otherwise_steps=list(otherwise_steps or []),
     )
-    _store_pending(game, pending)
+    _store_pending(game, pending, replace_id=replace_id)
     return pending
 
 
@@ -246,6 +250,7 @@ def build_optional_pending(
     resume: PendingResume | dict[str, Any] | None = None,
     location: str | None = None,
     monster_token_id: int | None = None,
+    replace_id: str | None = None,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="optional") для шага «можете …».
 
@@ -267,7 +272,7 @@ def build_optional_pending(
         location=location,
         monster_token_id=monster_token_id,
     )
-    _store_pending(game, pending)
+    _store_pending(game, pending, replace_id=replace_id)
     return pending
 
 
@@ -280,6 +285,7 @@ def build_combat_pending(
     location: str | None = None,
     victory_steps: list[dict[str, Any]] | None = None,
     otherwise_steps: list[dict[str, Any]] | None = None,
+    replace_id: str | None = None,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="combat") для немедленного боя.
 
@@ -296,7 +302,7 @@ def build_combat_pending(
         victory_steps=list(victory_steps or []),
         otherwise_steps=list(otherwise_steps or []),
     )
-    _store_pending(game, pending)
+    _store_pending(game, pending, replace_id=replace_id)
     return pending
 
 
@@ -308,6 +314,7 @@ def build_location_pending(
     steps: list[dict[str, Any]],
     prompt: str = "",
     location: str | None = None,
+    replace_id: str | None = None,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="location") — выбор локации игроком.
 
@@ -324,44 +331,137 @@ def build_location_pending(
         prompt=prompt,
         location=location,
     )
-    _store_pending(game, pending)
+    _store_pending(game, pending, replace_id=replace_id)
     return pending
 
 
-def _store_pending(game: Game, pending: PendingChoice) -> None:
-    """Сохраняет PendingChoice в Game.state (JSON-dict, не модель)."""
-    state = dict(game.state or {})
-    state["pending_choice"] = pending.model_dump()
-    game.state = state
+def _store_pending(
+    game: Game, pending: PendingChoice, *, replace_id: str | None = None
+) -> None:
+    """Добавляет PendingChoice в очередь `state["pending_choices"]`.
+
+    `replace_id` — заменить выбор с этим id на его же месте (пауза внутри
+    активного боя: реакция/выбор способности заменяют боевой pending,
+    сохраняя позицию в очереди). Без `replace_id` — в конец очереди.
+    """
+    queue = _load_queue(game)
+    if replace_id is not None:
+        for i, item in enumerate(queue):
+            if item.id == replace_id:
+                queue[i] = pending
+                break
+        else:
+            queue.append(pending)
+    else:
+        queue.append(pending)
+    _save_queue(game, queue)
 
 
 def store_pending(game: Game, pending: PendingChoice) -> None:
-    """Публичная запись `PendingChoice` в state после правки полей.
+    """Обновляет уже стоящий в очереди выбор (или добавляет новый).
 
-    Нужна, когда выбор уже создан, но его данные уточняются (например,
-    боевой pending заменяется выбором способности: переносятся
-    послебоевые шаги и id монстра).
+    Нужна, когда выбор создан, но его поля уточняются (например, выбор
+    способности копирует послебоевые шаги заменённого боевого pending).
     """
-    _store_pending(game, pending)
+    queue = _load_queue(game)
+    for i, item in enumerate(queue):
+        if item.id == pending.id:
+            queue[i] = pending
+            break
+    else:
+        queue.append(pending)
+    _save_queue(game, queue)
+
+
+def _load_queue(game: Game) -> deque[PendingChoice]:
+    """Очередь pending из state как `deque` (для O(1) операций с концами)."""
+    state = game.state or {}
+    raw = state.get("pending_choices") or []
+    return deque(PendingChoice.model_validate(item) for item in raw)
+
+
+def get_pending_queue(game: Game) -> list[PendingChoice]:
+    """Вся очередь ожидающих выборов (голова — первая) как список."""
+    return list(_load_queue(game))
+
+
+def _save_queue(game: Game, queue: deque[PendingChoice]) -> None:
+    """Пишет очередь в state (модели → JSON-dict)."""
+    state = dict(game.state or {})
+    state["pending_choices"] = [item.model_dump() for item in queue]
+    game.state = state
 
 
 def get_pending(game: Game) -> PendingChoice | None:
-    """Текущий ожидающий выбор как модель (reaction/optional/grant).
+    """Текущий (первый в очереди) ожидающий выбор или None."""
+    queue = _load_queue(game)
+    return queue[0] if queue else None
 
-    Читает state["pending_choice"] и валидирует dict в PendingChoice.
-    None — ожидания нет.
-    """
-    state = game.state or {}
-    raw = state.get("pending_choice")
-    if not raw:
+
+def remove_pending(game: Game, pending_id: str) -> bool:
+    """Убирает выбор с данным id из очереди. True — был и удалён."""
+    queue = _load_queue(game)
+    remaining = deque(item for item in queue if item.id != pending_id)
+    if len(remaining) == len(queue):
+        return False
+    _save_queue(game, remaining)
+    return True
+
+
+def clear_pending(game: Game, pending_id: str | None = None) -> None:
+    """Снимает выбор: конкретный по id или голову очереди (без id)."""
+    if pending_id is not None:
+        remove_pending(game, pending_id)
+        return
+    queue = _load_queue(game)
+    if queue:
+        queue.popleft()
+        _save_queue(game, queue)
+
+
+def move_pending_to_front(game: Game, pending_id: str) -> PendingChoice | None:
+    """Переносит выбор в начало очереди (продолжение боя важнее прочих)."""
+    queue = _load_queue(game)
+    found = None
+    rest: deque[PendingChoice] = deque()
+    for item in queue:
+        if item.id == pending_id and found is None:
+            found = item
+        else:
+            rest.append(item)
+    if found is None:
         return None
-    return PendingChoice.model_validate(raw)
+    rest.appendleft(found)
+    _save_queue(game, rest)
+    return found
 
 
-def clear_pending(game: Game) -> None:
-    state = dict(game.state or {})
-    state.pop("pending_choice", None)
-    game.state = state
+def adopt_combat_pending(
+    game: Game, resolved: PendingChoice, new_id: str
+) -> PendingChoice | None:
+    """Новый выбор после продолжения боя: в голову очереди + исходы боя.
+
+    Если бой возобновился после реакции/выбора и снова приостановился
+    (например, способность монстра), новый pending должен стать текущим
+    и унаследовать `victory_steps`/`otherwise_steps`/локацию/монстра от
+    разрешённого выбора, иначе «если победили / иначе» потеряются.
+    """
+    queue = _load_queue(game)
+    target = next((item for item in queue if item.id == new_id), None)
+    if target is None:
+        return None
+    if not target.victory_steps and resolved.victory_steps:
+        target.victory_steps = list(resolved.victory_steps)
+    if not target.otherwise_steps and resolved.otherwise_steps:
+        target.otherwise_steps = list(resolved.otherwise_steps)
+    if target.location is None:
+        target.location = resolved.location
+    if target.monster_token_id is None:
+        target.monster_token_id = resolved.monster_token_id
+    rest = deque(item for item in queue if item.id != new_id)
+    rest.appendleft(target)
+    _save_queue(game, rest)
+    return target
 
 
 def resolve(
@@ -389,6 +489,10 @@ def resolve(
     if not pending:
         raise ReactionError("Нет ожидающего выбора")
     if pending.id != reaction_id:
+        queue_ids = {item.id for item in get_pending_queue(game)}
+        if reaction_id in queue_ids:
+            raise ReactionError(
+                "Сначала разрешите предыдущий выбор в очереди")
         raise ReactionError("Неверный идентификатор выбора")
     if pending.player_id != player_id:
         raise ReactionError("Выбор может разрешить только его владелец")
@@ -417,7 +521,7 @@ def _resolve_reaction(
 
     # Ожидание отвечено — снимаем ДО применения шагов: эффект карты может
     # поставить новый pending (например, optional), его терять нельзя.
-    clear_pending(game)
+    clear_pending(game, pending.id)
 
     if apply:
         card = Card.objects.filter(id=pending.card_id).first()
@@ -468,7 +572,7 @@ def _resolve_optional(
 
     # Ответ получен — снимаем ДО шагов (шаги могут поставить новый pending:
     # например, ambush в ветке «иначе»).
-    clear_pending(game)
+    clear_pending(game, pending.id)
 
     if apply:
         from apps.game.engine.state import get_investigator, save_investigator
@@ -562,7 +666,7 @@ def _resolve_location(
         rng=rng,
     )
     # Ответ получен — снимаем ДО шагов (они могут поставить новый pending)
-    clear_pending(game)
+    clear_pending(game, pending.id)
     try:
         log = effects.apply_steps(game, pending.steps, ctx)
     except effects.EffectError as e:
@@ -576,7 +680,7 @@ def _resolve_grant(
     game: Game, pending: PendingChoice, apply: bool, *, rng=None
 ) -> ReactionResolveResult:
     """Заглушка для передачи действия (Этап 3)."""
-    clear_pending(game)
+    clear_pending(game, pending.id)
     return ReactionResolveResult(
         pending=pending, applied=apply, deferred=True)
 
@@ -618,9 +722,7 @@ def make_loss_guard(
     откладываются (возвращаем False), чтобы не перезаписать ожидание.
     """
     def guard(event: str, amount: int, target_player_id: int) -> bool:
-        if get_pending(game) is not None:
-            # Уже ждём ответа на другую реакцию — не перезаписываем.
-            return False
+        # Реакции встают в очередь (не теряем вторую при нескольких потерях).
         found = find_reactions_for_target(game, target_player_id, event)
         if not found:
             return False

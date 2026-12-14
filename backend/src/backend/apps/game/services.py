@@ -656,7 +656,9 @@ def fight(user, game: Game, token_id: int) -> dict[str, Any]:
     player = _player_of(game, user)
     pending = reactions.get_pending(game)
     combat_pending = None
-    if pending is not None and pending.kind == "combat":
+    if pending is not None:
+        if pending.kind != "combat":
+            raise LobbyError("Сначала разрешите ожидающий выбор")
         if pending.player_id != player.id:
             raise LobbyError("Сейчас бой ждёт другого сыщика")
         if pending.monster_token_id != token_id:
@@ -667,18 +669,15 @@ def fight(user, game: Game, token_id: int) -> dict[str, Any]:
     except combat.CombatError as e:
         raise LobbyError(str(e))
     # Снимаем ТОЛЬКО тот бой, который ждали. Если бой приостановлен на
-    # реакцию, в state уже другой pending — его не трогаем, а послебоевые
-    # шаги засады переехали в pending реакции (см. combat).
-    current = reactions.get_pending(game)
+    # реакцию/выбор способности, боевой pending уже заменён паузой —
+    # его не трогаем, а послебоевые шаги засады переехали в неё (см. combat).
     aftermath = None
     if combat_pending is not None and result.pending_reaction is None:
         # Контакт завершён: «если победили / в противном случае»
         aftermath = combat.apply_combat_aftermath(
             game, combat_pending,
             monster_defeated=bool(result.monster_defeated))
-        if (current is not None and current.id == combat_pending.id
-                and current.kind == "combat"):
-            reactions.clear_pending(game)
+        reactions.remove_pending(game, combat_pending.id)
     game.save(update_fields=["state"])
     log(game, f"{user.name}: бой с монстром {result.monster}")
     data = result.model_dump(by_alias=True)
@@ -801,12 +800,16 @@ def resolve_reaction(
             raise LobbyError(str(e))
         # Боевой контакт завершён: применяем «если победили / иначе».
         # Если бой снова приостановлен (выбор способности монстра) —
-        # контакт ещё не закончен, aftermath отложен вместе с pending.
-        if getattr(resume_result, "pending_reaction", None) is None:
+        # контакт ещё не закончен: новый выбор делаем текущим (голова
+        # очереди) и переносим в него исходы боя.
+        new_pending = getattr(resume_result, "pending_reaction", None)
+        if new_pending is None:
             aftermath = combat.apply_combat_aftermath(
                 game, pending,
                 monster_defeated=bool(
                     getattr(resume_result, "monster_defeated", False)))
+        else:
+            reactions.adopt_combat_pending(game, pending, new_pending.id)
 
     game.save(update_fields=["state"])
     kind = pending.kind

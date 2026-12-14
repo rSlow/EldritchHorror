@@ -131,10 +131,13 @@ def _maybe_pause_for_reaction(
     current = reactions.get_pending(game)
     victory_steps: list[Any] = []
     otherwise_steps: list[Any] = []
+    replace_id: str | None = None
     if current is not None and current.kind == "combat":
         victory_steps = list(current.victory_steps)
         otherwise_steps = list(current.otherwise_steps)
-    # Берём первую доступную реакцию (Этап 1: одна реакция за раз)
+        replace_id = current.id
+    # Берём первую доступную реакцию (одна реакция за раз; остальные — в
+    # очередь при следующих потерях)
     reaction = found[0]
     return reactions.build_pending(
         game,
@@ -147,6 +150,7 @@ def _maybe_pause_for_reaction(
         resume=resume,
         victory_steps=victory_steps,
         otherwise_steps=otherwise_steps,
+        replace_id=replace_id,
     )
 
 
@@ -705,16 +709,17 @@ def _apply_monster_outcome(
     """
     from apps.game.engine import effect_hooks, reactions
 
-    before = reactions.get_pending(game)
+    before_ids = {item.id for item in reactions.get_pending_queue(game)}
     run = effect_hooks.apply_monster_trigger(
         game, monster, trigger, player_id=player_id, rng=rng,
         resume=resume)
-    after = reactions.get_pending(game)
-    new_pending = None
-    if (after is not None
-            and (before is None or after.id != before.id)
-            and after.kind in ("optional", "reaction", "location")):
-        new_pending = after
+    after = reactions.get_pending_queue(game)
+    new_pending = next(
+        (item for item in after
+         if item.id not in before_ids
+         and item.kind in ("optional", "reaction", "location")),
+        None,
+    )
     if not (run.applied or run.error):
         return None, [], new_pending
     return run, list(run.log), new_pending

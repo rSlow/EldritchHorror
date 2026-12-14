@@ -60,6 +60,30 @@ class CombatTestBase(TestCase):
 
 
 class ServiceFightTests(CombatTestBase):
+    def test_fight_rejected_when_other_choice_pending_head(self):
+        self.game.status = Game.Status.IN_PROGRESS
+        self.game.save(update_fields=["status"])
+        self.add_monster(token_id=7, horror=None, damage=None, toughness=99)
+        reactions.build_optional_pending(
+            self.game, player_id=self.players[0].id, steps=[], prompt="выбор")
+        with self.assertRaises(services.LobbyError):
+            services.fight(self.players[0].user, self.game, 7)
+
+    def test_two_combat_pendings_sequential(self):
+        self.game.status = Game.Status.IN_PROGRESS
+        self.game.save(update_fields=["status"])
+        self.add_monster(token_id=7, horror=None, damage=None, toughness=99)
+        self.add_monster(token_id=8, horror=None, damage=None, toughness=99)
+        reactions.build_combat_pending(
+            self.game, player_id=self.players[0].id, monster_token_id=7)
+        second = reactions.build_combat_pending(
+            self.game, player_id=self.players[0].id, monster_token_id=8)
+        services.fight(self.players[0].user, self.game, 7)
+        queue = reactions.get_pending_queue(self.game)
+        self.assertEqual([p.id for p in queue], [second.id])
+        services.fight(self.players[0].user, self.game, 8)
+        self.assertIsNone(reactions.get_pending(self.game))
+
     def test_fight_clears_combat_pending(self):
         """Сервис /fight снимает pending kind=combat после боя."""
         self.game.status = Game.Status.IN_PROGRESS
@@ -380,6 +404,25 @@ class MitigationChoiceTests(CombatTestBase):
         self.assertEqual(self.inv(0)["health"], 5)
         self.assertEqual(resumed.health_lost, 0)
         self.assertIsNone(reactions.get_pending(self.game))
+
+    def test_choice_replaces_combat_pending_in_queue(self):
+        self._add_assets()
+        card = self._monster_card(3613, "Маньяк")
+        self._add_monster_with_card(7, card)
+        combat_pending = reactions.build_combat_pending(
+            self.game, player_id=self.players[0].id, monster_token_id=7,
+            victory_steps=[{"op": "restore", "sanity": 1}])
+        extra = reactions.build_optional_pending(
+            self.game, player_id=self.players[0].id, steps=[], prompt="после")
+        res = combat.fight_monster(
+            self.game, self.players[0].id, 7, rng=self._rng(1))
+        queue = reactions.get_pending_queue(self.game)
+        self.assertEqual(len(queue), 2)
+        self.assertEqual(queue[0].id, res.pending_reaction.id)
+        self.assertEqual(queue[1].id, extra.id)
+        self.assertNotIn(combat_pending.id, [p.id for p in queue])
+        self.assertEqual(
+            queue[0].victory_steps, combat_pending.victory_steps)
 
     def test_decline_applies_loss(self):
         self._add_assets()

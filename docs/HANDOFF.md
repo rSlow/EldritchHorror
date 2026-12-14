@@ -23,8 +23,12 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **527 тест OK**, `manage.py check` чистый.
+- **534 тест OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «Очередь `pending_choices`: несколько выборов подряд» —
+    `pending_choices: list[PendingChoice]` в state, `deque`-хелперы,
+    `resolve` только головы, замена боевого pending на месте при паузе,
+    `adopt_combat_pending`, бои/засады/опции/реакции встают в очередь;
   - «Явный gain_item: строгий забор из колод и индикация владельца» —
     `gain_item` по `card_id`/`card_external_id` ищет резерв → колоду →
     сброс, другую копию по имени; если карты нет в доступе (чужая рука,
@@ -582,7 +586,7 @@
 монстров (`on_horror_*`/`on_damage_*`/`on_*_lost`, `skip_damage`);
 `engine/traits.py` (таксономия), предметные колоды/резерв и публичный
 `/state`; `nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
-DSL; **527 тест OK**.
+DSL; **534 тест OK**.
 
 Сделано 14.12.2026 (продолжение): **3613 «выбор игрока»** — `optional`
 монстра приостанавливает бой (`pending.resume` = `CombatResume`), при
@@ -617,13 +621,22 @@ DSL; **527 тест OK**.
 больше не сбрасывает «последний» предмет; ссылка `$choice.*` без выбора
 сохраняет запасной вариант.
 
+Сделано следом-3: **очередь `pending_choices`** — в state список
+выборов (голова — текущий), хелперы на `deque`; `resolve` разрешает
+только голову (иначе ошибка), снимает её до шагов; `ambush`,
+`start_combat`, `optional`, `choose_location` и реакции `loss_guard`
+встают в очередь (не теряются); пауза внутри боя (реакция/выбор
+способности) заменяет боевой pending на его месте (`replace_id`) с
+переносом «если победили / иначе»; после возобновления боя новый выбор
+становится головой и наследует исходы боя (`adopt_combat_pending`);
+`/fight` проверяет голову очереди.
+
 Что дальше (по убыванию приоритета):
 1. **Колоды, фаза 4** (см. backlog): UI/API — корзина `uniques`, выбор
    карт при приобретении, выбор предмета из резерва (`from_reserve`),
    выдача «Задач» по Древнему/локации.
-2. **Очередь `pending_choice`** (сейчас один на партию — см. backlog).
-3. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
-4. **Пассивки сыщиков** (Чарли Кейн, Боб Дженкинс) и стартовые предметы —
+2. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
+3. **Пассивки сыщиков** (Чарли Кейн, Боб Дженкинс) и стартовые предметы —
    см. backlog.
 
 Сделано (13.12.2026): результаты боя (`FightResult`,
@@ -931,7 +944,7 @@ TurnState` (`state` остаётся JSON-границей).
 ### Тесты
 
 - `test_effects`: `NearestVictimTests` (2), `MoveTowardTests` (5),
-  `AmbushTests` (4), `ChooseLocationTests` (8), `TakeClueTests` (3),
+  `AmbushTests` (5), `ChooseLocationTests` (8), `TakeClueTests` (3),
   `MoveClueTests` (3), `NearestTypeTests` (4), `EnumValidationTests` (11),
   `ContactMarkupTests` (18), `CloseGateTests` (2),
   `OnSpawnTests` (4), `MonsterAbilitiesTests` (7), `test_ctx_set` (1).
@@ -946,12 +959,14 @@ TurnState` (`state` остаётся JSON-границей).
   категории «Соглашение»).
 - `test_combat`: `AmbushCombatTests` (2) + сохранение reaction-pending
   в `/fight` (1) + `AftermathTests` (4) + `DefeatEffectsTests` (5, вкл.
-  3614 → артефакт) + `MitigationChoiceTests` (6): пауза боя на выбор
-  способности (3613), сброс союзника/отказ/нет цены/через сервис/
-  послебоевые шаги засады.
-- `test_reactions`: `LocationChoiceTests` (4).
+  3614 → артефакт) + `MitigationChoiceTests` (7) + очередь (3: два боя
+  подряд, отказ `/fight` при чужом выборе, замена боевого pending в
+  очереди): пауза боя на выбор способности (3613), сброс союзника/
+  отказ/нет цены/через сервис/послебоевые шаги засады.
+- `test_reactions`: `LocationChoiceTests` (4) + очередь (3: sequential
+  optional/не-голова, две реакции на потери, `adopt_combat_pending`).
 - `test_mythos`: `ReckoningMarkupTests` (20), `OnSpawnMarkupTests` (2).
-- Итого **527 тест OK**.
+- Итого **534 тест OK**.
 
 ## ВАЖНО (окружение)
 

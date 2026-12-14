@@ -287,6 +287,19 @@ class EffectLossReactionTests(ReactionTestBase):
         self.assertEqual(self.inv()["sanity"], 3)          # отложено
         self.assertEqual(len(self.inv()["inventory"]["clues"]), 3)  # 2 + 1
 
+    def test_two_losses_queue_two_reactions(self):
+        # Две потери в одном эффекте — обе реакции встают в очередь
+        card = self._reaction_card(8110, "health_lost", [
+            {"op": "prevent_loss", "amount": 1}])
+        self.inv()["inventory"]["assets"].append(
+            {"card_id": card.id, "name": card.name, "side": 0})
+        self._apply_lose([
+            {"op": "lose", "target": "self", "health": 1},
+            {"op": "lose", "target": "self", "health": 1},
+        ])
+        self.assertEqual(self.inv()["health"], 3)  # обе потери отложены
+        self.assertEqual(len(reactions.get_pending_queue(self.game)), 2)
+
     def test_resolve_and_resume_applies_remaining(self):
         from apps.game.engine import reactions
 
@@ -379,8 +392,8 @@ class OptionalChoiceTests(ReactionTestBase):
         with self.assertRaises(reactions.ReactionError):
             reactions.resolve(self.game, 2, pending.id, apply=True)
 
-    def test_optional_not_overwrite_existing_pending(self):
-        # Первый optional ставит pending; второй — не перезаписывает
+    def test_optional_queued_after_existing_pending(self):
+        # Первый optional ставит pending; второй встаёт в очередь
         self._run_optional({
             "op": "optional", "cost": {"clues": 1},
             "steps": [{"op": "restore", "target": "self", "sanity": 1}],
@@ -390,8 +403,34 @@ class OptionalChoiceTests(ReactionTestBase):
             "op": "optional", "cost": {"clues": 1},
             "steps": [{"op": "restore", "target": "self", "sanity": 1}],
         })
-        self.assertFalse(res["log"][0].pending)
-        self.assertEqual(reactions.get_pending(self.game).id, first.id)
+        self.assertTrue(res["log"][0].pending)
+        queue = reactions.get_pending_queue(self.game)
+        self.assertEqual([p.id for p in queue],
+                         [first.id, res["log"][0].pending_id])
+
+    def test_optional_queue_sequential_resolution(self):
+        self._run_optional({
+            "op": "optional", "cost": {"clues": 1},
+            "steps": [{"op": "restore", "target": "self", "sanity": 1}],
+        })
+        second_res = self._run_optional({
+            "op": "optional", "cost": {"clues": 1},
+            "steps": [{"op": "restore", "target": "self", "sanity": 1}],
+        })
+        queue = reactions.get_pending_queue(self.game)
+        self.assertEqual(len(queue), 2)
+        first_id = queue[0].id
+        second_id = second_res["log"][0].pending_id
+        self.assertEqual(queue[1].id, second_id)
+        # Не-голова очереди не разрешается, пока не отвечен первый
+        with self.assertRaises(reactions.ReactionError):
+            reactions.resolve(self.game, 1, second_id, apply=True)
+        reactions.resolve(self.game, 1, first_id, apply=True)
+        self.assertEqual(self.inv()["sanity"], 4)
+        self.assertEqual(reactions.get_pending(self.game).id, second_id)
+        reactions.resolve(self.game, 1, second_id, apply=True)
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(self.inv()["sanity"], 5)
 
     def _add_spell(self, ext_id=7001, name="Туманы"):
         card = Card.objects.create(
@@ -442,7 +481,7 @@ class PendingChoiceModelTests(ReactionTestBase):
     """pending_choice — модель PendingChoice, не dict."""
 
     def test_store_and_read_as_model(self):
-        """build_optional_pending пишет dict в оба ключа, get_pending — модель."""
+        """build_optional_pending пишет dict в очередь, get_pending — модель."""
         pending = reactions.build_optional_pending(
             self.game,
             player_id=1,
@@ -451,7 +490,7 @@ class PendingChoiceModelTests(ReactionTestBase):
             prompt="Взять улику?",
         )
         self.assertIsInstance(pending, PendingChoice)
-        stored = self.game.state["pending_choice"]
+        stored = self.game.state["pending_choices"][0]
         self.assertIsInstance(stored, dict)  # в state — JSON, не модель
         self.assertEqual(stored["kind"], "optional")
 
@@ -463,6 +502,27 @@ class PendingChoiceModelTests(ReactionTestBase):
         self.assertEqual(loaded.steps, [{"op": "gain", "target": "self",
                                          "clues": 1}])
         self.assertEqual(loaded.prompt, "Взять улику?")
+
+    def test_adopt_combat_pending_moves_to_front_and_copies(self):
+        resolved = reactions.build_combat_pending(
+            self.game, player_id=1, monster_token_id=7, location="arkham",
+            victory_steps=[{"op": "restore", "sanity": 1}],
+            otherwise_steps=[{"op": "lose", "health": 1}])
+        reactions.remove_pending(self.game, resolved.id)
+        extra = reactions.build_optional_pending(
+            self.game, player_id=1, steps=[], prompt="после боя")
+        new = reactions.build_optional_pending(
+            self.game, player_id=1, steps=[], prompt="выбор способности")
+        adopted = reactions.adopt_combat_pending(
+            self.game, resolved, new.id)
+        self.assertIsNotNone(adopted)
+        self.assertEqual(reactions.get_pending(self.game).id, new.id)
+        self.assertEqual(adopted.victory_steps, resolved.victory_steps)
+        self.assertEqual(adopted.otherwise_steps, resolved.otherwise_steps)
+        self.assertEqual(adopted.location, "arkham")
+        self.assertEqual(adopted.monster_token_id, 7)
+        queue = reactions.get_pending_queue(self.game)
+        self.assertEqual([p.id for p in queue], [new.id, extra.id])
 
     def test_reaction_option_model(self):
         """find_reactions возвращает ReactionOption (не dict)."""

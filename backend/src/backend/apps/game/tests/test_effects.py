@@ -1485,15 +1485,34 @@ class AmbushTests(EffectsTestBase):
         self.assertEqual(
             self.game.state["monsters"][0]["card_id"], cards[0].id)
 
-    def test_ambush_skipped_when_pending_exists(self):
-        pending = reactions.build_combat_pending(
+    def test_ambush_queued_after_existing_pending(self):
+        first = reactions.build_combat_pending(
             self.game, player_id=1, monster_token_id=99)
         eff = {"steps": [{
             "op": "ambush", "card_external_id": 3606, "player_id": 1,
         }]}
         res = effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertEqual(self.game.state["monsters"], [])
-        self.assertEqual(res["log"][0].pending_id, pending.id)
+        # Вторая засада не теряется — встаёт в очередь за первой
+        self.assertEqual(len(self.game.state["monsters"]), 1)
+        queue = reactions.get_pending_queue(self.game)
+        self.assertEqual([p.id for p in queue],
+                         [first.id, res["log"][0].pending_id])
+        self.assertEqual(queue[0].kind, "combat")
+        self.assertEqual(queue[1].kind, "combat")
+
+    def test_two_ambushes_queued(self):
+        self._monster_card(3606)
+        self._monster_card(3607)
+        eff = {"steps": [
+            {"op": "ambush", "card_external_id": 3606, "player_id": 1},
+            {"op": "ambush", "card_external_id": 3607, "player_id": 1},
+        ]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(len(self.game.state["monsters"]), 2)
+        queue = reactions.get_pending_queue(self.game)
+        self.assertEqual(len(queue), 2)
+        self.assertEqual(
+            len({p.monster_token_id for p in queue}), 2)
 
     def test_ambush_stores_outcome_steps(self):
         self._monster_card(3606)
@@ -1555,13 +1574,15 @@ class ChooseLocationTests(EffectsTestBase):
         self.assertEqual(
             pending.steps[0]["to_location"], "$choice.location")
 
-    def test_not_overwrite_existing_pending(self):
+    def test_queued_after_existing_pending(self):
         existing = reactions.build_combat_pending(
             self.game, player_id=1, monster_token_id=99)
         eff = {"steps": [{"op": "choose_location", "from": "arkham"}]}
         res = effects.apply_effect(self.game, eff, {"player_id": 1})
-        self.assertFalse(res["log"][0].pending)
-        self.assertEqual(reactions.get_pending(self.game).id, existing.id)
+        self.assertTrue(res["log"][0].pending)
+        queue = reactions.get_pending_queue(self.game)
+        self.assertEqual([p.id for p in queue],
+                         [existing.id, res["log"][0].pending_id])
 
     def test_no_options_skipped(self):
         eff = {"steps": [{"op": "choose_location", "from": "nowhere"}]}

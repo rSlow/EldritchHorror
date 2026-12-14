@@ -573,7 +573,12 @@ PendingResume = Annotated[
 
 
 class PendingChoice(BaseModel):
-    """Ожидающий выбор игрока (`state["pending_choice"]`).
+    """Ожидающий выбор игрока (`state["pending_choices"][0]`).
+
+    В `Game.state` хранится ОЧЕРЕДЬ таких выборов (`pending_choices`):
+    голова (индекс 0) — текущий ожидаемый выбор. Если эффектов с выбором
+    несколько (несколько засад/реакций/«можете…»), они становятся в
+    очередь и разрешаются по одному.
 
     Один объект описывает все случаи «сервер ждёт ответа игрока»:
     - `kind="reaction"` — реакция `on_event` (защита от потери):
@@ -736,5 +741,5 @@ class GameState(BaseModel):
     expedition: Expedition | None = None
     ruins: Ruins | None = None
 
-    # Отложенные выборы/реакции
-    pending_choice: PendingChoice | None = None
+    # Отложенные выборы/реакции (очередь; голова — текущий выбор)
+    pending_choices: list[PendingChoice] = Field(default_factory=list)
