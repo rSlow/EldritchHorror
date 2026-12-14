@@ -659,6 +659,85 @@ def draw_item(
     return draw_deck_card(game, attr, rng=rng, bottom=bottom)
 
 
+def draw_from_discard(
+    game: Game,
+    item_type: str,
+    *,
+    name: str | None = None,
+    subtype: str | None = None,
+    spell_kind: str | None = None,
+    max_cost: int | None = None,
+    rng: random.Random | None = None,
+) -> Card | None:
+    """Ищет карту по фильтру ТОЛЬКО в сбросе предметной колоды.
+
+    Нужно для эффектов вида «возьмите … из резерва или сброса» (Лео
+    Андерсон): колоду не трогаем. Карта забирается из `deck.discard`;
+    колода не тасуется (из неё ничего не брали).
+    """
+    rng = rng or random.Random()
+    attr = ITEM_DECK_ATTRS.get(item_type)
+    if attr is None:
+        return None
+    state = load_game_state(game)
+    deck = getattr(state, attr)
+    target_name = (name or "").strip()
+    chosen: Card | None = None
+    for pos, card_id in enumerate(deck.discard):
+        card = Card.objects.filter(id=card_id).first()
+        if card is None:
+            continue
+        if target_name and card.name.strip() != target_name:
+            continue
+        if not _card_matches(
+            card, subtype=subtype, spell_kind=spell_kind, max_cost=max_cost,
+        ):
+            continue
+        chosen = card
+        deck.discard.pop(pos)
+        break
+    if chosen is None:
+        return None
+    save_game_state(game, state)
+    return chosen
+
+
+def take_card_from_sources(
+    game: Game,
+    card: Card,
+    *,
+    reserve: bool = False,
+    discard: bool = False,
+    rng: random.Random | None = None,
+) -> bool:
+    """Забирает КОНКРЕТНУЮ карту только из указанных источников.
+
+    `reserve` — резерв активов (только обычные активы), `discard` — сброс
+    предметной колоды. Нужно для «возьмите карту X из резерва или
+    сброса» (явный выбор игрока в `gain_item`). Возвращает True, если
+    карта найдена и убрана; место в резерве добирается.
+    """
+    rng = rng or random.Random()
+    state = load_game_state(game)
+    item_type = CARD_TYPE_ITEMS.get(card.card_type or "")
+    removed = False
+    reserve_touched = False
+    if reserve and item_type == "asset" and card.id in state.asset_reserve:
+        state.asset_reserve.remove(card.id)
+        reserve_touched = True
+        removed = True
+    attr = ITEM_DECK_ATTRS.get(item_type or "")
+    deck = getattr(state, attr) if attr else None
+    if discard and deck is not None and card.id in deck.discard:
+        deck.discard.remove(card.id)
+        removed = True
+    if removed:
+        save_game_state(game, state)
+    if reserve_touched:
+        refill_asset_reserve(game, rng=rng)
+    return removed
+
+
 def refill_asset_reserve(
     game: Game,
     *,

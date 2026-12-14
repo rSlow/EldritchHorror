@@ -1,0 +1,354 @@
+{
+  "2": [
+    {
+      "trigger": "passive",
+      "steps": [
+        {
+          "op": "bonus_dice",
+          "amount": 1,
+          "scope": "combat"
+        }
+      ]
+    },
+    {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "for_each_investigator",
+          "same_location": true,
+          "steps": [
+            {
+              "op": "restore",
+              "target": "self",
+              "sanity": 1
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "3": [
+    {
+      "trigger": "passive",
+      "steps": [
+        {
+          "op": "monster_check_cap",
+          "horror": 1
+        }
+      ]
+    },
+    {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "if",
+          "condition": {
+            "type": "monsters_in_location",
+            "name": "Культист"
+          },
+          "then": [
+            {
+              "op": "optional",
+              "prompt": "Сбросить всех монстров из вашей локации? (иначе — переместить культиста в другую локацию)",
+              "steps": [
+                {
+                  "op": "remove_monsters_in_location"
+                }
+              ],
+              "else": [
+                {
+                  "op": "choose_monster",
+                  "name": "Культист",
+                  "prompt": "Какого культиста переместить?",
+                  "steps": [
+                    {
+                      "op": "choose_location",
+                      "from": "$ctx.location",
+                      "any_location": true,
+                      "prompt": "В какую локацию переместить культиста?",
+                      "steps": [
+                        {
+                          "op": "move_monster",
+                          "token_id": "$choice.monster_token_id",
+                          "to_location": "$choice.location"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "4": [
+    {
+      "trigger": "passive",
+      "steps": [
+        {
+          "op": "trade_anywhere",
+          "items": [
+            "clue"
+          ]
+        }
+      ]
+    }
+  ],
+  "5": [
+    {
+      "trigger": "passive",
+      "steps": [
+        {
+          "op": "if",
+          "condition": {
+            "type": "location_type",
+            "value": "wild"
+          },
+          "then": [
+            {
+              "op": "bonus_dice",
+              "amount": 1,
+              "scope": "any"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "check",
+          "skill": "Общение",
+          "then": [
+            {
+              "op": "gain_item",
+              "target": "self",
+              "item_type": "asset",
+              "subtype": "Союзник",
+              "card_id": "$choice.card_id",
+              "from_reserve": true,
+              "from_discard": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "6": [
+    {
+      "trigger": "passive",
+      "steps": [
+        {
+          "op": "double_improve"
+        }
+      ]
+    },
+    {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "exchange_health_sanity"
+        }
+      ]
+    }
+  ],
+  "8": [
+    {
+      "trigger": "passive",
+      "steps": [
+        {
+          "op": "prevent_delay"
+        }
+      ]
+    },
+    {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "lose",
+          "target": "self",
+          "health": 1
+        },
+        {
+          "op": "choose_monster",
+          "prompt": "Какого монстра в вашей локации ранить?",
+          "steps": [
+            {
+              "op": "damage_monster",
+              "token_id": "$choice.monster_token_id",
+              "amount": 1
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "9": [
+    {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "if",
+          "condition": {
+            "type": "monsters_in_location",
+            "gate_location": true
+          },
+          "then": [
+            {
+              "op": "optional",
+              "cost": {
+                "clues": 2
+              },
+              "prompt": "Потратить 2 улики, чтобы сбросить монстра из локации с вратами?",
+              "steps": [
+                {
+                  "op": "choose_monster",
+                  "gate_location": true,
+                  "prompt": "Какого монстра сбросить?",
+                  "steps": [
+                    {
+                      "op": "remove_monster",
+                      "token_id": "$choice.monster_token_id"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "10": [
+    {
+      "trigger": "passive",
+      "steps": [
+        {
+          "op": "if",
+          "condition": {
+            "type": "location_type",
+            "value": "sea"
+          },
+          "then": [
+            {
+              "op": "bonus_dice",
+              "amount": 1,
+              "scope": "any"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "choose_location",
+          "from": "$ctx.location",
+          "path_type": "ship",
+          "prompt": "В какую соседнюю локацию перейти по пути корабля?",
+          "steps": [
+            {
+              "op": "move",
+              "target": "self",
+              "to_location": "$choice.location"
+            },
+            {
+              "op": "grant_action",
+              "target": "self"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "11": [
+    {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "if",
+          "condition": {
+            "type": "not",
+            "of": {
+              "type": "clues_at_least",
+              "amount": 1
+            }
+          },
+          "then": [
+            {
+              "op": "gain",
+              "target": "self",
+              "clues": 1
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "12": [
+    {
+      "trigger": "passive",
+      "steps": [
+        {
+          "op": "acquire_gift"
+        }
+      ]
+    },
+    {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "choose_player",
+          "prompt": "Кому дать дополнительное действие?",
+          "steps": [
+            {
+              "op": "grant_action",
+              "target": "$choice.player_id"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "34": [
+    {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "choose_player",
+          "exclude_self": false,
+          "location_type": "city",
+          "prompt": "Кто приобретает активы (+2 Общение)?",
+          "steps": [
+            {
+              "op": "grant_action",
+              "target": "$choice.player_id",
+              "action": "acquire",
+              "skill": "Общение",
+              "modifier": 2
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "45": [
+    {
+      "trigger": "passive",
+      "steps": [
+        {
+          "op": "modify_cost",
+          "amount": -1,
+          "min": 1
+        },
+        {
+          "op": "trade_anywhere"
+        }
+      ]
+    }
+  ]
+}

@@ -183,10 +183,17 @@ class LocationHasClueCondition(ConditionBase):
 
 
 class MonstersInLocationCondition(ConditionBase):
-    """В локации есть монстры (type=monsters_in_location)."""
+    """В локации есть монстры (type=monsters_in_location).
+
+    `name` — фильтр по имени монстра (напр. «Культист»); `gate_location` —
+    искать в ЛЮБОЙ локации с вратами (игнорируя `location`), нужно для
+    действий вроде «сбросьте монстра из локации с вратами».
+    """
 
     type: Literal["monsters_in_location"] = "monsters_in_location"
     location: str | None = None
+    name: str = ""
+    gate_location: bool = False
 
 
 class DoomAtMostCondition(ConditionBase):
@@ -293,6 +300,23 @@ class LoseStep(TargetedStep):
     sanity: int | None = None
 
 
+class ExchangeHealthSanityStep(TargetedStep):
+    """Потратить здоровье/рассудок, восстановив столько же другого
+    (op=exchange_health_sanity).
+
+    Лили Чен: «Потратьте сколько угодно здоровья или рассудка, чтобы
+    восстановить столько же рассудка или здоровья». Направление и
+    количество игрок передаёт в `choice`: `{"source": "health"|"sanity",
+    "amount": N}`; поля шага `source`/`amount` (можно ссылками) имеют
+    приоритет. Если выбор не передан/некорректен — шаг пропускается
+    (`skipped` в логе).
+    """
+
+    op: Literal["exchange_health_sanity"] = "exchange_health_sanity"
+    source: Literal["health", "sanity"] | None = None
+    amount: int | Ref | None = None
+
+
 class GainStep(TargetedStep):
     """Получить улики/собранность/ресурсы (op=gain)."""
 
@@ -363,6 +387,7 @@ class GainItemStep(TargetedStep):
     spell_kind: SpellKind | None = None
     max_cost: int | None = None
     from_reserve: bool = False
+    from_discard: bool = False
 
     @model_validator(mode="after")
     def _check_from_reserve(self) -> "GainItemStep":
@@ -509,6 +534,17 @@ class RemoveMonsterStep(StepBase):
     token_id: Ref | None = None
 
 
+class RemoveMonstersInLocationStep(StepBase):
+    """Сбросить всех монстров из локации (op=remove_monsters_in_location).
+
+    Эпических монстров эффектом убрать нельзя — они пропускаются
+    (`skipped` в логе). По умолчанию локация берётся из `ctx.location`.
+    """
+
+    op: Literal["remove_monsters_in_location"] = "remove_monsters_in_location"
+    location: str | None = None
+
+
 class SpawnMonsterStep(StepBase):
     """Выложить монстра(ов) на поле (op=spawn_monster)."""
 
@@ -617,7 +653,40 @@ class ChooseLocationStep(StepBase):
     op: Literal["choose_location"] = "choose_location"
     from_location: str | None = Field(default=None, alias="from")
     adjacent: bool = True
+    path_type: Literal["train", "ship", "path", "local"] | None = None
+    any_location: bool = False
     locations: list[str] | str = Field(default_factory=list)
+    player_id: Ref | None = None
+    prompt: str = ""
+    steps: list["Step"] = Field(default_factory=list)
+
+
+class ChooseMonsterStep(StepBase):
+    """Игрок выбирает монстра на поле (op=choose_monster).
+
+    Ставит `pending_choice(kind="monster")`; ответ — `/reaction` с
+    `choice={"monster_token_id": N}`. Отложенные `steps` применяются с
+    `$choice.monster_token_id` (он же кладётся в `ctx.monster_token_id`).
+
+    Параметры:
+        location?      — где искать монстров (по умолчанию ctx.location);
+        name?          — фильтр по имени монстра (напр. «Культист»);
+        gate_location? — искать в любой локации с вратами (игнорирует
+                         location); нужно для «монстра из локации с вратами»;
+        epic?          — только эпические (True) / только обычные (False);
+        player_id?     — кто выбирает (по умолчанию ctx.player_id);
+        prompt?        — текст вопроса игроку;
+        steps          — что применить с `$choice.monster_token_id`.
+
+    Если монстров нет — шаг пропускается (`skipped`). Если монстр ровно
+    один — вопрос не задаётся, шаги применяются сразу.
+    """
+
+    op: Literal["choose_monster"] = "choose_monster"
+    location: str | None = None
+    name: str = ""
+    gate_location: bool = False
+    epic: bool | None = None
     player_id: Ref | None = None
     prompt: str = ""
     steps: list["Step"] = Field(default_factory=list)
@@ -872,9 +941,15 @@ class TradeAnywhereStep(StepBase):
     """Пассивка/свойство: обмен с сыщиком в любой локации (op=trade_anywhere).
 
     Читается действием «Обмен» (Боб Дженкинс; упрощение его «Действия:»).
+    `items` — какие виды предметов разрешено передавать в другой локации
+    (`None` — любые; например, Жаклин Файн: `["clue"]`).
     """
 
     op: Literal["trade_anywhere"] = "trade_anywhere"
+    items: list[Literal[
+        "asset", "unique", "spell", "artifact", "condition",
+        "ticket", "clue", "focus",
+    ]] | None = None
 
 
 class GrantActionStep(StepBase):
@@ -907,6 +982,7 @@ class LogStep(StepBase):
 STEP_MODELS = (
     RestoreStep,
     LoseStep,
+    ExchangeHealthSanityStep,
     GainStep,
     SpendStep,
     GainTicketStep,
@@ -925,6 +1001,7 @@ STEP_MODELS = (
     DamageMonsterStep,
     DamageMonstersInLocationStep,
     RemoveMonsterStep,
+    RemoveMonstersInLocationStep,
     SpawnMonsterStep,
     HealMonsterStep,
     MoveMonsterStep,
@@ -936,6 +1013,7 @@ STEP_MODELS = (
     StartCombatStep,
     AmbushStep,
     ChooseLocationStep,
+    ChooseMonsterStep,
     ChoosePlayerStep,
     ModifyCostStep,
     AcquireGiftStep,
@@ -1027,6 +1105,7 @@ for _model in (
     OptionalStep,
     RollDieStep,
     ChooseLocationStep,
+    ChooseMonsterStep,
     AmbushStep,
     ExtraEffect,
 ):

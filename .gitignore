@@ -311,6 +311,8 @@ backend/data/*
 # ...но разметка эффектов карт — исходник, её версионируем
 !backend/data/effects/
 !backend/data/effects/**
+# Ручная разметка способностей сыщиков (подмешивается скриптом в effects/)
+!backend/data/investigator_abilities.json
 # Символы карт Мифа (шаги для resolve_mythos) — тоже исходник
 !backend/data/mythos_symbols.json
 # Проверки монстров (ужас/ущерб) — тоже исходник

@@ -57,6 +57,7 @@ MAX_DUPLICATE_DRAWS = 10
 OPS = (
     "restore",
     "lose",
+    "exchange_health_sanity",
     "gain",
     "spend",
     "gain_ticket",
@@ -75,6 +76,7 @@ OPS = (
     "damage_monster",
     "damage_monsters_in_location",
     "remove_monster",
+    "remove_monsters_in_location",
     "spawn_monster",
     "heal_monster",
     "move_monster",
@@ -86,6 +88,7 @@ OPS = (
     "start_combat",
     "ambush",
     "choose_location",
+    "choose_monster",
     "choose_player",
     "modify_cost",
     "acquire_gift",
@@ -298,6 +301,38 @@ def bind_ctx(value: Any, ctx: EffectContext) -> Any:
     return value
 
 
+def bind_deferred(
+    value: Any, ctx: EffectContext, *, keep: tuple[str, ...] = ()
+) -> Any:
+    """Привязка ссылок для отложенных шагов ВЛОЖЕННОГО выбора.
+
+    Как `bind_ctx`, но дополнительно подставляет уже выбранные значения
+    `$choice.<key>` (кроме ключей нового выбора `keep`). Нужно, когда
+    шаги одного pending ставят следующий pending: например, выбор монстра
+    (`keep=("monster_token_id",)`) → выбор локации, а шаги локации
+    ссылаются на `$choice.monster_token_id` и `$choice.location`.
+    Нерезолвящиеся ссылки остаются строками.
+    """
+    if isinstance(value, str):
+        if value.startswith("$ctx."):
+            return _resolve(value, ctx)
+        if value.startswith("$choice."):
+            key = value[len("$choice."):].split(".")[0]
+            if key not in keep:
+                resolved = _resolve(value, ctx)
+                if resolved is not None:
+                    return resolved
+        return value
+    if isinstance(value, list):
+        return [bind_deferred(item, ctx, keep=keep) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: bind_deferred(item, ctx, keep=keep)
+            for key, item in value.items()
+        }
+    return value
+
+
 # ---------------------------------------------------------------------------
 # Цели (target)
 # ---------------------------------------------------------------------------
@@ -500,6 +535,61 @@ def _op_lose(game, step: effect_models.LoseStep, ctx: EffectContext):
     )
 
 
+def _op_exchange_health_sanity(
+    game, step: effect_models.ExchangeHealthSanityStep, ctx: EffectContext
+):
+    """Потратить здоровье/рассудок, восстановив столько же другого (Лили).
+
+    Направление (`source`: health/sanity) и количество (`amount`) можно
+    задать полями шага или передать в `choice` игрока. Некорректный/
+    отсутствующий выбор или нехватка — шаг пропускается (`skipped`).
+    Снижение здоровья/рассудка до нуля — выбывает (как `lose`).
+    """
+    pid = _target_player_id(step, ctx)
+    inv = _inv(game, pid)
+    source = step.source or _resolve("$choice.source", ctx)
+    raw_amount = (
+        _resolve(step.amount, ctx) if step.amount is not None
+        else _resolve("$choice.amount", ctx)
+    )
+    if source not in ("health", "sanity"):
+        return log_models.ExchangeHealthSanityLog(
+            player_id=pid, skipped="не указан источник (health/sanity)")
+    try:
+        amount = int(raw_amount)
+    except (TypeError, ValueError):
+        return log_models.ExchangeHealthSanityLog(
+            player_id=pid, source=source, skipped="не указано количество")
+    if amount <= 0:
+        return log_models.ExchangeHealthSanityLog(
+            player_id=pid, source=source, amount=amount,
+            skipped="количество должно быть положительным")
+    available = inv.health if source == "health" else inv.sanity
+    if available < amount:
+        return log_models.ExchangeHealthSanityLog(
+            player_id=pid, source=source, amount=amount,
+            skipped="недостаточно здоровья/рассудка")
+
+    restored = 0
+    if source == "health":
+        inv.health -= amount
+        before = inv.sanity
+        inv.sanity = _clamp(inv.sanity + amount, 0, inv.max_sanity)
+        restored = inv.sanity - before
+    else:
+        inv.sanity -= amount
+        before = inv.health
+        inv.health = _clamp(inv.health + amount, 0, inv.max_health)
+        restored = inv.health - before
+    defeated = inv.health <= 0 or inv.sanity <= 0
+    if defeated:
+        inv.defeated = True
+    _save_inv(game, pid, inv)
+    return log_models.ExchangeHealthSanityLog(
+        player_id=pid, source=source, amount=amount,
+        restored=restored, defeated=defeated)
+
+
 def _op_prevent_loss(game, step: effect_models.PreventLossStep, ctx: EffectContext):
     """Защита от потери (реакция): уменьшает остаток потери.
 
@@ -682,73 +772,138 @@ def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
     )
 
     card = None
-    explicit = step.card_id is not None or step.card_external_id is not None
+    ref = step.card_id
+    is_ref = isinstance(ref, str) and ref.startswith("$")
     card_id, explicit_card = _resolve_item_card(step, ctx)
+    # Ссылка `$choice.x` без переданного выбора — это «запасной вариант»:
+    # ищем карту по фильтрам, как без явного id (как в discard_item).
+    explicit = (
+        (ref is not None and not is_ref)
+        or step.card_external_id is not None
+        or (is_ref and explicit_card is not None)
+    )
+    # Флаги `from_reserve`/`from_discard` ОГРАНИЧИВАЮТ источники:
+    # только резерв и/или только сброс (колоду не трогаем).
+    restricted_sources = bool(step.from_reserve or step.from_discard)
     if explicit:
         card = explicit_card
         if card is None:
             return log_models.GainItemLog(
                 player_id=pid, skipped="карта не найдена",
                 card_name=step.name or "")
-        # Правило «Получение определённой карты»: забираем из резерва,
-        # затем колоды, затем сброса. Если конкретный экземпляр недоступен
-        # (у другого сыщика), ищем другую копию по имени.
-        taken = take_card_from_decks(game, card, rng=ctx.rng)
-        if not taken:
-            twin = take_card_copy_by_name(game, card, rng=ctx.rng)
-            if twin is not None:
-                card = twin
-                card_id = twin.id
-                taken = True
-        if not taken:
-            owner = find_card_owner(game, card.id)
-            if owner == pid:
-                reason = "карта уже у сыщика"
-            elif owner is not None:
-                reason = "карта у другого сыщика"
-            else:
-                reason = "карта не найдена в колодах"
-            return log_models.GainItemLog(
-                player_id=pid, skipped=reason,
-                card_id=card.id, card_name=card.name,
-                owner_player_id=owner)
-    else:
-        from apps.game.engine.state import ITEM_DECK_ATTRS, load_game_state
+        if restricted_sources:
+            from apps.game.engine.state import (
+                CARD_TYPE_ITEMS, take_card_from_sources,
+            )
 
-        # Сколько попыток: карт в колоде/сбросе + запас (дубликаты
-        # заклинаний/состояний сбрасываются и тянутся снова; если у
-        # сыщика уже все копии — карту он не получает).
-        attempts = MAX_DUPLICATE_DRAWS
-        deck_attr = ITEM_DECK_ATTRS.get(step.item_type)
-        if deck_attr:
-            deck = getattr(load_game_state(game), deck_attr)
-            attempts = len(deck.cards) + len(deck.discard) + MAX_DUPLICATE_DRAWS
-        for _ in range(max(1, attempts)):
-            drawn = draw_item(
-                game,
-                step.item_type,
-                name=step.name or None,
-                subtype=step.subtype or None,
-                spell_kind=step.spell_kind,
-                max_cost=step.max_cost,
-                from_reserve=step.from_reserve,
+            if CARD_TYPE_ITEMS.get(card.card_type or "") != step.item_type:
+                return log_models.GainItemLog(
+                    player_id=pid, skipped="карта другого вида",
+                    card_id=card.id, card_name=card.name)
+            if step.subtype and not traits.parse_traits(
+                    card.subtype).matches(step.subtype):
+                return log_models.GainItemLog(
+                    player_id=pid, skipped="карта не подходит по признаку",
+                    card_id=card.id, card_name=card.name)
+            taken = take_card_from_sources(
+                game, card,
+                reserve=bool(step.from_reserve and step.item_type == "asset"),
+                discard=step.from_discard,
                 rng=ctx.rng,
             )
+            if not taken:
+                return log_models.GainItemLog(
+                    player_id=pid, skipped="карта не в резерве или сбросе",
+                    card_id=card.id, card_name=card.name)
+        else:
+            # Правило «Получение определённой карты»: забираем из резерва,
+            # затем колоды, затем сброса. Если конкретный экземпляр
+            # недоступен (у другого сыщика), ищем другую копию по имени.
+            taken = take_card_from_decks(game, card, rng=ctx.rng)
+            if not taken:
+                twin = take_card_copy_by_name(game, card, rng=ctx.rng)
+                if twin is not None:
+                    card = twin
+                    card_id = twin.id
+                    taken = True
+            if not taken:
+                owner = find_card_owner(game, card.id)
+                if owner == pid:
+                    reason = "карта уже у сыщика"
+                elif owner is not None:
+                    reason = "карта у другого сыщика"
+                else:
+                    reason = "карта не найдена в колодах"
+                return log_models.GainItemLog(
+                    player_id=pid, skipped=reason,
+                    card_id=card.id, card_name=card.name,
+                    owner_player_id=owner)
+    else:
+        from apps.game.engine.state import (
+            ITEM_DECK_ATTRS, draw_from_discard, load_game_state,
+        )
+        if restricted_sources:
+            drawn = None
+            if step.from_reserve and step.item_type == "asset":
+                drawn = draw_item(
+                    game, "asset",
+                    name=step.name or None,
+                    subtype=step.subtype or None,
+                    max_cost=step.max_cost,
+                    from_reserve=True,
+                    rng=ctx.rng,
+                )
+            if drawn is None and step.from_discard:
+                drawn = draw_from_discard(
+                    game, step.item_type,
+                    name=step.name or None,
+                    subtype=step.subtype or None,
+                    spell_kind=step.spell_kind,
+                    max_cost=step.max_cost,
+                    rng=ctx.rng,
+                )
             if drawn is None:
-                break
-            if (step.item_type in ("spell", "condition")
-                    and _has_item_named(inv, bucket, drawn.name)):
-                # «Не более одного экземпляра каждого»: дубликат в сброс,
-                # тянем следующую карту.
-                return_card_to_deck(game, drawn, rng=ctx.rng)
-                continue
+                return log_models.GainItemLog(
+                    player_id=pid,
+                    skipped="нет подходящей карты в резерве или сбросе")
             card = drawn
             card_id = drawn.id
-            break
-        if card is None:
-            return log_models.GainItemLog(
-                player_id=pid,
-                skipped="колода пуста или все карты уже есть у сыщика")
+        else:
+            # Сколько попыток: карт в колоде/сбросе + запас (дубликаты
+            # заклинаний/состояний сбрасываются и тянутся снова; если у
+            # сыщика уже все копии — карту он не получает).
+            attempts = MAX_DUPLICATE_DRAWS
+            deck_attr = ITEM_DECK_ATTRS.get(step.item_type)
+            if deck_attr:
+                deck = getattr(load_game_state(game), deck_attr)
+                attempts = (
+                    len(deck.cards) + len(deck.discard) + MAX_DUPLICATE_DRAWS)
+            for _ in range(max(1, attempts)):
+                drawn = draw_item(
+                    game,
+                    step.item_type,
+                    name=step.name or None,
+                    subtype=step.subtype or None,
+                    spell_kind=step.spell_kind,
+                    max_cost=step.max_cost,
+                    from_reserve=step.from_reserve,
+                    rng=ctx.rng,
+                )
+                if drawn is None:
+                    break
+                if (step.item_type in ("spell", "condition")
+                        and _has_item_named(inv, bucket, drawn.name)):
+                    # «Не более одного экземпляра каждого»: дубликат в сброс,
+                    # тянем следующую карту.
+                    return_card_to_deck(game, drawn, rng=ctx.rng)
+                    continue
+                card = drawn
+                card_id = drawn.id
+                break
+            if card is None:
+                return log_models.GainItemLog(
+                    player_id=pid,
+                    skipped="колода пуста или все карты уже есть у сыщика")
 
     name = step.name or (card.name if card is not None else "")
     subtype = getattr(card, "subtype", "") if card is not None else ""
@@ -1093,6 +1248,37 @@ def _op_remove_monster(
     result = combat.remove_monster_by_effect(game, int(token_id))
     return log_models.RemoveMonsterLog(
         token_id=result.token_id, removed=result.removed)
+
+
+def _op_remove_monsters_in_location(
+    game, step: effect_models.RemoveMonstersInLocationStep, ctx: EffectContext
+):
+    """Сбросить всех монстров из локации.
+
+    Эпических монстров эффектом убрать нельзя (правило) — они попадают
+    в `skipped`. Локация по умолчанию — `ctx.location`.
+    """
+    location = resolve_location_id(
+        _state(game).world, _resolve(step.location, ctx) or ctx.location
+    )
+    targets = [
+        m.token_id for m in list(_state(game).monsters)
+        if m.location_id == location
+    ]
+    removed: list[int] = []
+    skipped: list[int] = []
+    for token_id in targets:
+        monster = next(
+            (m for m in _state(game).monsters if m.token_id == token_id), None)
+        if monster is None:
+            continue
+        if monster.epic:
+            skipped.append(token_id)
+            continue
+        combat.remove_monster_by_effect(game, token_id)
+        removed.append(token_id)
+    return log_models.RemoveMonstersInLocationLog(
+        location=location, removed=removed, skipped=skipped)
 
 
 def _op_spawn_monster(
@@ -1679,6 +1865,13 @@ def _op_choose_location(
         options = [
             resolve_location_id(state.world, loc) for loc in raw_locations
         ]
+    elif step.path_type and base:
+        options = [
+            edge["to"] for edge in paths.neighbors(base)
+            if edge.get("type") == step.path_type
+        ]
+    elif step.any_location:
+        options = [loc for loc in state.world if loc != base]
     elif step.adjacent and base:
         options = [edge["to"] for edge in paths.neighbors(base)]
     else:
@@ -1700,7 +1893,10 @@ def _op_choose_location(
     if not options:
         return log_models.ChooseLocationLog(skipped="нет вариантов")
 
-    steps = [bind_ctx(s.model_dump(), ctx) for s in step.steps]
+    steps = [
+        bind_deferred(s.model_dump(), ctx, keep=("location",))
+        for s in step.steps
+    ]
     if len(options) == 1:
         # Единственный вариант — не спрашиваем игрока
         local = EffectContext.from_any(ctx)
@@ -1715,6 +1911,76 @@ def _op_choose_location(
         prompt=step.prompt, location=base or None,
     )
     return log_models.ChooseLocationLog(
+        options=options, pending=True, pending_id=pending.id)
+
+
+def _op_choose_monster(
+    game, step: effect_models.ChooseMonsterStep, ctx: EffectContext
+):
+    """Игрок выбирает монстра на поле; шаги применяются после ответа.
+
+    Кандидаты — монстры в локации `location` (по умолчанию ctx.location)
+    либо в любой локации с вратами (`gate_location`); фильтры `name` и
+    `epic`. Нет монстров — шаг пропускается; один — шаги применяются
+    сразу (`chosen` в логе); несколько — `pending_choice(kind="monster")`,
+    ответ `/reaction` с `choice={"monster_token_id": N}`. В отложенных
+    шагах доступны `$choice.monster_token_id` и `ctx.monster_token_id`.
+    """
+    from apps.game.engine import reactions
+
+    state = _state(game)
+    loc = resolve_location_id(
+        state.world, _resolve(step.location, ctx) or ctx.location)
+    gate_locs = (
+        {g.location_id for g in state.gates} if step.gate_location else set())
+    wanted_name = (step.name or "").strip().lower()
+
+    candidates = []
+    for m in state.monsters:
+        if step.gate_location:
+            if m.location_id not in gate_locs:
+                continue
+        elif loc:
+            if m.location_id != loc:
+                continue
+        if wanted_name and (m.name or "").strip().lower() != wanted_name:
+            continue
+        if step.epic is not None and bool(m.epic) != bool(step.epic):
+            continue
+        candidates.append(m)
+    options = [str(m.token_id) for m in candidates]
+    if not options:
+        return log_models.ChooseMonsterLog(skipped="нет подходящих монстров")
+
+    raw_pid = _resolve(step.player_id, ctx)
+    if raw_pid is None:
+        raw_pid = ctx.player_id
+    pid = int(raw_pid) if raw_pid else None
+    if pid is None or pid not in state.investigators:
+        pid = min(state.investigators) if state.investigators else None
+    if pid is None:
+        raise EffectError("Не указан сыщик для выбора монстра")
+
+    steps = [
+        bind_deferred(s.model_dump(), ctx, keep=("monster_token_id",))
+        for s in step.steps
+    ]
+    if len(options) == 1:
+        token_id = int(options[0])
+        local = EffectContext.from_any(ctx)
+        local.choice = Choice(monster_token_id=token_id)
+        local.monster_token_id = token_id
+        if not local.location:
+            local.location = loc
+        substeps = apply_steps(game, steps, local)
+        return log_models.ChooseMonsterLog(
+            options=options, pending=False, chosen=token_id, log=substeps)
+
+    pending = reactions.build_monster_pending(
+        game, player_id=pid, options=options, steps=steps,
+        prompt=step.prompt, location=loc or None,
+    )
+    return log_models.ChooseMonsterLog(
         options=options, pending=True, pending_id=pending.id)
 
 
@@ -1790,7 +2056,8 @@ def _op_acquire_gift(game, step: effect_models.AcquireGiftStep, ctx: EffectConte
 
 def _op_trade_anywhere(game, step: effect_models.TradeAnywhereStep, ctx: EffectContext):
     """Свойство: обмен в любой локации (флаг для do_trade)."""
-    return log_models.TradeAnywhereLog(player_id=int(ctx.player_id or 0))
+    return log_models.TradeAnywhereLog(
+        player_id=int(ctx.player_id or 0), items=step.items)
 
 
 def _op_modify_doom(game, step: effect_models.ModifyDoomStep, ctx: EffectContext):
@@ -2154,6 +2421,7 @@ def _op_log(game, step: effect_models.LogStep, ctx: EffectContext):
 _HANDLERS = {
     "restore": _op_restore,
     "lose": _op_lose,
+    "exchange_health_sanity": _op_exchange_health_sanity,
     "gain": _op_gain,
     "spend": _op_spend,
     "gain_ticket": _op_gain_ticket,
@@ -2172,6 +2440,7 @@ _HANDLERS = {
     "damage_monster": _op_damage_monster,
     "damage_monsters_in_location": _op_damage_monsters_in_location,
     "remove_monster": _op_remove_monster,
+    "remove_monsters_in_location": _op_remove_monsters_in_location,
     "spawn_monster": _op_spawn_monster,
     "heal_monster": _op_heal_monster,
     "move_monster": _op_move_monster,
@@ -2183,6 +2452,7 @@ _HANDLERS = {
     "start_combat": _op_start_combat,
     "ambush": _op_ambush,
     "choose_location": _op_choose_location,
+    "choose_monster": _op_choose_monster,
     "choose_player": _op_choose_player,
     "modify_cost": _op_modify_cost,
     "acquire_gift": _op_acquire_gift,
@@ -2305,7 +2575,21 @@ def evaluate_condition(
             _state(game).world,
             _resolve(condition.location, ctx) or inv.location_id,
         )
-        return any(m.location_id == loc for m in _state(game).monsters)
+        gate_locs = (
+            {g.location_id for g in _state(game).gates}
+            if condition.gate_location else set()
+        )
+        wanted = (condition.name or "").strip().lower()
+        for m in _state(game).monsters:
+            if condition.gate_location:
+                if m.location_id not in gate_locs:
+                    continue
+            elif m.location_id != loc:
+                continue
+            if wanted and (m.name or "").strip().lower() != wanted:
+                continue
+            return True
+        return False
     if ctype == "doom_at_most":
         return _state(game).doom <= condition.amount
     if ctype == "round_at_least":

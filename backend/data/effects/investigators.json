@@ -84,6 +84,51 @@
             "horror": 1
           }
         ]
+      },
+      {
+        "trigger": "on_play",
+        "steps": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "monsters_in_location",
+              "name": "Культист"
+            },
+            "then": [
+              {
+                "op": "optional",
+                "prompt": "Сбросить всех монстров из вашей локации? (иначе — переместить культиста в другую локацию)",
+                "steps": [
+                  {
+                    "op": "remove_monsters_in_location"
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "choose_monster",
+                    "name": "Культист",
+                    "prompt": "Какого культиста переместить?",
+                    "steps": [
+                      {
+                        "op": "choose_location",
+                        "from": "$ctx.location",
+                        "any_location": true,
+                        "prompt": "В какую локацию переместить культиста?",
+                        "steps": [
+                          {
+                            "op": "move_monster",
+                            "token_id": "$choice.monster_token_id",
+                            "to_location": "$choice.location"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       }
     ]
   },
@@ -100,6 +145,19 @@
         "op": "gain",
         "target": "self",
         "clues": 1
+      }
+    ],
+    "extra": [
+      {
+        "trigger": "passive",
+        "steps": [
+          {
+            "op": "trade_anywhere",
+            "items": [
+              "clue"
+            ]
+          }
+        ]
       }
     ]
   },
@@ -132,6 +190,26 @@
             ]
           }
         ]
+      },
+      {
+        "trigger": "on_play",
+        "steps": [
+          {
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "op": "gain_item",
+                "target": "self",
+                "item_type": "asset",
+                "subtype": "Союзник",
+                "card_id": "$choice.card_id",
+                "from_reserve": true,
+                "from_discard": true
+              }
+            ]
+          }
+        ]
       }
     ]
   },
@@ -157,6 +235,14 @@
         "steps": [
           {
             "op": "double_improve"
+          }
+        ]
+      },
+      {
+        "trigger": "on_play",
+        "steps": [
+          {
+            "op": "exchange_health_sanity"
           }
         ]
       }
@@ -201,6 +287,27 @@
             "op": "prevent_delay"
           }
         ]
+      },
+      {
+        "trigger": "on_play",
+        "steps": [
+          {
+            "op": "lose",
+            "target": "self",
+            "health": 1
+          },
+          {
+            "op": "choose_monster",
+            "prompt": "Какого монстра в вашей локации ранить?",
+            "steps": [
+              {
+                "op": "damage_monster",
+                "token_id": "$choice.monster_token_id",
+                "amount": 1
+              }
+            ]
+          }
+        ]
       }
     ]
   },
@@ -212,6 +319,42 @@
         "target": "self",
         "item_type": "spell",
         "name": "Пища для ума"
+      }
+    ],
+    "extra": [
+      {
+        "trigger": "on_play",
+        "steps": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "monsters_in_location",
+              "gate_location": true
+            },
+            "then": [
+              {
+                "op": "optional",
+                "cost": {
+                  "clues": 2
+                },
+                "prompt": "Потратить 2 улики, чтобы сбросить монстра из локации с вратами?",
+                "steps": [
+                  {
+                    "op": "choose_monster",
+                    "gate_location": true,
+                    "prompt": "Какого монстра сбросить?",
+                    "steps": [
+                      {
+                        "op": "remove_monster",
+                        "token_id": "$choice.monster_token_id"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       }
     ]
   },
@@ -240,6 +383,28 @@
                 "op": "bonus_dice",
                 "amount": 1,
                 "scope": "any"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "trigger": "on_play",
+        "steps": [
+          {
+            "op": "choose_location",
+            "from": "$ctx.location",
+            "path_type": "ship",
+            "prompt": "В какую соседнюю локацию перейти по пути корабля?",
+            "steps": [
+              {
+                "op": "move",
+                "target": "self",
+                "to_location": "$choice.location"
+              },
+              {
+                "op": "grant_action",
+                "target": "self"
               }
             ]
           }

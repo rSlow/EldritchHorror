@@ -10,6 +10,7 @@ from apps.game.engine import (
     actions, combat, effect_hooks, effects, phases, reactions,
 )
 from apps.game.engine.actions import AcquirePayload, TradeItem
+from apps.game.engine.state_models import Choice
 from apps.game.models import Card, Player
 from apps.game.tests.test_actions import ActionsTestBase
 from apps.users.models import User
@@ -440,3 +441,361 @@ class InvestigatorAbilitiesTests(ActionsTestBase):
         actions.do_special(self.game, self.players[0].id)
         self.assertEqual(len(self.inv(0)["inventory"]["clues"]), 1)
 
+
+
+class CoreAbilitiesPart2Tests(ActionsTestBase):
+    """Действия core-сыщиков: Диана, Жаклин, Лео, Лили, Марк, Норман, Сайлас."""
+
+    def setUp(self):
+        super().setUp()
+        self._sheet_seq = 0
+
+    def _sheet(self, idx: int, ext_id: int) -> Card:
+        data = json.load(io.open(
+            "data/effects/investigators.json", encoding="utf-8"))
+        self._sheet_seq += 1
+        card = Card.objects.create(
+            external_id=98900 + self._sheet_seq,
+            name=f"Лист {idx}", card_type="Лист сыщика",
+            effect=data[str(ext_id)])
+        self.inv(idx)["card_id"] = card.id
+        self.game.save(update_fields=["state"])
+        return card
+
+    def _monster(
+        self, token_id: int, *, name: str = "Гуль", location: str = "arkham",
+        epic: bool = False, toughness: int = 5,
+    ) -> None:
+        self.game.state["monsters"].append({
+            "token_id": token_id, "name": name, "location_id": location,
+            "toughness": toughness, "current_health": 0,
+            "horror": None, "damage": None, "epic": epic, "abilities": [],
+        })
+        self.game.save(update_fields=["state"])
+
+    def _rng(self, value: int = 6):
+        rng = random.Random()
+        rng.randint = lambda a, b: value
+        return rng
+
+    def _ally(self, ext_id: int, name: str = "Друг") -> Card:
+        return Card.objects.create(
+            external_id=ext_id, name=name, card_type="Актив",
+            subtype="Союзник — Персонаж", cost=1, data={"meta": {}},
+            effect={})
+
+    def _set_sources(self, reserve=(), deck=(), discard=()) -> None:
+        self.game.state["asset_reserve"] = list(reserve)
+        self.game.state["asset_deck"] = {
+            "cards": list(deck), "discard": list(discard)}
+        self.game.save(update_fields=["state"])
+
+    # --- Диана Стэнли (3): сброс монстров / перемещение культиста ---
+
+    def test_diana_action_discards_all_monsters_but_epic(self):
+        self._sheet(0, 3)
+        self._monster(7, name="Культист")
+        self._monster(8, name="Гуль")
+        self._monster(9, name="Ктулху", epic=True)
+        res = actions.do_special(self.game, self.players[0].id)
+        self.assertTrue(res.applied)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(
+            self.game, self.players[0].id, pending.id, apply=True)
+        names = [m["name"] for m in self.game.state["monsters"]]
+        self.assertEqual(names, ["Ктулху"])
+
+    def test_diana_action_needs_cultist(self):
+        self._sheet(0, 3)
+        self._monster(7, name="Гуль")
+        actions.do_special(self.game, self.players[0].id)
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(len(self.game.state["monsters"]), 1)
+
+    def test_diana_moves_single_cultist_to_any_location(self):
+        self._sheet(0, 3)
+        self._monster(7, name="Культист")
+        actions.do_special(self.game, self.players[0].id)
+        opt = reactions.get_pending(self.game)
+        self.assertEqual(opt.kind, "optional")
+        reactions.resolve(
+            self.game, self.players[0].id, opt.id, apply=False)
+        loc_pending = reactions.get_pending(self.game)
+        self.assertEqual(loc_pending.kind, "location")
+        self.assertEqual(sorted(loc_pending.options), ["amazon", "london"])
+        reactions.resolve(
+            self.game, self.players[0].id, loc_pending.id,
+            apply=True, location="london")
+        self.assertEqual(
+            self.game.state["monsters"][0]["location_id"], "london")
+
+    def test_diana_choose_monster_when_several_cultists(self):
+        self._sheet(0, 3)
+        self._monster(7, name="Культист")
+        self._monster(8, name="Культист")
+        actions.do_special(self.game, self.players[0].id)
+        opt = reactions.get_pending(self.game)
+        reactions.resolve(
+            self.game, self.players[0].id, opt.id, apply=False)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "monster")
+        self.assertEqual(sorted(pending.options), ["7", "8"])
+        with self.assertRaises(reactions.ReactionError):
+            reactions.resolve(
+                self.game, self.players[0].id, pending.id, apply=True,
+                choice={"monster_token_id": 999})
+        reactions.resolve(
+            self.game, self.players[0].id, pending.id, apply=True,
+            choice={"monster_token_id": 8})
+        loc_pending = reactions.get_pending(self.game)
+        self.assertEqual(loc_pending.kind, "location")
+        reactions.resolve(
+            self.game, self.players[0].id, loc_pending.id,
+            apply=True, location="london")
+        moved = [
+            m["token_id"] for m in self.game.state["monsters"]
+            if m["location_id"] == "london"
+        ]
+        self.assertEqual(moved, [8])
+
+    # --- Марк Хэрриган (8): вы и монстр теряете по 1 здоровью ---
+
+    def test_mark_action_loses_health_and_damages_chosen_monster(self):
+        self._sheet(0, 8)
+        self._monster(7)
+        self._monster(8)
+        actions.do_special(self.game, self.players[0].id)
+        self.assertEqual(self.inv(0)["health"], 2)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "monster")
+        self.assertEqual(sorted(pending.options), ["7", "8"])
+        reactions.resolve(
+            self.game, self.players[0].id, pending.id, apply=True,
+            choice={"monster_token_id": 8})
+        monsters = {m["token_id"]: m for m in self.game.state["monsters"]}
+        self.assertEqual(monsters[8]["current_health"], 1)
+        self.assertEqual(monsters[7]["current_health"], 0)
+
+    def test_mark_action_single_monster_auto(self):
+        self._sheet(0, 8)
+        self._monster(7)
+        actions.do_special(self.game, self.players[0].id)
+        self.assertEqual(self.inv(0)["health"], 2)
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(self.game.state["monsters"][0]["current_health"], 1)
+
+    def test_mark_action_without_monsters_only_loses_health(self):
+        self._sheet(0, 8)
+        actions.do_special(self.game, self.players[0].id)
+        self.assertEqual(self.inv(0)["health"], 2)
+        self.assertIsNone(reactions.get_pending(self.game))
+
+    # --- Лили Чен (6): обмен здоровья и рассудка ---
+
+    def test_lili_action_health_to_sanity(self):
+        self._sheet(0, 6)
+        actions.do_special(
+            self.game, self.players[0].id,
+            choice=Choice(source="health", amount=2))
+        inv = self.inv(0)
+        self.assertEqual(inv["health"], 1)
+        self.assertEqual(inv["sanity"], 5)
+
+    def test_lili_action_sanity_to_health(self):
+        self._sheet(0, 6)
+        self.inv(0)["health"] = 1
+        self.game.save(update_fields=["state"])
+        actions.do_special(
+            self.game, self.players[0].id,
+            choice=Choice(source="sanity", amount=2))
+        inv = self.inv(0)
+        self.assertEqual(inv["health"], 3)
+        self.assertEqual(inv["sanity"], 1)
+
+    def test_lili_action_without_choice_skipped(self):
+        self._sheet(0, 6)
+        res = actions.do_special(self.game, self.players[0].id)
+        self.assertEqual(self.inv(0)["health"], 3)
+        self.assertEqual(self.inv(0)["sanity"], 3)
+        self.assertTrue(res.log[0].skipped)
+
+    def test_lili_action_insufficient_skipped(self):
+        self._sheet(0, 6)
+        res = actions.do_special(
+            self.game, self.players[0].id,
+            choice=Choice(source="health", amount=5))
+        self.assertIn("недостаточно", res.log[0].skipped)
+        self.assertEqual(self.inv(0)["health"], 3)
+
+    # --- Лео Андерсон (5): проверка Общения -> союзник из резерва/сброса ---
+
+    def test_leo_action_from_reserve(self):
+        self._sheet(0, 5)
+        ally = self._ally(98601)
+        weapon = Card.objects.create(
+            external_id=98602, name="Револьвер", card_type="Актив",
+            subtype="Вещь — Оружие", cost=1, data={"meta": {}}, effect={})
+        self._set_sources(reserve=[weapon.id, ally.id])
+        actions.do_special(
+            self.game, self.players[0].id, rng=self._rng(6))
+        names = [a["name"] for a in self.inv(0)["inventory"]["assets"]]
+        self.assertEqual(names, ["Друг"])
+        self.assertNotIn(ally.id, self.game.state["asset_reserve"])
+        self.assertIn(weapon.id, self.game.state["asset_reserve"])
+
+    def test_leo_action_from_discard(self):
+        self._sheet(0, 5)
+        ally = self._ally(98603)
+        self._set_sources(discard=[ally.id])
+        actions.do_special(
+            self.game, self.players[0].id, rng=self._rng(6))
+        names = [a["name"] for a in self.inv(0)["inventory"]["assets"]]
+        self.assertEqual(names, ["Друг"])
+        self.assertEqual(self.game.state["asset_deck"]["discard"], [])
+
+    def test_leo_action_does_not_take_from_deck(self):
+        self._sheet(0, 5)
+        ally = self._ally(98604)
+        self._set_sources(deck=[ally.id])
+        actions.do_special(
+            self.game, self.players[0].id, rng=self._rng(6))
+        self.assertEqual(self.inv(0)["inventory"]["assets"], [])
+        self.assertIn(ally.id, self.game.state["asset_deck"]["cards"])
+
+    def test_leo_action_choice_picks_specific_ally(self):
+        self._sheet(0, 5)
+        first = self._ally(98605, "Первый")
+        second = self._ally(98606, "Второй")
+        self._set_sources(reserve=[first.id], discard=[second.id])
+        actions.do_special(
+            self.game, self.players[0].id, rng=self._rng(6),
+            choice=Choice(card_id=second.id))
+        names = [a["name"] for a in self.inv(0)["inventory"]["assets"]]
+        self.assertEqual(names, ["Второй"])
+        self.assertIn(first.id, self.game.state["asset_reserve"])
+
+    def test_leo_action_failed_check_gains_nothing(self):
+        self._sheet(0, 5)
+        ally = self._ally(98607)
+        self._set_sources(reserve=[ally.id])
+        actions.do_special(
+            self.game, self.players[0].id, rng=self._rng(1))
+        self.assertEqual(self.inv(0)["inventory"]["assets"], [])
+        self.assertIn(ally.id, self.game.state["asset_reserve"])
+
+    # --- Жаклин Файн (4): обмен уликами в любой локации ---
+
+    def test_jacqueline_trades_clues_anywhere(self):
+        self._sheet(0, 4)
+        self.inv(1)["location_id"] = "london"
+        self.game.save(update_fields=["state"])
+        actions.do_trade(
+            self.game, self.players[0].id,
+            to_player_id=self.players[1].id,
+            items=[TradeItem(type="clue", value=1)])
+        self.assertEqual(len(self.inv(0)["inventory"]["clues"]), 1)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
+
+    def test_jacqueline_cannot_trade_assets_anywhere(self):
+        self._sheet(0, 4)
+        self.inv(1)["location_id"] = "london"
+        item = Card.objects.create(
+            external_id=98610, name="Вещь", card_type="Актив",
+            subtype="Вещь", cost=1, data={"meta": {}}, effect={})
+        self.inv(0)["inventory"]["assets"].append(
+            {"card_id": item.id, "name": item.name, "side": 0})
+        self.game.save(update_fields=["state"])
+        with self.assertRaises(actions.ActionError):
+            actions.do_trade(
+                self.game, self.players[0].id,
+                to_player_id=self.players[1].id,
+                items=[TradeItem(type="asset", value=item.id)])
+
+    def test_jacqueline_asset_trade_same_location_ok(self):
+        self._sheet(0, 4)
+        item = Card.objects.create(
+            external_id=98611, name="Вещь", card_type="Актив",
+            subtype="Вещь", cost=1, data={"meta": {}}, effect={})
+        self.inv(0)["inventory"]["assets"].append(
+            {"card_id": item.id, "name": item.name, "side": 0})
+        self.game.save(update_fields=["state"])
+        actions.do_trade(
+            self.game, self.players[0].id,
+            to_player_id=self.players[1].id,
+            items=[TradeItem(type="asset", value=item.id)])
+        self.assertEqual(
+            self.inv(1)["inventory"]["assets"][0]["card_id"], item.id)
+
+    # --- Сайлас Марш (10): переход по пути корабля + доп. действие ---
+
+    def test_silas_action_ship_path_and_extra_action(self):
+        self.game.state["world"]["space-8"] = {
+            "id": "space-8", "type": "sea"}
+        self.game.save(update_fields=["state"])
+        self._sheet(0, 10)
+        actions.do_special(self.game, self.players[0].id)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "location")
+        self.assertIn("london", pending.options)
+        self.assertIn("space-8", pending.options)
+        self.assertNotIn("arkham", pending.options)
+        reactions.resolve(
+            self.game, self.players[0].id, pending.id,
+            apply=True, location="london")
+        self.assertEqual(self.inv(0)["location_id"], "london")
+        turn = phases.get_turn_state(self.game)
+        entries = turn.granted_actions.get(self.players[0].id) or []
+        self.assertEqual(len(entries), 1)
+        self.assertIsNone(entries[0].action)
+        out = actions.perform_action(
+            self.game, self.players[0].id, "rest", actions.RestPayload())
+        self.assertEqual(out.health_restored, 1)
+        self.assertIsNone(
+            phases.get_turn_state(self.game).granted_actions.get(
+                self.players[0].id))
+
+    def test_silas_action_without_ship_neighbor(self):
+        self._sheet(0, 10)
+        self.inv(0)["location_id"] = "amazon"
+        self.game.save(update_fields=["state"])
+        actions.do_special(self.game, self.players[0].id)
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertFalse(
+            phases.get_turn_state(self.game).granted_actions.get(
+                self.players[0].id))
+
+    # --- Норман Уизерс (9): 2 улики -> сброс монстра из локации с вратами ---
+
+    def test_norman_action_removes_monster_from_gate_location(self):
+        self._sheet(0, 9)
+        self._monster(7, location="london")
+        self.game.state["gates"] = [
+            {"location_id": "london", "symbol": "green"}]
+        self.game.save(update_fields=["state"])
+        actions.do_special(self.game, self.players[0].id)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.cost.clues, 2)
+        reactions.resolve(
+            self.game, self.players[0].id, pending.id, apply=True)
+        self.assertEqual(self.game.state["monsters"], [])
+        self.assertEqual(len(self.inv(0)["inventory"]["clues"]), 0)
+
+    def test_norman_action_needs_gate(self):
+        self._sheet(0, 9)
+        self._monster(7, location="london")
+        actions.do_special(self.game, self.players[0].id)
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(len(self.game.state["monsters"]), 1)
+        self.assertEqual(len(self.inv(0)["inventory"]["clues"]), 2)
+
+    def test_norman_action_needs_two_clues(self):
+        self._sheet(0, 9)
+        self.inv(0)["inventory"]["clues"] = []
+        self._monster(7, location="london")
+        self.game.state["gates"] = [{"location_id": "london"}]
+        self.game.save(update_fields=["state"])
+        actions.do_special(self.game, self.players[0].id)
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(len(self.game.state["monsters"]), 1)

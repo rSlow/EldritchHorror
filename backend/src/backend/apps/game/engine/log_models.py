@@ -388,6 +388,46 @@ class ChooseLocationLog(LogEntryBase):
     log: list["EffectLogEntry"] = Field(default_factory=list)
 
 
+class ChooseMonsterLog(LogEntryBase):
+    """op=choose_monster: выбор монстра игроком.
+
+    `pending=True` — вопрос задан; `chosen` — token_id, если монстр был
+    единственным и шаги применились сразу; `skipped` — почему пропущено.
+    """
+
+    op: Literal["choose_monster"] = "choose_monster"
+    options: list[str] = Field(default_factory=list)
+    pending: bool = False
+    pending_id: str | None = None
+    chosen: int | None = None
+    skipped: str | None = None
+    log: list["EffectLogEntry"] = Field(default_factory=list)
+
+
+class RemoveMonstersInLocationLog(LogEntryBase):
+    """op=remove_monsters_in_location: сброс всех монстров локации.
+
+    `skipped` — token_id эпических монстров (их нельзя убрать эффектом).
+    """
+
+    op: Literal["remove_monsters_in_location"] = "remove_monsters_in_location"
+    location: str = ""
+    removed: list[int] = Field(default_factory=list)
+    skipped: list[int] = Field(default_factory=list)
+
+
+class ExchangeHealthSanityLog(LogEntryBase):
+    """op=exchange_health_sanity: обмен здоровья и рассудка (Лили Чен)."""
+
+    op: Literal["exchange_health_sanity"] = "exchange_health_sanity"
+    player_id: int | None = None
+    source: str | None = None
+    amount: int = 0
+    restored: int = 0
+    skipped: str | None = None
+    defeated: bool = False
+
+
 class ModifyDoomLog(LogEntryBase):
     """op=modify_doom: изменение безысходности."""
 
@@ -486,10 +526,14 @@ class AcquireGiftLog(LogEntryBase):
 
 
 class TradeAnywhereLog(LogEntryBase):
-    """op=trade_anywhere: обмен в любой локации (флаг для do_trade)."""
+    """op=trade_anywhere: обмен в любой локации (флаг для do_trade).
+
+    `items` — какие виды предметов разрешены в другой локации (None — все).
+    """
 
     op: Literal["trade_anywhere"] = "trade_anywhere"
     player_id: int = 0
+    items: list[str] | None = None
 
 
 class ChoosePlayerLog(LogEntryBase):
@@ -528,6 +572,7 @@ LOG_MODELS = (
     RestoreLog,
     LoseLog,
     PreventLossLog,
+    ExchangeHealthSanityLog,
     GainLog,
     SpendLog,
     GainTicketLog,
@@ -546,6 +591,7 @@ LOG_MODELS = (
     DamageMonsterLog,
     DamageMonstersInLocationLog,
     RemoveMonsterLog,
+    RemoveMonstersInLocationLog,
     SpawnMonsterLog,
     HealMonsterLog,
     MoveMonsterLog,
@@ -557,6 +603,7 @@ LOG_MODELS = (
     StartCombatLog,
     AmbushLog,
     ChooseLocationLog,
+    ChooseMonsterLog,
     ChoosePlayerLog,
     ModifyCostLog,
     AcquireGiftLog,
@@ -590,6 +637,7 @@ for _model in (
     FlipSelfLog,
     RollDieLog,
     ChooseLocationLog,
+    ChooseMonsterLog,
     ChoosePlayerLog,
     OptionalLog,
     SpawnMonsterLog,

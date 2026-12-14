@@ -699,6 +699,35 @@ def _monsters_in_location(game: Game, location: str) -> list[Monster]:
 # ---------------------------------------------------------------------------
 
 
+def _trade_anywhere_scope(entries) -> tuple[bool, set[str] | None]:
+    """Разрешение обмена в любой локации из лога passive-эффектов.
+
+    Возвращает `(найдено_ли_свойство, допустимые_виды | None)`: None —
+    разрешены любые виды предметов (Боб Дженкинс), множество — только
+    перечисленные (`trade_anywhere.items`; напр. Жаклин Файн: `{"clue"}`).
+    """
+    found = False
+    allowed: set[str] = set()
+    for entry in entries:
+        if entry.op == "trade_anywhere":
+            found = True
+            items = getattr(entry, "items", None)
+            if not items:
+                return True, None
+            allowed.update(items)
+            continue
+        for attr in ("branch", "back_log", "log"):
+            sub = getattr(entry, attr, None)
+            if isinstance(sub, list):
+                sub_found, sub_allowed = _trade_anywhere_scope(sub)
+                if sub_found:
+                    found = True
+                    if sub_allowed is None:
+                        return True, None
+                    allowed.update(sub_allowed)
+    return found, (allowed if found else None)
+
+
 def do_trade(
     game: Game,
     player_id: int,
@@ -735,19 +764,16 @@ def do_trade(
     passive_run = effect_hooks.apply_investigator_passive(
         game, player_id, ctx=EffectContext(location=from_inv.location_id))
 
-    def _has_trade_anywhere(entries) -> bool:
-        for entry in entries:
-            if entry.op == "trade_anywhere":
-                return True
-            for attr in ("branch", "back_log", "log"):
-                sub = getattr(entry, attr, None)
-                if isinstance(sub, list) and _has_trade_anywhere(sub):
-                    return True
-        return False
-
-    if (from_inv.location_id != to_inv.location_id
-            and not _has_trade_anywhere(list(passive_run.log))):
-        raise ActionError("Обмен возможен только в одной локации")
+    if from_inv.location_id != to_inv.location_id:
+        found, allowed = _trade_anywhere_scope(list(passive_run.log))
+        if not found:
+            raise ActionError("Обмен возможен только в одной локации")
+        if allowed is not None:
+            blocked = sorted({it.type for it in items} - allowed)
+            if blocked:
+                raise ActionError(
+                    "В другой локации нельзя передавать: "
+                    + ", ".join(blocked))
 
     if not items:
         raise ActionError("Нечего передавать")

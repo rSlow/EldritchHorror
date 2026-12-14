@@ -361,6 +361,36 @@ def build_skill_pending(
     return pending
 
 
+def build_monster_pending(
+    game: Game,
+    *,
+    player_id: int,
+    options: list[str],
+    steps: list[dict[str, Any]],
+    prompt: str = "",
+    location: str | None = None,
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="monster") — выбор монстра игроком.
+
+    `options` — token_id монстров (строками), `steps` — шаги с
+    `$choice.monster_token_id` (ссылки `$ctx.*` и уже выбранные значения
+    родительского выбора привязаны заранее). Ответ — `/reaction` с
+    `choice={"monster_token_id": N}`.
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="monster",
+        player_id=player_id,
+        target_player_id=player_id,
+        options=list(options),
+        steps=list(steps or []),
+        prompt=prompt,
+        location=location,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
 def build_player_pending(
     game: Game,
     *,
@@ -558,6 +588,8 @@ def resolve(
         return _resolve_player(game, pending, choice=choice, rng=rng)
     if kind == "skill":
         return _resolve_skill(game, pending, choice=choice, rng=rng)
+    if kind == "monster":
+        return _resolve_monster(game, pending, choice=choice, rng=rng)
     if kind == "optional":
         return _resolve_optional(
             game, pending, apply, rng=rng, choice=choice)
@@ -750,6 +782,40 @@ def _resolve_player(
         player_id=pending.player_id,
         location=pending.location,
         choice=Choice(player_id=player_id),
+        rng=rng,
+    )
+    clear_pending(game, pending.id)
+    try:
+        log = effects.apply_steps(game, pending.steps, ctx)
+    except effects.EffectError as e:
+        raise ReactionError(str(e))
+    return ReactionResolveResult(pending=pending, applied=True, log=log)
+
+
+def _resolve_monster(
+    game: Game, pending: PendingChoice, *, rng=None, choice=None
+) -> ReactionResolveResult:
+    """Применяет выбранного монстра (kind="monster").
+
+    Ожидает `choice={"monster_token_id": N}` (допускается и `token_id`),
+    проверяет, что монстр из `pending.options`, и применяет отложенные
+    шаги с `$choice.monster_token_id` и `ctx.monster_token_id = N`.
+    """
+    chosen = Choice.model_validate(choice or {})
+    raw = getattr(chosen, "monster_token_id", None)
+    if raw is None:
+        raw = getattr(chosen, "token_id", None)
+    try:
+        token_id = int(raw)
+    except (TypeError, ValueError):
+        raise ReactionError("Недопустимый монстр")
+    if str(token_id) not in pending.options:
+        raise ReactionError("Недопустимый монстр")
+    ctx = effects.EffectContext(
+        player_id=pending.player_id,
+        location=pending.location,
+        monster_token_id=token_id,
+        choice=Choice(monster_token_id=token_id),
         rng=rng,
     )
     clear_pending(game, pending.id)

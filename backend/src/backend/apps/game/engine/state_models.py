@@ -640,6 +640,9 @@ class PendingChoice(BaseModel):
     - `kind="player"` — выбор сыщика (например, кому передать действие):
       `options` (player_id строками), `steps` (что применить с
       `$choice.player_id`), `prompt`.
+    - `kind="monster"` — выбор монстра на поле: `options` (token_id
+      строками), `steps` (что применить с `$choice.monster_token_id`),
+      `prompt`.
 
     `resume` — данные продолжения после ответа:
     - бой: `{"stage": "horror"|"damage", "token_id": ..., "loss": ...}`;
@@ -654,7 +657,7 @@ class PendingChoice(BaseModel):
     id: str
     kind: Literal[
         "reaction", "optional", "grant", "combat", "location", "skill",
-        "player",
+        "player", "monster",
     ] = "reaction"
     player_id: int
     card_id: int | None = None
