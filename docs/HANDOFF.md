@@ -23,8 +23,19 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **607 тестов OK**, `manage.py check` чистый.
+- **618 тестов OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «Опции «можете»: pre-flight confirm, реестр опций и жетоны улучшений»
+    (`40eb903`) — `engine/options.py` (провайдеры `check_bonus`/
+    `clue_to_sanity`, `begin_intent`/`record_selected`/`take_ready_intent`),
+    `GameState.pending_intent`, `PendingOption`/`PendingIntent`,
+    `pending kind="confirm"` (ответ `choice={"selected": [...]}`);
+    `services` откладывают действие/бой/контакт до ответов
+    (`awaiting_choices`, `intent_result` в `/reaction`); `use_options`
+    вместо булевых флагов; жетоны улучшений `improvement_tokens`
+    («+2»-жетон тратится целиком); Жаклин/Дженни — `pending optional`
+    (`passive_op`, `reveal_card_id`), отказ не тратит «раз в раунд»;
+    `discard_condition` возвращает карту в колоду; `test_options.py` (7);
   - «Core-пассивки, часть 3: Лола, Жаклин, Норман, Дженни, Акачи»
     (`1ba2691`) — `GameState.passive_uses` (учёт «раз в раунд»),
     `on_play` Лолы `reallocate_improvements`; пассивки
@@ -614,7 +625,10 @@
 действие Акачи (стопка жетонов врат — см. backlog) и пассивка Триш
 (переброс 2 кубиков за улику — нужна общая механика перебросов
 уликами); затем колоды фаза 4 и тексты Мифа. Всё сделанное — в
-коммитах до `1ba2691` включительно, дерево чистое, **607 тестов OK**.
+коммитах до `40eb903` включительно, дерево чистое, **618 тестов OK**.
+Слой опций «можете» (pre-flight, вариант C) сделан; при необходимости
+его можно дорастить до B (continuations перед каждым броском) поверх
+того же реестра опций.
 
 **Дальнейшая разметка эффектов** (см. `docs/backlog.md`):
 `extra="forbid"` уже включён, разметка `data/effects/core.json` проходит.
@@ -1063,7 +1077,50 @@ TurnState` (`state` остаётся JSON-границей).
 - `test_reactions`: `LocationChoiceTests` (4) + очередь (3: sequential
   optional/не-голова, две реакции на потери, `adopt_combat_pending`).
 - `test_mythos`: `ReckoningMarkupTests` (20), `OnSpawnMarkupTests` (2).
-- Итого **607 тестов OK**.
+- Итого **618 тестов OK**.
+
+### Сессия 14.12.2026 — опции «можете» (pre-flight, вариант C) и жетоны
+
+Коммит `40eb903`. Сняты оба упрощения предыдущей сессии:
+
+- **Реестр опций «можете»** (`engine/options.py`): провайдеры `check_bonus`
+  (пассивки `bonus_dice` с `once_per_round` у сыщиков в локации актора;
+  опция принадлежит владельцу пассивки) и `clue_to_sanity` (Норман, только
+  его траты); `option_id(owner, op)` → `passive:<owner>:<op>`.
+- **Pre-flight подтверждения**: `PendingOption`/`PendingIntent`,
+  `GameState.pending_intent`, `pending kind="confirm"` (`choices`,
+  ответ `/reaction` с `choice={"selected": [...]}`); `options.begin_intent`
+  собирает опции по намерению (`action`/`fight`/`encounter`), создаёт
+  confirm-pending владельцам (по одному на владельца); `services.perform_action`
+  / `fight` / `resolve_encounter` при наличии опций возвращают
+  `{"awaiting_choices": True, "pending": ..., "pending_choices": [...]}`
+  и НЕ выполняют действие; после ответов на все confirm `services.resolve_reaction`
+  выполняет намерение (`_execute_intent`) с `use_options` и возвращает
+  `intent_result`. Для боя боевой pending (засада) переносится в намерение.
+- **`use_options` вместо булевых флагов**: `EffectContext.use_options`,
+  `investigator_check_bonus(..., use_options=...)`,
+  `plan_clue_payment/pay_clues(..., use_options=...)`, параметры
+  `actions/combat/encounters`; `optional` pending запоминает `use_options`
+  для отложенной оплаты. Из API/payload убраны `use_passive_bonus`/`use_sanity`.
+  `phases.validate_action` — проверка допустимости действия до pre-flight;
+  действие/контакт при незакрытом pending отклоняются.
+- **Жетоны улучшений**: `InvestigatorState.improvement_tokens` (значения
+  1/2); `improve_skill` ведёт ведомость, `modify_skill` гасит/добавляет
+  жетоны; `reallocate_improvements` (Лола) тратит только целые жетоны —
+  «+2»-жетон нельзя разменять на один пункт. Обратная совместимость:
+  положительный `skill_modifiers` без ведомости = жетоны «+1».
+- **Реактивные «можете»**: Жаклин (`clue_on_other_condition`) и Дженни
+  (`remove_debt_once`) ставят `pending kind="optional"` (`passive_op`,
+  у Жаклин ещё `reveal_card_id` оборота взятой карты); отказ не тратит
+  «раз в раунд»; лог `GainConditionLog.clue_offers`/`debt_offers`.
+  `discard_condition` теперь возвращает карту состояния в колоду.
+- **Тесты**: `test_options.py` (7: pre-flight действия/отказа/нескольких
+  владельцев/Нормана/боя/недопустимой опции/сбора опций), обновлены
+  `CorePassivesPart3Tests` (+ тесты жетонов и `use_options`). Всего
+  **618 тестов OK**.
+- **Осталось по core**: действие Акачи (стопка жетонов врат — backlog
+  «Случайные локации»), пассивка Триш (переброс 2 кубиков за улику —
+  нужна общая механика перебросов уликами).
 
 ### Сессия 14.12.2026 — core-пассивки, часть 3
 
@@ -1099,9 +1156,9 @@ TurnState` (`state` остаётся JSON-границей).
   `removed_by`, `CloseGateLog.log`.
 - **Тесты**: `test_investigator_abilities.CorePassivesPart3Tests` (16
   тестов). Всего **607 тестов OK**.
-- Упрощения: «можете» у пассивок Лолы/Жаклин/Нормана/Дженни сервер
-  применяет автоматически; у Лолы `+2`-жетон считается за 2 пункта
-  модификатора (частичное списание из «+2» абстрагировано).
+- Упрощения (сняты в `40eb903`, см. сессию выше): «можете» у пассивок
+  Лолы/Жаклин/Нормана/Дженни сервер применял автоматически; у Лолы
+  `+2`-жетон считался за 2 пункта модификатора.
 - **Осталось по core**: действие Акачи (стопка жетонов врат — backlog
   «Случайные локации»), пассивка Триш (переброс 2 кубиков за улику —
   нужна общая механика перебросов уликами).

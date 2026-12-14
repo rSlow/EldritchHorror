@@ -146,7 +146,7 @@ PUT /api/game/games/{code}/mythos-config
 | POST | `/api/game/games/{code}/action` | Выполнить действие фазы действий (для `acquire`: `buy_card_ids`, `discard_reserve_id`, `take_loan`) |
 | POST | `/api/game/games/{code}/pass` | Завершить ход / сменить фазу |
 | POST | `/api/game/games/{code}/combat` | Бой с монстром |
-| POST | `/api/game/games/{code}/reaction` | Ответ на ожидающий выбор (реакция / optional / локация); поля `apply`, `location`, `choice` |
+| POST | `/api/game/games/{code}/reaction` | Ответ на ожидающий выбор (реакция / optional / локация / confirm); поля `apply`, `location`, `choice` |
 | POST | `/api/game/games/{code}/local-move` | Перемещение по местному пути (без действия) |
 | POST | `/api/game/games/{code}/lead` | Передать жетон ведущего |
 
@@ -170,6 +170,20 @@ POST /api/game/games/ABCD12/action
   именем или id (state хранит id); `ticket`: `train`|`ship`
 - `special` (`SpecialPayload`): `{card_id?, monster_token_id?, choice?}`
 - `local` (`LocalPayload`): `{location?}`
+
+**Pre-flight опции «можете».** Если перед действием/боем/контактом у
+игроков есть доступные «можете»-опции (например, бонус Лолы на проверку
+или замена улики рассудком у Нормана), ответ `POST /action`, `/combat`
+или `/encounter` — не результат, а
+`{"awaiting_choices": true, "pending": {...}, "pending_choices": [...]}`;
+действие НЕ выполняется, пока не ответят все владельцы опций. У каждого
+confirm-pending `kind="confirm"`, `choices` — список опций (`id`,
+`owner_id`, `kind`, `label`, `description`, `data`). Ответ — `/reaction`
+с `choice={"selected": ["passive:<owner_id>:bonus_dice", ...]}`
+(подмножество id; `apply=false` — пустой выбор). Когда все confirm
+разрешены, ответ `/reaction` содержит `intent_result` — итоговый
+результат действия/боя/контакта. Пока висит ожидающий выбор, новое
+действие/контакт отклоняются («Сначала разрешите ожидающий выбор»).
 
 ### Бой
 

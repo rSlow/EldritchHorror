@@ -287,6 +287,7 @@
 | `monster`  | Выбор монстра (`op=choose_monster`)       | `choice={"monster_token_id": N}` |
 | `combat`   | Немедленный бой из эффекта                | через `POST /fight` |
 | `grant`    | Передача действия (Этап 3)                | согласиться/отказаться |
+| `confirm`  | Pre-flight выбор опций «можете» (`engine/options.py`) | `choice={"selected": [id, ...]}` |
 
 Поля модели:
 - `id`, `kind`, `player_id` — обязательные;
@@ -302,12 +303,56 @@
 - для `kind="player"`: `options` (player_id строками), `steps` (шаги с
   `$choice.player_id`), `prompt`;
 - для `kind="combat"`: `monster_token_id`, `prompt`;
+- для `kind="confirm"`: `choices` — список `PendingOption` (`id`,
+  `owner_id`, `kind`, `label`, `description`, `data`); `options` дублирует
+  id; ответ — `choice={"selected": [id, ...]}` (подмножество);
+- для `kind="optional"` у пассивок: `passive_op` (какую пассивку
+  отметить использованной только при согласии), `reveal_card_id` (карта,
+  оборот которой можно посмотреть — Жаклин), `use_options` (выбранные
+  pre-flight опции, доступные в отложенных шагах/оплате);
 - `location` — локация события: отложенные шаги (`take_clue`, `move`
   и т.п.) используют её после ответа игрока;
 - `resume` — модель `CombatResume` (бой) или `EffectLossResume` (потеря
   вне боя) — union по полю `kind`. Заполняется и реакцией, и `optional`
   способности монстра: после ответа бой продолжается
   (`combat.resume_after_reaction`).
+
+### Опции «можете» и pre-flight подтверждения (`engine/options.py`)
+
+Способностей «можете …» много, и решать должен игрок. Для событий, которые
+уже случились, используется `pending kind="optional"` (Жаклин/Дженни:
+`passive_op`, отметка «раз в раунд» только при согласии). Для решений
+**до проверки/оплаты** (Лола: «можете бросить доп. кубик»; Норман:
+«можете потратить рассудок вместо улики») — общий слой опций:
+
+1. Перед действием/боем/контактом `services` создаёт `PendingIntent`
+   (`kind`: `action`/`fight`/`encounter`, actor, payload/токен/контакт) и
+   вызывает `options.begin_intent`. Провайдеры собирают доступные опции:
+   - `check_bonus` — пассивки `bonus_dice` с `once_per_round` у сыщиков в
+     локации актора; опция принадлежит владельцу пассивки (он отвечает);
+   - `clue_to_sanity` — пассивка Нормана у актора (только его траты).
+   Набор опций зависит от намерения: `acquire` — `check_bonus`; `rest`
+   (Мир грёз) — `check_bonus` или `clue_to_sanity` (если `spend_clue`);
+   `special`/`encounter` — оба типа; `fight` — `check_bonus`.
+2. Если опции есть, создаются `pending kind="confirm"` владельцам опций
+   (по одному на владельца), а намерение сохраняется в
+   `GameState.pending_intent` (`pending_ids`, `selected`). Сервис
+   возвращает `{"awaiting_choices": True, "pending": ..., "pending_choices":
+   [...]}` и НЕ выполняет действие/бой/контакт до ответов.
+3. Игроки отвечают `/reaction` с `choice={"selected": [id, ...]}` (при
+   `apply=False` выбор пустой). Выбор копится в `intent.selected`; когда
+   все `pending_ids` разрешены, `services.resolve_reaction` выполняет
+   намерение (`_execute_intent`) с `use_options = intent.selected` и
+   возвращает результат в `intent_result`.
+4. Хуки учитывают только выбранные опции: `investigator_check_bonus(...,
+   use_options=...)`, `plan_clue_payment/pay_clues(..., use_options=...)`.
+   Идентификаторы: `passive:<owner_id>:bonus_dice`,
+   `passive:<owner_id>:clue_to_sanity`. Отметка «раз в раунд» ставится
+   только при фактическом применении.
+
+Пока это один вопрос на действие/бой/эффект (чекбоксы опций). Реестр
+опций и `use_options` — основа, чтобы позже добавить полноценные паузы
+(continuations) перед каждым отдельным броском без переделки разметки.
 
 Найденные карты-реакции — модель `reactions.ReactionOption`
 (`card_id`/`side`/`optional`/`owner_id`); из неё `build_pending`
@@ -612,11 +657,11 @@ class EffectContext(BaseModel):
 | `discard_self`    | —                                           | Сбросить карту-источник             |
 | `flip_self`       | `apply_back?`                               | Перевернуть карту (лицо/оборот); `apply_back` — сразу применить оборот (откат) |
 | `prevent_loss`    | `amount`                                    | Защита от потери (реакция): уменьшить остаток потери |
-| `bonus_dice`      | `amount?`, `skill?`, `scope?`, `once_per_round?` | Пассивка: доп. кубики на проверку (любой навык/указанный; `scope`: any/combat) — читает `investigator_check_bonus`; `once_per_round` — один раз за раунд (Лола: +1 кубик сыщику в её локации) |
-| `reallocate_improvements` | `spend?`, `improve?` ({навык: сколько}; можно в `choice`) | Перераспределить жетоны улучшений (Лола): суммы совпадают, потратить можно только положительный модификатор, улучшить — не выше +2; ошибки — `skipped` |
-| `clue_on_other_condition` | — | Пассивка Жаклин: раз в раунд +1 улика, когда ДРУГОЙ сыщик берёт состояние (кроме обычных, не «обычный» признак) — читает `_op_gain_condition` |
-| `clue_to_sanity`  | —                                           | Пассивка Нормана: раз в раунд 1 рассудок вместо недостающей 1 улики — читают `plan_clue_payment`/`pay_clues` |
-| `remove_debt_once` | —                                          | Пассивка Дженни: раз в раунд сбросить только что взятый «Долг» (свой или чужой), карта возвращается в колоду — читает `notify_condition_gained` |
+| `bonus_dice`      | `amount?`, `skill?`, `scope?`, `once_per_round?` | Пассивка: доп. кубики на проверку (любой навык/указанный; `scope`: any/combat) — читает `investigator_check_bonus`; `once_per_round` — опция «можете» раз в раунд (Лола): срабатывает только если выбрана в pre-flight (`use_options` содержит `passive:<owner_id>:bonus_dice`) |
+| `reallocate_improvements` | `spend?`, `improve?` ({навык: сколько}; можно в `choice`) | Перераспределить жетоны улучшений (Лола): тратятся ЦЕЛЫЕ жетоны (`improvement_tokens`), «+2»-жетон нельзя разменять на один пункт; суммы совпадают, улучшить — не выше +2; ошибки — `skipped` |
+| `clue_on_other_condition` | — | Пассивка Жаклин: когда ДРУГОЙ сыщик берёт состояние (кроме обычных, не «обычный» признак), ставится `pending optional` (`passive_op`, `reveal_card_id`); +1 улика и «раз в раунд» — только при согласии; лог `GainConditionLog.clue_offers` |
+| `clue_to_sanity`  | —                                           | Пассивка Нормана: раз в раунд 1 рассудок вместо недостающей 1 улики — только если выбрана pre-flight опция (`use_options` содержит `passive:<id>:clue_to_sanity`); читают `plan_clue_payment`/`pay_clues` |
+| `remove_debt_once` | —                                          | Пассивка Дженни: при взятии «Долга» (своего или чужого) ставится `pending optional` (`passive_op`); при согласии состояние сбрасывается и карта возвращается в колоду; лог `GainConditionLog.debt_offers` |
 | `move_after_close_gate` | —                                     | Пассивка Акачи: закрыв врата в контакте в Иных мирах (`ctx.encounter_kind == "otherworld"`), предложить перемещение в локацию с вратами/уликой (`optional` → `choose_location`) |
 | `monster_check_cap` | `horror?`, `damage?`                      | Пассивка: ограничить ужас/ущерб монстра (Диана: ужас до 1) — читает `combat` |
 | `prevent_delay`   | —                                           | Пассивка: сыщика нельзя задержать (Марк) — читает `_op_delay` |
@@ -635,15 +680,28 @@ class EffectContext(BaseModel):
 **Пассивки «раз в раунд».** Использованные пассивки хранятся в
 `GameState.passive_uses` — список ключей `<player_id>:<op>` (сбрасывается
 в `phases._reset_round_flags`); хелперы — `effects.passive_was_used`,
-`effects.mark_passive_use`. Упрощение: «можете» у пассивок Лолы, Жаклин,
-Нормана и Дженни сервер применяет автоматически при первом подходящем
-случае (отдельного вопроса игроку нет).
+`effects.mark_passive_use`. «Можете»-пассивки не применяются сервером
+сами: реактивные (Жаклин/Дженни) ставят `pending optional` и отмечаются
+только при согласии; решения до проверки/оплаты (Лола/Норман) идут через
+pre-flight опции (`engine/options.py`, `pending kind="confirm"`,
+`use_options`) — см. раздел «Опции «можете» и pre-flight подтверждения».
 
 **Оплата улик с пассивкой Нормана.** `effects.plan_clue_payment` /
-`effects.pay_clues` списывают улики с учётом `clue_to_sanity`: если улик
-не хватает ровно на одну и пассивка ещё не использована в этом раунде,
-недостающая улика заменяется 1 рассудком. Используется в `spend`,
-цене `optional`, `do_rest` (вход в Мир грёз).
+`effects.pay_clues` списывают улики с учётом `clue_to_sanity`: если игрок
+выбрал опцию `passive:<id>:clue_to_sanity` в pre-flight (`use_options`),
+улик не хватает ровно на одну и пассивка ещё не использована в этом
+раунде — недостающая улика заменяется 1 рассудком. Используется в
+`spend`, цене `optional` (выбранные `use_options` сохраняются в pending),
+`do_rest` (вход в Мир грёз).
+
+**Жетоны улучшений навыков.** `InvestigatorState.improvement_tokens` —
+`{навык: [значения жетонов 1/2]}`. `skill_modifiers` остаётся суммарным
+модификатором (сеть с ухудшениями и временными модификаторами);
+`improve_skill` добавляет жетоны «+1» (потолок +2), `modify_skill`
+отрицательным значением гасит жетоны (частично погашенный «+2» остаётся
+«+1»). Обратная совместимость: если ведомости жетонов нет, а
+`skill_modifiers > 0`, `ensure_improvement_tokens` считает его суммой
+жетонов «+1». `reallocate_improvements` тратит только целые жетоны.
 
 Лог применения шага — модель из `log_models` (union `EffectLogEntry` по
 `op`), а не произвольный dict. Вложенные ветки (`branch`, `back_log`,

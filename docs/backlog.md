@@ -730,21 +730,41 @@ old_id = (world.get(old) or {}).get("id")   # имя -> id
   вратами), **10 Сайлас** (переход по `ship`-пути + доп. действие).
 - **Core-пассивки, часть 3** (14.12.2026): `GameState.passive_uses`
   (ключи `<player_id>:<op>`, сброс в `_reset_round_flags`); **7 Лола** —
-  действие `reallocate_improvements` (обмен жетонов улучшений через
-  `skill_modifiers`, `choice.spend`/`improve`) и пассивка
-  `bonus_dice.once_per_round` (+1 кубик в её локации); **4 Жаклин** —
-  `clue_on_other_condition` (улика за чужое состояние, кроме «обычных»);
-  **9 Норман** — `clue_to_sanity` + `effects.plan_clue_payment`/`pay_clues`
-  (1 рассудок вместо недостающей улики; `spend`, цена `optional`,
-  Мир грёз); **34 Дженни** — `remove_debt_once` (`notify_condition_gained`,
-  в т.ч. ссуда в `do_acquire`); **1 Акачи** — `move_after_close_gate`
+  действие `reallocate_improvements` и пассивка `bonus_dice.once_per_round`
+  (+1 кубик в её локации); **4 Жаклин** — `clue_on_other_condition`
+  (улика за чужое состояние, кроме «обычных»); **9 Норман** —
+  `clue_to_sanity` + `effects.plan_clue_payment`/`pay_clues` (1 рассудок
+  вместо недостающей улики; `spend`, цена `optional`, Мир грёз);
+  **34 Дженни** — `remove_debt_once` (`notify_condition_gained`, в т.ч.
+  ссуда в `do_acquire`); **1 Акачи** — `move_after_close_gate`
   (`EffectContext.encounter_kind == "otherworld"` →
-  `optional`/`choose_location`). Упрощения: «можете» у пассивок
-  применяется автоматически; «+2»-жетон Лолы — 2 пункта модификатора.
+  `optional`/`choose_location`).
+- **Опции «можете»: pre-flight (вариант C)** (14.12.2026, коммит
+  `40eb903`): `engine/options.py` — реестр провайдеров опций
+  (`check_bonus`/`clue_to_sanity`), `PendingOption`/`PendingIntent`,
+  `GameState.pending_intent`, `pending kind="confirm"` (ответ
+  `choice={"selected": [...]}`). Сервисы откладывают действие/бой/контакт
+  до ответов (`awaiting_choices`, затем `intent_result` в `/reaction`),
+  передают выбранные `use_options` в проверки/оплату (булевы флаги
+  убраны из API/payload); `optional` pending помнит `use_options`.
+  Жаклин/Дженни — `pending optional` (`passive_op`, `reveal_card_id`);
+  отказ не тратит «раз в раунд». Жетоны улучшений —
+  `InvestigatorState.improvement_tokens` (1/2): `reallocate_improvements`
+  тратит целые жетоны, «+2»-жетон не дробится. `discard_condition`
+  возвращает карту в колоду. Тесты: `test_options.py` (7), обновлён
+  `test_investigator_abilities`; всего **618 тестов OK**.
+  Упрощения прошлой сессии сняты. Если понадобится вопрос буквально
+  перед каждым броском — добавлять continuations (вариант B) поверх
+  этого же реестра опций.
 - Осталось по core-сыщикам: действие Акачи (стопка жетонов врат — см.
   раздел «Случайные локации») и пассивка Триш (переброс 2 кубиков за
   улику — общая механика перебросов уликами пока не смоделирована);
   остальные 46 сыщиков — по мере разметки.
+- **Как добавлять новые «можете»**: реакции на событие — шаги `optional` +
+  `passive_op`/pending (или новые события движка); решения до проверки/
+  оплаты — новый провайдер в `engine/options.py` + проверка
+  `use_options` в соответствующем хуке; в API/payload ничего добавлять не
+  нужно (`_action_needs` определяет нужные типы опций для намерения).
 
 - **Дженни Барнс (34)** (14.12.2026): действие «Вы или другой сыщик в
   городской локации можете приобрести активы и получить +2 [Общение] во
