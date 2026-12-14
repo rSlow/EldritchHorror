@@ -53,3 +53,23 @@ class PublicStateTests(TestCase):
         services.get_game_state(self.game)
         self.assertIn("cards", self.game.state["asset_deck"])
         self.assertEqual(len(self.game.state["mythos_deck"]), 2)
+
+    def test_uniques_bucket_visible_and_unique_deck_hidden(self):
+        # Корзина уникальных активов у сыщика видна, порядок колоды скрыт.
+        self.game.state["unique_deck"] = {
+            "cards": [21, 22], "discard": [23]}
+        self.game.state["investigators"] = {
+            "1": {"inventory": {
+                "assets": [], "uniques": [
+                    {"card_id": 21, "name": "Задание"}],
+                "spells": [], "artifacts": [], "conditions": [],
+            }},
+        }
+        self.game.save(update_fields=["state"])
+        state = services.get_game_state(self.game)["state"]
+        unique = state["unique_deck"]
+        self.assertNotIn("cards", unique)
+        self.assertEqual(unique["remaining"], 2)
+        self.assertEqual(unique["discard"], [23])
+        uniques = state["investigators"]["1"]["inventory"]["uniques"]
+        self.assertEqual(uniques[0]["card_id"], 21)

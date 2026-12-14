@@ -322,18 +322,15 @@ def _card_matches(
     subtype: str | None = None,
     spell_kind: str | None = None,
     max_cost: int | None = None,
-    exclude_tasks: bool = False,
 ) -> bool:
     """Подходит ли карта под фильтры выдачи предмета.
 
-    `subtype` — признак/категория («Союзник», «оружие», «Ореол»);
+    `subtype` — признак/категория («Союзник», «оружие», «Ореол», «Задача»);
     `spell_kind` — вид заклинания (Ореол/Чары/Ритуал); `max_cost` — цена
-    не выше (для активов); `exclude_tasks` — не выдавать «Задачи»
-    (личные задания уникальных активов).
+    не выше (для активов). «Задача» — обычный подтип (личное задание):
+    отдельного исключения из случайных выдач нет.
     """
     parsed = traits.parse_traits(card.subtype)
-    if exclude_tasks and parsed.task:
-        return False
     if spell_kind and parsed.spell_kind != spell_kind:
         return False
     if subtype and not parsed.matches(subtype):
@@ -446,7 +443,6 @@ def _draw_filtered(
     subtype: str | None = None,
     spell_kind: str | None = None,
     max_cost: int | None = None,
-    exclude_tasks: bool = False,
     rng: random.Random | None = None,
 ) -> Card | None:
     """Ищет карту по фильтру: неразобранная часть колоды, затем сброс.
@@ -464,7 +460,7 @@ def _draw_filtered(
         card = Card.objects.filter(id=card_id).first()
         if card is not None and _card_matches(
             card, subtype=subtype, spell_kind=spell_kind,
-            max_cost=max_cost, exclude_tasks=exclude_tasks,
+            max_cost=max_cost,
         ):
             chosen = card
             deck.cards.pop(pos)
@@ -475,7 +471,7 @@ def _draw_filtered(
             card = Card.objects.filter(id=card_id).first()
             if card is not None and _card_matches(
                 card, subtype=subtype, spell_kind=spell_kind,
-                max_cost=max_cost, exclude_tasks=exclude_tasks,
+                max_cost=max_cost,
             ):
                 chosen = card
                 deck.discard.pop(pos)
@@ -486,6 +482,35 @@ def _draw_filtered(
         rng.shuffle(deck.cards)
     save_game_state(game, state)
     return chosen
+
+
+def reserve_candidates(
+    game: Game,
+    *,
+    name: str | None = None,
+    subtype: str | None = None,
+    max_cost: int | None = None,
+) -> list[Card]:
+    """Подходящие карты резерва активов (в порядке резерва).
+
+    Нужно для правила «Получение карты из резерва»: когда сыщику нужно
+    взять карту из резерва (в т.ч. определённого подтипа), он берёт одну
+    подходящую карту **на свой выбор** (`gain_item` с `from_reserve` и
+    `pending kind="item"` при нескольких кандидатах).
+    """
+    state = load_game_state(game)
+    target_name = (name or "").strip().lower()
+    out: list[Card] = []
+    for card_id in state.asset_reserve:
+        card = Card.objects.filter(id=card_id).first()
+        if card is None:
+            continue
+        if target_name and card.name.strip().lower() != target_name:
+            continue
+        if not _card_matches(card, subtype=subtype, max_cost=max_cost):
+            continue
+        out.append(card)
+    return out
 
 
 def _draw_from_reserve(
@@ -626,8 +651,8 @@ def draw_item(
       затем сброс); `max_cost` — цена актива не выше указанной.
     - `from_reserve=True` (только актив) — взять из резерва лицом вверх.
     - без фильтров — случайная: актив/артефакт — верх, заклинание/
-      состояние/уникальный актив — низ (двусторонние колоды). «Задачи»
-      (личные задания) случайно не выдаются (нужен явный `subtype`).
+      состояние/уникальный актив — низ (двусторонние колоды). «Задача» —
+      обычный подтип (личное задание), отдельно не исключается.
     """
     rng = rng or random.Random()
     attr = ITEM_DECK_ATTRS.get(item_type)
@@ -647,14 +672,13 @@ def draw_item(
             if from_reserve:
                 return None
         return draw_deck_by_name(game, attr, name, rng=rng)
-    exclude_tasks = item_type == "unique" and not subtype and not spell_kind
     if from_reserve and item_type == "asset":
         return _draw_from_reserve(
             game, subtype=subtype, max_cost=max_cost, rng=rng)
-    if subtype or spell_kind or max_cost is not None or exclude_tasks:
+    if subtype or spell_kind or max_cost is not None:
         return _draw_filtered(
             game, attr, subtype=subtype, spell_kind=spell_kind,
-            max_cost=max_cost, exclude_tasks=exclude_tasks, rng=rng)
+            max_cost=max_cost, rng=rng)
     bottom = item_type in ("spell", "condition", "unique")
     return draw_deck_card(game, attr, rng=rng, bottom=bottom)
 

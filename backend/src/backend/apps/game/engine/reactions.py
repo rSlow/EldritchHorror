@@ -342,6 +342,37 @@ def build_gate_token_pending(
     return pending
 
 
+def build_item_pending(
+    game: Game,
+    *,
+    player_id: int,
+    choices: list[PendingOption],
+    steps: list[dict[str, Any]] | None = None,
+    prompt: str = "",
+    location: str | None = None,
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="item") — выбор карты из резерва.
+
+    `choices` — подходящие карты резерва (`PendingOption`, id — id карты,
+    label — название, data — `card_id`/`name`/`cost`); `steps` — отложенные
+    шаги с `$choice.card_id`. Ответ — `/reaction` с
+    `choice={"card_id": N}`.
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="item",
+        player_id=player_id,
+        target_player_id=player_id,
+        options=[choice.id for choice in choices],
+        choices=list(choices),
+        steps=list(steps or []),
+        prompt=prompt,
+        location=location,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
 def has_pending_passive(game: Game, player_id: int, op: str) -> bool:
     """Есть ли в очереди выбор-пассивка этого сыщика с данным `op`."""
     for item in get_pending_queue(game):
@@ -567,6 +598,25 @@ def remove_pending(game: Game, pending_id: str) -> bool:
     return True
 
 
+def append_pending_steps(
+    game: Game, pending_id: str, steps: list[dict[str, Any]]
+) -> bool:
+    """Дописывает шаги в конец отложенных шагов выбора (`pending.steps`).
+
+    Нужно для цепочек эффектов: шаги, идущие в цепочке ПОСЛЕ выбора-значения
+    (например, `gain_item` из резерва ставит `kind="item"`), выполняются
+    после ответа игрока (см. `effects._attach_continuation`). True — выбор
+    найден и шаги дописаны.
+    """
+    queue = _load_queue(game)
+    for item in queue:
+        if item.id == pending_id:
+            item.steps = list(item.steps) + list(steps)
+            _save_queue(game, queue)
+            return True
+    return False
+
+
 def clear_pending(game: Game, pending_id: str | None = None) -> None:
     """Снимает выбор: конкретный по id или голову очереди (без id)."""
     if pending_id is not None:
@@ -672,6 +722,8 @@ def resolve(
         return _resolve_confirm(game, pending, apply, choice=choice)
     if kind == "gate_token":
         return _resolve_gate_token(game, pending, choice=choice, rng=rng)
+    if kind == "item":
+        return _resolve_item(game, pending, choice=choice, rng=rng)
     if kind == "grant":
         return _resolve_grant(game, pending, apply, rng=rng)
     if kind == "combat":
@@ -892,6 +944,41 @@ def _resolve_gate_token(
             gate_token_location=token.location_id,
             gate_token_symbol=token.symbol,
         ),
+        rng=rng,
+    )
+    log: list[log_models.EffectLogEntry] = []
+    if pending.steps:
+        try:
+            log = effects.apply_steps(game, pending.steps, ctx)
+        except effects.EffectError as e:
+            raise ReactionError(str(e))
+    return ReactionResolveResult(pending=pending, applied=True, log=log)
+
+
+def _resolve_item(
+    game: Game, pending: PendingChoice, *, rng=None, choice=None
+) -> ReactionResolveResult:
+    """Разрешает выбор карты из резерва (kind="item").
+
+    Ответ — `choice={"card_id": N}` (id карты из `pending.options`).
+    Применяет отложенные шаги с `$choice.card_id` (обычно `gain_item`
+    с выбранной картой и остаток цепочки эффекта).
+    """
+    chosen = Choice.model_validate(choice or {})
+    raw = getattr(chosen, "card_id", None)
+    if raw is None:
+        raw = getattr(chosen, "item", None)
+    try:
+        card_id = int(raw)
+    except (TypeError, ValueError):
+        raise ReactionError("Недопустимая карта")
+    if str(card_id) not in pending.options:
+        raise ReactionError("Недопустимая карта")
+    clear_pending(game, pending.id)
+    ctx = effects.EffectContext(
+        player_id=pending.player_id,
+        location=pending.location,
+        choice=Choice(card_id=card_id),
         rng=rng,
     )
     log: list[log_models.EffectLogEntry] = []

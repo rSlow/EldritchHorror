@@ -552,19 +552,77 @@ def apply_steps(
 
     Каждый шаг валидируется в модель (`effect_models.parse_step`);
     кривая разметка → EffectError с понятным сообщением (HTTP 400).
+
+    Если шаг ставит выбор-значение (`kind="item"` — например, `gain_item`
+    из резерва с несколькими подходящими картами), оставшиеся шаги цепочки
+    откладываются до ответа игрока (`_attach_continuation`).
     """
     ctx = EffectContext.from_any(ctx)
     log: list[log_models.EffectLogEntry] = []
-    for raw_step in steps or []:
+    raw_steps = list(steps or [])
+    for index, raw_step in enumerate(raw_steps):
         step = (
             raw_step
             if isinstance(raw_step, effect_models.StepBase)
             else _parse_step(raw_step)
         )
+        before_ids = _pending_ids(game)
         entry = _apply_step(game, step, ctx)
         if entry is not None:
             log.append(entry)
+        rest = raw_steps[index + 1:]
+        if rest and _attach_continuation(game, ctx, before_ids, rest):
+            # Остаток цепочки отложен до ответа игрока — не выполняем его
+            # сейчас (иначе он отработает раньше выбранного значения).
+            break
     return log
+
+
+# Виды выборов-значений, после ответа на которые выполняются отложенные
+# шаги: к ним можно дописать остаток цепочки (`_attach_continuation`).
+CONTINUATION_KINDS = ("item",)
+
+
+def _pending_ids(game: Game) -> set[str]:
+    """id выборов в очереди (для отслеживания новых pending)."""
+    from apps.game.engine import reactions
+
+    return {item.id for item in reactions.get_pending_queue(game)}
+
+
+def _attach_continuation(
+    game: Game, ctx: EffectContext, before_ids: set[str], rest: list[Any]
+) -> bool:
+    """Откладывает оставшиеся шаги цепочки до ответа на выбор-значение.
+
+    `gain_item` из резерва с несколькими подходящими картами ставит
+    `pending kind="item"` («выберите карту»): шаги, которые идут в цепочке
+    ПОСЛЕ него, должны выполниться уже с выбранной картой. Дописываем их к
+    `pending.steps` (ссылки `$ctx.*` привязываются, `$choice.*` разрешит
+    ответ). Для «можете»/реакций (optional/reaction) не применяется —
+    там ветвление согласие/отказ.
+
+    Возвращает True, если остаток цепочки отложен (вызывающему нужно
+    прекратить выполнение текущего списка шагов).
+    """
+    from apps.game.engine import reactions
+
+    new_pending = [
+        item for item in reactions.get_pending_queue(game)
+        if item.id not in before_ids and item.kind in CONTINUATION_KINDS
+    ]
+    if not new_pending:
+        return False
+    bound = [
+        bind_ctx(
+            step.model_dump() if hasattr(step, "model_dump") else step, ctx)
+        for step in rest
+    ]
+    attached = False
+    for pending in new_pending:
+        if reactions.append_pending_steps(game, pending.id, bound):
+            attached = True
+    return attached
 
 
 def _apply_step(
@@ -1077,6 +1135,54 @@ def _resolve_item_card(step, ctx: EffectContext) -> tuple[int | None, Any]:
     return (int(card_id) if card_id is not None else None, card)
 
 
+RESERVE_ITEM_PROMPT = "Выберите карту из резерва"
+
+
+def _reserve_item_pending(
+    game, step: effect_models.GainItemStep, ctx: EffectContext,
+    player_id: int, candidates: list,
+) -> log_models.GainItemLog:
+    """Выбор карты из резерва: `pending kind="item"` (выбор игрока).
+
+    Правило «Получение карты из резерва»: сыщик берёт одну подходящую
+    карту НА СВОЙ ВЫБОР. Отложенные шаги — тот же `gain_item`, но с
+    `card_id` выбранной карты (`$choice.card_id`); остаток цепочки
+    эффекта дописывает `_attach_continuation`. Ответ — `/reaction` с
+    `choice={"card_id": N}`.
+    """
+    from apps.game.engine import reactions
+
+    choices = [
+        PendingOption(
+            id=str(card.id),
+            owner_id=player_id,
+            kind="item",
+            label=card.name,
+            description=card.subtype or "",
+            data={
+                "card_id": card.id,
+                "name": card.name,
+                "cost": card.cost,
+                "subtype": card.subtype or "",
+            },
+        )
+        for card in candidates
+    ]
+    template = step.model_dump()
+    template["card_id"] = "$choice.card_id"
+    steps = [bind_ctx(template, ctx)]
+    pending = reactions.build_item_pending(
+        game, player_id=player_id, choices=choices, steps=steps,
+        prompt=RESERVE_ITEM_PROMPT, location=ctx.location or None,
+    )
+    return log_models.GainItemLog(
+        player_id=player_id,
+        pending=True,
+        pending_id=pending.id,
+        options=[card.id for card in candidates],
+    )
+
+
 def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
     """Получить предмет.
 
@@ -1085,6 +1191,10 @@ def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
     добор из колоды по `name` или фильтрам (`subtype`/`spell_kind`/
     `max_cost`/`from_reserve`). Для заклинаний и состояний дубликат
     (такое имя уже есть) сбрасывается, и карта тянется снова.
+
+    `from_reserve`: подходящих карт в резерве несколько — ставится
+    `pending kind="item"` (выбор игрока, см. `_reserve_item_pending`);
+    одна — берётся сразу; ни одной — добор из сброса (`from_discard`).
     """
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
@@ -1175,14 +1285,25 @@ def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
         if restricted_sources:
             drawn = None
             if step.from_reserve and step.item_type == "asset":
-                drawn = draw_item(
-                    game, "asset",
+                from apps.game.engine.state import (
+                    reserve_candidates, take_card_from_sources,
+                )
+
+                candidates = reserve_candidates(
+                    game,
                     name=step.name or None,
                     subtype=step.subtype or None,
                     max_cost=step.max_cost,
-                    from_reserve=True,
-                    rng=ctx.rng,
                 )
+                if len(candidates) > 1:
+                    # Правило «Получение карты из резерва»: сыщик берёт
+                    # одну подходящую карту НА СВОЙ ВЫБОР.
+                    return _reserve_item_pending(
+                        game, step, ctx, pid, candidates)
+                if candidates:
+                    drawn = candidates[0]
+                    take_card_from_sources(
+                        game, drawn, reserve=True, rng=ctx.rng)
             if drawn is None and step.from_discard:
                 drawn = draw_from_discard(
                     game, step.item_type,

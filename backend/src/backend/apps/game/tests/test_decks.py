@@ -148,7 +148,7 @@ class DeckModelTests(TestCase):
 
 
 class FilteredDrawTests(DeckTestBase):
-    """Добор по подтипу/цене/резерву, уникальные без «Задач», состояния."""
+    """Добор по подтипу/цене/резерву, уникальные (в т.ч. «Задачи»), состояния."""
 
     def test_draw_by_subtype(self):
         weapon = self._card(
@@ -190,18 +190,20 @@ class FilteredDrawTests(DeckTestBase):
         self.assertEqual(len(self.game.state["asset_reserve"]), 4)
         self.assertIn(others[3].id, self.game.state["asset_reserve"])
 
-    def test_unique_random_excludes_tasks(self):
+    def test_unique_random_includes_tasks(self):
+        # «Задача» — обычный подтип уникального актива (не исключается).
         task = self._card(
             230, "Задание", card_type="Уникальный актив",
             expansion=self.core, subtype="Задача")
         ally = self._card(
             231, "Альберт", card_type="Уникальный актив",
             expansion=self.core, subtype="Союзник — Персонаж")
-        self.set_deck("unique_deck", Deck(cards=[task.id, ally.id]))
+        # Уникальные активы — двусторонняя колода: случайная карта снизу.
+        self.set_deck("unique_deck", Deck(cards=[ally.id, task.id]))
         card = state.draw_item(self.game, "unique")
-        self.assertEqual(card.id, ally.id)
+        self.assertEqual(card.id, task.id)
         deck = state.load_game_state(self.game).unique_deck
-        self.assertIn(task.id, deck.cards)
+        self.assertNotIn(task.id, deck.cards)
 
     def test_unique_explicit_task_draw(self):
         task = self._card(

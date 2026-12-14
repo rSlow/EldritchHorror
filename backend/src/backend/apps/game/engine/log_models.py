@@ -211,6 +211,8 @@ class GainItemLog(LogEntryBase):
 
     `owner_player_id` заполняется, если явную карту взять нельзя: она уже
     у сыщика (в т.ч. у другого/победившего) — индикация для UI.
+    `pending`/`pending_id`/`options` — из резерва несколько подходящих
+    карт: задан выбор игрока (`pending kind="item"`, `options` — id карт).
     """
 
     op: Literal["gain_item"] = "gain_item"
@@ -220,6 +222,9 @@ class GainItemLog(LogEntryBase):
     card_id: int | None = None
     card_name: str = ""
     owner_player_id: int | None = None
+    pending: bool = False
+    pending_id: str | None = None
+    options: list[int] = Field(default_factory=list)
 
 
 class DiscardItemLog(LogEntryBase):

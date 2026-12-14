@@ -779,6 +779,11 @@ class PendingChoice(BaseModel):
       (`op=choose_gate_token`, Акачи): `choices` (`PendingOption`,
       id — индекс среди верхних жетонов), ответ `/reaction` с
       `choice={"gate_token": N}`.
+    - `kind="item"` — выбор карты из резерва («возьмите актив из
+      резерва», `gain_item` с `from_reserve`): `options` (id карт
+      строками), `choices` (`PendingOption` с названием/ценой), `steps`
+      (что применить с `$choice.card_id`), `prompt`. Ответ — `/reaction`
+      с `choice={"card_id": N}`.
 
     `resume` — данные продолжения после ответа:
     - бой: `{"stage": "horror"|"damage", "token_id": ..., "loss": ...}`;
@@ -793,7 +798,7 @@ class PendingChoice(BaseModel):
     id: str
     kind: Literal[
         "reaction", "optional", "grant", "combat", "location", "skill",
-        "player", "monster", "confirm", "gate_token",
+        "player", "monster", "confirm", "gate_token", "item",
     ] = "reaction"
     player_id: int
     card_id: int | None = None
