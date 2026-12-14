@@ -82,6 +82,45 @@ class BonusDiceLog(LogEntryBase):
     amount: int = 1
     skill: str | None = None
     scope: str = "any"
+    once_per_round: bool = False
+
+
+class ReallocateImprovementsLog(LogEntryBase):
+    """op=reallocate_improvements: обмен жетонов улучшений (Лола)."""
+
+    op: Literal["reallocate_improvements"] = "reallocate_improvements"
+    player_id: int | None = None
+    spent: dict[str, int] = Field(default_factory=dict)
+    improved: dict[str, int] = Field(default_factory=dict)
+    skipped: str | None = None
+
+
+class ClueOnOtherConditionLog(LogEntryBase):
+    """op=clue_on_other_condition: пассивка Жаклин (читает gain_condition)."""
+
+    op: Literal["clue_on_other_condition"] = "clue_on_other_condition"
+    player_id: int = 0
+
+
+class ClueToSanityLog(LogEntryBase):
+    """op=clue_to_sanity: пассивка Нормана (читает оплата улик)."""
+
+    op: Literal["clue_to_sanity"] = "clue_to_sanity"
+    player_id: int = 0
+
+
+class RemoveDebtOnceLog(LogEntryBase):
+    """op=remove_debt_once: пассивка Дженни (читает gain_condition)."""
+
+    op: Literal["remove_debt_once"] = "remove_debt_once"
+    player_id: int = 0
+
+
+class MoveAfterCloseGateLog(LogEntryBase):
+    """op=move_after_close_gate: пассивка Акачи (читает close_gate)."""
+
+    op: Literal["move_after_close_gate"] = "move_after_close_gate"
+    player_id: int = 0
 
 
 class MonsterCheckCapLog(LogEntryBase):
@@ -183,12 +222,19 @@ class DiscardItemLog(LogEntryBase):
 
 
 class GainConditionLog(LogEntryBase):
-    """op=gain_condition: получение состояния (replaced — заменённое)."""
+    """op=gain_condition: получение состояния (replaced — заменённое).
+
+    `clue_watchers` — сыщики с пассивкой «улика за чужое состояние»
+    (Жаклин), получившие улику; `removed_by` — кто сбросил «Долг»
+    пассивкой (Дженни).
+    """
 
     op: Literal["gain_condition"] = "gain_condition"
     player_id: int
     name: str = ""
     replaced: str | None = None
+    clue_watchers: list[int] = Field(default_factory=list)
+    removed_by: int | None = None
 
 
 class DiscardConditionLog(LogEntryBase):
@@ -337,11 +383,16 @@ class OpenGateLog(LogEntryBase):
 
 
 class CloseGateLog(LogEntryBase):
-    """op=close_gate: сброс врат с поля."""
+    """op=close_gate: сброс врат с поля.
+
+    `log` — вложенный лог пассивки «переместиться после закрытия врат в
+    Ином мире» (Акачи: optional/выбор локации).
+    """
 
     op: Literal["close_gate"] = "close_gate"
     location: str = ""
     removed: bool = False
+    log: list["EffectLogEntry"] = Field(default_factory=list)
 
 
 class SkipDamageLog(LogEntryBase):
@@ -617,6 +668,11 @@ LOG_MODELS = (
     DiscardSelfLog,
     FlipSelfLog,
     BonusDiceLog,
+    ReallocateImprovementsLog,
+    ClueOnOtherConditionLog,
+    ClueToSanityLog,
+    RemoveDebtOnceLog,
+    MoveAfterCloseGateLog,
     MonsterCheckCapLog,
     PreventDelayLog,
     DoubleImproveLog,
@@ -640,6 +696,7 @@ for _model in (
     ChooseMonsterLog,
     ChoosePlayerLog,
     OptionalLog,
+    CloseGateLog,
     SpawnMonsterLog,
 ):
     _model.model_rebuild()

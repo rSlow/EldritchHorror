@@ -103,6 +103,11 @@ OPS = (
     "flip_self",
     "prevent_loss",
     "bonus_dice",
+    "reallocate_improvements",
+    "clue_on_other_condition",
+    "clue_to_sanity",
+    "remove_debt_once",
+    "move_after_close_gate",
     "monster_check_cap",
     "prevent_delay",
     "double_improve",
@@ -144,6 +149,10 @@ class EffectContext(BaseModel):
     monster_token_id: int | None = None
     location: str = ""
     zone: str | None = None
+    # Код колоды контакта (EncounterDeck.code), напр. "otherworld" —
+    # нужен пассивкам, зависящим от вида контакта (Акачи: закрытие врат
+    # в Ином мире).
+    encounter_kind: str | None = None
     choice: Choice | None = None
     rng: Any = None
     successes: int | None = None
@@ -210,6 +219,84 @@ def _save_inv(game: Game, player_id: int, inv: InvestigatorState) -> None:
 
 def _clamp(value: int, low: int, high: int) -> int:
     return max(low, min(high, value))
+
+
+# ---------------------------------------------------------------------------
+# Пассивки «раз в раунд» и оплата улик (Норман)
+# ---------------------------------------------------------------------------
+
+
+def passive_use_key(player_id: int, op: str) -> str:
+    """Ключ использования пассивки «раз в раунд» (`<player_id>:<op>`)."""
+    return f"{int(player_id)}:{op}"
+
+
+def passive_was_used(game: Game, player_id: int, op: str) -> bool:
+    """Использована ли пассивка `op` этим сыщиком в текущем раунде."""
+    return passive_use_key(player_id, op) in _state(game).passive_uses
+
+
+def mark_passive_use(game: Game, player_id: int, op: str) -> bool:
+    """Отмечает использование пассивки «раз в раунд».
+
+    Возвращает False, если она уже была использована в этом раунде
+    (повторно не отмечает). Хранится в `GameState.passive_uses`.
+    """
+    state = _state(game)
+    key = passive_use_key(player_id, op)
+    if key in state.passive_uses:
+        return False
+    state.passive_uses = list(state.passive_uses) + [key]
+    _save_state(game, state)
+    return True
+
+
+def plan_clue_payment(
+    game: Game, inv: InvestigatorState, player_id: int, count: int
+) -> tuple[int, int] | None:
+    """Сколько улик/рассудка потратить за `count` улик (None — не хватает).
+
+    Учитывает пассивку `clue_to_sanity` (Норман: раз в раунд 1 рассудок
+    вместо 1 улики): если улик не хватает ровно на одну и пассивка ещё не
+    использована в этом раунде — недостающая улика заменяется рассудком.
+    """
+    count = int(count or 0)
+    if count <= 0:
+        return (0, 0)
+    clues = inv.inventory.clue_count()
+    if clues >= count:
+        return (count, 0)
+    if clues == count - 1 and inv.sanity >= 1:
+        from apps.game.engine import effect_hooks
+
+        if (effect_hooks.investigator_has_passive_op(
+                game, int(player_id), "clue_to_sanity")
+                and not passive_was_used(game, player_id, "clue_to_sanity")):
+            return (clues, 1)
+    return None
+
+
+def pay_clues(
+    game: Game, inv: InvestigatorState, player_id: int, count: int
+) -> tuple[int, int]:
+    """Списывает `count` улик с учётом пассивки `clue_to_sanity`.
+
+    Возвращает (потрачено улик, потрачено рассудка). Меняет `inv` (копию
+    модели — вызывающий сохраняет её сам); отметку пассивки пишет в state.
+    При нехватке — `EffectError`.
+    """
+    plan = plan_clue_payment(game, inv, player_id, count)
+    if plan is None:
+        raise EffectError("Недостаточно улик")
+    clues, sanity = plan
+    if clues:
+        inv.inventory.spend_clues(clues)
+    if sanity:
+        inv.sanity -= sanity
+        if inv.sanity <= 0:
+            inv.defeated = True
+        mark_passive_use(game, player_id, "clue_to_sanity")
+    return (clues, sanity)
 
 
 # Состояния, меняющие порог успеха проверки
@@ -607,7 +694,99 @@ def _op_bonus_dice(game, step: effect_models.BonusDiceStep, ctx: EffectContext):
     """Пассивка: доп. кубики на проверку (читает хук проверок)."""
     return log_models.BonusDiceLog(
         player_id=int(ctx.player_id or 0), amount=int(step.amount),
-        skill=step.skill, scope=step.scope)
+        skill=step.skill, scope=step.scope,
+        once_per_round=step.once_per_round)
+
+
+def _op_reallocate_improvements(
+    game, step: effect_models.ReallocateImprovementsStep, ctx: EffectContext
+):
+    """Перераспределить жетоны улучшений навыков (Лола Хейз).
+
+    `spend`/`improve` — {навык: сколько}; можно передать в `choice`
+    игрока (`choice.spend`/`choice.improve`). Суммы должны совпадать;
+    потратить можно только положительный модификатор навыка, улучшить —
+    не выше +2; один и тот же навык нельзя тратить и улучшать сразу.
+    Некорректный выбор — шаг пропускается (`skipped`), навыки не меняются.
+    """
+    pid = _target_player_id(step, ctx)
+    inv = _inv(game, pid)
+    choice = ctx.choice
+    raw_spend = (
+        step.spend if step.spend is not None
+        else getattr(choice, "spend", None)
+    )
+    raw_improve = (
+        step.improve if step.improve is not None
+        else getattr(choice, "improve", None)
+    )
+
+    def _clean(raw) -> dict[str, int] | None:
+        if not isinstance(raw, dict):
+            return None
+        out: dict[str, int] = {}
+        for key, value in raw.items():
+            name = str(key)
+            if name not in SKILL_NAMES:
+                return None
+            try:
+                amount = int(value)
+            except (TypeError, ValueError):
+                return None
+            if amount < 0:
+                return None
+            if amount:
+                out[name] = amount
+        return out
+
+    def _skip(reason: str):
+        return log_models.ReallocateImprovementsLog(
+            player_id=pid, skipped=reason)
+
+    spend = _clean(raw_spend)
+    improve = _clean(raw_improve)
+    if not spend or not improve:
+        return _skip("не указано, что тратить и что улучшать")
+    if sum(spend.values()) != sum(improve.values()):
+        return _skip("суммы потраченных и улучшенных жетонов не совпадают")
+    if set(spend) & set(improve):
+        return _skip("нельзя одновременно тратить и улучшать один навык")
+    for skill, amount in spend.items():
+        if amount > max(0, int(inv.skill_modifiers.get(skill, 0))):
+            return _skip(f"недостаточно жетонов улучшений: {skill}")
+    for skill, amount in improve.items():
+        if int(inv.skill_modifiers.get(skill, 0)) + amount > 2:
+            return _skip(f"навык нельзя улучшить выше +2: {skill}")
+
+    for skill, amount in spend.items():
+        inv.skill_modifiers[skill] = (
+            int(inv.skill_modifiers.get(skill, 0)) - amount)
+    for skill, amount in improve.items():
+        inv.skill_modifiers[skill] = (
+            int(inv.skill_modifiers.get(skill, 0)) + amount)
+    _save_inv(game, pid, inv)
+    return log_models.ReallocateImprovementsLog(
+        player_id=pid, spent=spend, improved=improve)
+
+
+def _op_clue_on_other_condition(game, step, ctx: EffectContext):
+    """Пассивка Жаклин: +1 улика за чужое состояние (читает gain_condition)."""
+    return log_models.ClueOnOtherConditionLog(player_id=int(ctx.player_id or 0))
+
+
+def _op_clue_to_sanity(game, step, ctx: EffectContext):
+    """Пассивка Нормана: 1 рассудок вместо 1 улики (читает оплата улик)."""
+    return log_models.ClueToSanityLog(player_id=int(ctx.player_id or 0))
+
+
+def _op_remove_debt_once(game, step, ctx: EffectContext):
+    """Пассивка Дженни: сброс взятого «Долга» (читает gain_condition)."""
+    return log_models.RemoveDebtOnceLog(player_id=int(ctx.player_id or 0))
+
+
+def _op_move_after_close_gate(game, step, ctx: EffectContext):
+    """Пассивка Акачи: перемещение после закрытия врат (читает close_gate)."""
+    return log_models.MoveAfterCloseGateLog(player_id=int(ctx.player_id or 0))
 
 
 def _op_monster_check_cap(
@@ -653,9 +832,9 @@ def _op_spend(game, step: effect_models.SpendStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     if step.clues is not None:
-        if inv.inventory.clue_count() < step.clues:
+        if plan_clue_payment(game, inv, pid, step.clues) is None:
             raise EffectError("Недостаточно улик для эффекта")
-        inv.inventory.spend_clues(step.clues)
+        pay_clues(game, inv, pid, step.clues)
     if step.focus is not None:
         if inv.inventory.focus_count() < step.focus:
             raise EffectError("Недостаточно собранности для эффекта")
@@ -1069,8 +1248,65 @@ def _op_gain_condition(game, step: effect_models.GainConditionStep, ctx: EffectC
         inv.inventory.add_condition(
             name, card_id=card.id, subtype=card.subtype or "")
     _save_inv(game, pid, inv)
+    watchers, removed_by = notify_condition_gained(
+        game, pid, card, rng=ctx.rng)
     return log_models.GainConditionLog(
-        player_id=pid, name=name, replaced=replaced)
+        player_id=pid, name=name, replaced=replaced,
+        clue_watchers=watchers, removed_by=removed_by)
+
+
+def _is_debt_card(card: Card) -> bool:
+    """Карта — состояние «Долг» (по коду meta.code или имени)."""
+    meta = (card.data or {}).get("meta") or {}
+    if str(meta.get("code") or "").strip().lower() == "debt":
+        return True
+    return (card.name or "").strip().lower() == "долг"
+
+
+def notify_condition_gained(
+    game: Game, target_pid: int, card: Card, *, rng=None
+) -> tuple[list[int], int | None]:
+    """Пассивки-наблюдатели за получением состояния.
+
+    - Жаклин (`clue_on_other_condition`): раз в раунд +1 улика, когда
+      ДРУГОЙ сыщик берёт состояние, кроме обычных (признак не «обычный»);
+    - Дженни (`remove_debt_once`): раз в раунд сбросить только что взятое
+      состояние «Долг» (карта возвращается в колоду состояний).
+
+    Возвращает (список получивших улику, кто сбросил «Долг»).
+    """
+    from apps.game.engine import effect_hooks
+    from apps.game.engine.state import return_card_to_deck
+
+    watchers: list[int] = []
+    removed_by: int | None = None
+    subtype = card.subtype or ""
+    is_common = (
+        traits.ItemSubtype.COMMON.value
+        in traits.parse_traits(subtype).subtypes
+    )
+    is_debt = _is_debt_card(card)
+    state = _state(game)
+    for owner_id in list(state.investigators.keys()):
+        owner = state.investigators.get(owner_id)
+        if owner is None or owner.defeated:
+            continue
+        ops = effect_hooks.investigator_passive_ops(game, int(owner_id))
+        if (not is_common and int(owner_id) != int(target_pid)
+                and "clue_on_other_condition" in ops):
+            if mark_passive_use(game, int(owner_id), "clue_on_other_condition"):
+                owner_inv = _inv(game, int(owner_id))
+                owner_inv.inventory.add_clues(1)
+                _save_inv(game, int(owner_id), owner_inv)
+                watchers.append(int(owner_id))
+        if is_debt and "remove_debt_once" in ops and removed_by is None:
+            if mark_passive_use(game, int(owner_id), "remove_debt_once"):
+                target = _inv(game, int(target_pid))
+                if target.inventory.remove_condition(card.name):
+                    _save_inv(game, int(target_pid), target)
+                    return_card_to_deck(game, card, rng=rng)
+                    removed_by = int(owner_id)
+    return watchers, removed_by
 
 
 def _op_discard_condition(game, step: effect_models.DiscardConditionStep, ctx: EffectContext):
@@ -1586,7 +1822,34 @@ def _op_close_gate(game, step: effect_models.CloseGateStep, ctx: EffectContext):
     if removed:
         state.gates = gates
         _save_state(game, state)
-    return log_models.CloseGateLog(location=location, removed=removed)
+    bonus_log: list = []
+    # Пассивка Акачи: закрыв врата в ходе контакта в Ином мире, можно
+    # переместиться в любую локацию с вратами или уликой.
+    if removed and (ctx.encounter_kind or "") == "otherworld":
+        from apps.game.engine import effect_hooks
+
+        actor_id = int(ctx.player_id or 0)
+        if actor_id and effect_hooks.investigator_has_passive_op(
+                game, actor_id, "move_after_close_gate"):
+            current = _state(game)
+            options = sorted(
+                {g.location_id for g in current.gates}
+                | {c.location_id for c in current.clues_on_board}
+            )
+            if options:
+                optional_step = effect_models.OptionalStep(
+                    prompt="Переместиться в локацию с вратами или уликой?",
+                    steps=[effect_models.ChooseLocationStep(
+                        locations=options,
+                        player_id=actor_id,
+                        prompt="Выберите локацию с вратами или уликой",
+                        steps=[effect_models.MoveStep(
+                            target="self", to_location="$choice.location")],
+                    )],
+                )
+                bonus_log.append(_op_optional(game, optional_step, ctx))
+    return log_models.CloseGateLog(
+        location=location, removed=removed, log=bonus_log)
 
 
 def _op_skip_damage(game, step: effect_models.SkipDamageStep, ctx: EffectContext):
@@ -2334,7 +2597,8 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
 
     # Проверка цены: если не хватает — не предлагаем
     if cost is not None:
-        if cost.clues is not None and inv.inventory.clue_count() < cost.clues:
+        if (cost.clues is not None
+                and plan_clue_payment(game, inv, pid, cost.clues) is None):
             return _skip_with_else("недостаточно clues")
         if cost.focus is not None and inv.inventory.focus_count() < cost.focus:
             return _skip_with_else("недостаточно focus")
@@ -2467,6 +2731,11 @@ _HANDLERS = {
     "flip_self": _op_flip_self,
     "prevent_loss": _op_prevent_loss,
     "bonus_dice": _op_bonus_dice,
+    "reallocate_improvements": _op_reallocate_improvements,
+    "clue_on_other_condition": _op_clue_on_other_condition,
+    "clue_to_sanity": _op_clue_to_sanity,
+    "remove_debt_once": _op_remove_debt_once,
+    "move_after_close_gate": _op_move_after_close_gate,
     "monster_check_cap": _op_monster_check_cap,
     "prevent_delay": _op_prevent_delay,
     "double_improve": _op_double_improve,

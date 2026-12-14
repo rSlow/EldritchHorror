@@ -227,10 +227,15 @@ def _iter_passive_logs(entries):
                 yield from _iter_passive_logs(sub)
 
 
+def investigator_passive_ops(game, player_id: int) -> set[str]:
+    """Множество `op` passive-шагов листа сыщика (по логу применения)."""
+    run = apply_investigator_passive(game, player_id)
+    return {entry.op for entry in _iter_passive_logs(run.log)}
+
+
 def investigator_has_passive_op(game, player_id: int, op: str) -> bool:
     """Есть ли у сыщика passive-шаг с данным `op` (например, prevent_delay)."""
-    run = apply_investigator_passive(game, player_id)
-    return any(entry.op == op for entry in _iter_passive_logs(run.log))
+    return op in investigator_passive_ops(game, player_id)
 
 
 def investigator_check_bonus(
@@ -239,15 +244,19 @@ def investigator_check_bonus(
     """Суммарные доп. кубики к проверке от пассивок сыщиков в локации.
 
     Применяет passive-эффекты сыщиков, находящихся в той же локации, что
-    и `actor_id` (Джим/Лео/Сайлас и т.п.), и суммирует `bonus_dice`
+    и `actor_id` (Джим/Лео/Сайлас/Лола и т.п.), и суммирует `bonus_dice`
     с учётом навыка (`skill=None` — любой) и области (`any`/`combat`).
+    Бонусы с `once_per_round` расходуют отметку «раз в раунд»
+    (`GameState.passive_uses`, ключ `<owner_id>:bonus_dice`).
     """
-    from apps.game.engine.state import load_game_state
+    from apps.game.engine.state import load_game_state, save_game_state
 
     state = load_game_state(game)
     actor = state.investigators.get(int(actor_id))
     if actor is None:
         return 0
+    used = set(state.passive_uses)
+    once_keys: list[str] = []
     total = 0
     for owner_id, owner in state.investigators.items():
         if owner.location_id != actor.location_id:
@@ -263,7 +272,17 @@ def investigator_check_bonus(
                 continue
             if entry.scope == "combat" and not combat:
                 continue
+            if getattr(entry, "once_per_round", False):
+                key = f"{int(owner_id)}:bonus_dice"
+                if key in used or key in once_keys:
+                    continue
+                once_keys.append(key)
             total += int(entry.amount or 0)
+    if once_keys:
+        state = load_game_state(game)
+        state.passive_uses = list(
+            dict.fromkeys(list(state.passive_uses) + once_keys))
+        save_game_state(game, state)
     return total
 
 

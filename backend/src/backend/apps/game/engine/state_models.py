@@ -773,6 +773,9 @@ class GameState(BaseModel):
     # Ход
     turn: TurnState | None = None
     special_actions_used: list[int] = Field(default_factory=list)
+    # Использованные «раз в раунд» пассивки: ключи "player_id:op"
+    # (сбрасываются в phases._reset_round_flags).
+    passive_uses: list[str] = Field(default_factory=list)
 
     # Колоды
     # mythos_deck — ссылки на карты в порядке колоды (этапы I → II → III)

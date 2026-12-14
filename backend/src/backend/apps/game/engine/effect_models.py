@@ -846,7 +846,9 @@ class BonusDiceStep(StepBase):
     """Пассивка: дополнительные кубики на проверку (op=bonus_dice).
 
     `skill` — только для этого навыка (None — любой); `scope` — any или
-    combat (проверки в боевом контакте). Читается хуком
+    combat (проверки в боевом контакте); `once_per_round` — бонус
+    срабатывает один раз за раунд (Лола: «раз в раунд сыщик в вашей
+    локации может бросить 1 дополнительный кубик»). Читается хуком
     `effect_hooks.investigator_check_bonus`.
     """
 
@@ -854,6 +856,72 @@ class BonusDiceStep(StepBase):
     amount: int = 1
     skill: Skill | None = None
     scope: Literal["any", "combat"] = "any"
+    once_per_round: bool = False
+
+
+class ReallocateImprovementsStep(TargetedStep):
+    """Перераспределить жетоны улучшений навыков (op=reallocate_improvements).
+
+    Лола Хейз: «Потратьте сколько угодно жетонов улучшений, чтобы за
+    каждый потраченный жетон улучшить 1 навык на свой выбор (жетон «+2»
+    считается за 2 жетона)». `spend`/`improve` — словари {навык: сколько}
+    (можно передать в `choice` игрока). Суммы должны совпадать; потратить
+    можно только положительный модификатор навыка, улучшить — не выше +2;
+    один и тот же навык нельзя одновременно тратить и улучшать.
+    """
+
+    op: Literal["reallocate_improvements"] = "reallocate_improvements"
+    spend: dict[str, int] | None = None
+    improve: dict[str, int] | None = None
+
+
+class ClueOnOtherConditionStep(StepBase):
+    """Пассивка: раз в раунд +1 улика, когда ДРУГОЙ сыщик берёт
+    состояние, кроме обычных (op=clue_on_other_condition; Жаклин Файн).
+
+    Читается `_op_gain_condition`; учёт «раз в раунд» — в
+    `GameState.passive_uses` (`<player_id>:clue_on_other_condition`).
+    Упрощение: «можете посмотреть оборот» — сторона карты не показывается,
+    улика выдаётся автоматически при первом подходящем состоянии.
+    """
+
+    op: Literal["clue_on_other_condition"] = "clue_on_other_condition"
+
+
+class ClueToSanityStep(StepBase):
+    """Пассивка: раз в раунд 1 рассудок вместо 1 улики
+    (op=clue_to_sanity; Норман Уизерс).
+
+    Читается `effects.plan_clue_payment`/`pay_clues`: если улик не хватает
+    ровно на 1 и пассивка ещё не использована в этом раунде, недостающая
+    улика заменяется 1 рассудком.
+    """
+
+    op: Literal["clue_to_sanity"] = "clue_to_sanity"
+
+
+class RemoveDebtOnceStep(StepBase):
+    """Пассивка: раз в раунд сбросить только что взятое состояние «Долг»
+    (op=remove_debt_once; Дженни Барнс).
+
+    Читается `effects._notify_condition_gained` при получении «Долга»
+    любым сыщиком (в т.ч. самой Дженни); карта возвращается в колоду
+    состояний.
+    """
+
+    op: Literal["remove_debt_once"] = "remove_debt_once"
+
+
+class MoveAfterCloseGateStep(StepBase):
+    """Пассивка: закрыв врата в ходе контакта в Ином мире, можно
+    переместиться в любую локацию с вратами или уликой
+    (op=move_after_close_gate; Акачи Оньеле).
+
+    Читается `effects._op_close_gate`: при `ctx.encounter_kind == "otherworld"`
+    ставит `optional` с выбором локации (локации с вратами или уликами).
+    """
+
+    op: Literal["move_after_close_gate"] = "move_after_close_gate"
 
 
 class MonsterCheckCapStep(StepBase):
@@ -1028,6 +1096,11 @@ STEP_MODELS = (
     FlipSelfStep,
     PreventLossStep,
     BonusDiceStep,
+    ReallocateImprovementsStep,
+    ClueOnOtherConditionStep,
+    ClueToSanityStep,
+    RemoveDebtOnceStep,
+    MoveAfterCloseGateStep,
     MonsterCheckCapStep,
     PreventDelayStep,
     DoubleImproveStep,

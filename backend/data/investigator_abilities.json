@@ -1,4 +1,14 @@
 {
+  "1": [
+    {
+      "trigger": "passive",
+      "steps": [
+        {
+          "op": "move_after_close_gate"
+        }
+      ]
+    }
+  ],
   "2": [
     {
       "trigger": "passive",
@@ -92,6 +102,9 @@
           "items": [
             "clue"
           ]
+        },
+        {
+          "op": "clue_on_other_condition"
         }
       ]
     }
@@ -151,6 +164,26 @@
       "steps": [
         {
           "op": "exchange_health_sanity"
+        }
+      ]
+    }
+  ],
+  "7": [
+    {
+      "trigger": "passive",
+      "steps": [
+        {
+          "op": "bonus_dice",
+          "amount": 1,
+          "once_per_round": true
+        }
+      ]
+    },
+    {
+      "trigger": "on_play",
+      "steps": [
+        {
+          "op": "reallocate_improvements"
         }
       ]
     }
@@ -218,6 +251,14 @@
               ]
             }
           ]
+        }
+      ]
+    },
+    {
+      "trigger": "passive",
+      "steps": [
+        {
+          "op": "clue_to_sanity"
         }
       ]
     }
@@ -332,6 +373,14 @@
               "modifier": 2
             }
           ]
+        }
+      ]
+    },
+    {
+      "trigger": "passive",
+      "steps": [
+        {
+          "op": "remove_debt_once"
         }
       ]
     }

@@ -297,7 +297,9 @@ def _reset_round_flags(game: Game) -> None:
     - local_actions_used (у сыщиков) — местные действия локаций;
     - local_paths_used (у сыщиков) — перемещение по местному пути;
     - special_actions_used (глобально) — особые действия компонентов
-      (ограничение «раз в раунд на компонент», а не на сыщика).
+      (ограничение «раз в раунд на компонент», а не на сыщика);
+    - passive_uses (глобально) — использованные пассивки «раз в раунд»
+      (ключи `<player_id>:<op>`).
 
     Работает через модели (`GameState`/`InvestigatorState`), а не через
     сырой dict state — чтобы не было рассинхрона форматов.
@@ -309,6 +311,7 @@ def _reset_round_flags(game: Game) -> None:
         inv.local_actions_used = []
         inv.local_paths_used = False
     state.special_actions_used = []
+    state.passive_uses = []
     if state.turn is not None:
         state.turn.granted_actions = {}
     save_game_state(game, state)

@@ -799,3 +799,290 @@ class CoreAbilitiesPart2Tests(ActionsTestBase):
         actions.do_special(self.game, self.players[0].id)
         self.assertIsNone(reactions.get_pending(self.game))
         self.assertEqual(len(self.game.state["monsters"]), 1)
+
+
+class CorePassivesPart3Tests(ActionsTestBase):
+    """Пассивки/действие core-сыщиков, часть 3: Лола, Жаклин, Норман,
+    Дженни, Акачи (учёт «раз в раунд», наблюдатели состояний)."""
+
+    def setUp(self):
+        super().setUp()
+        self._sheet_seq = 0
+
+    def _sheet(self, idx: int, ext_id: int) -> Card:
+        data = json.load(io.open(
+            "data/effects/investigators.json", encoding="utf-8"))
+        self._sheet_seq += 1
+        card = Card.objects.create(
+            external_id=99000 + self._sheet_seq,
+            name=f"Лист {idx}", card_type="Лист сыщика",
+            effect=data[str(ext_id)])
+        self.inv(idx)["card_id"] = card.id
+        self.game.save(update_fields=["state"])
+        return card
+
+    def _rng(self, value: int = 6):
+        rng = random.Random()
+        rng.randint = lambda a, b: value
+        return rng
+
+    def _reset_special(self) -> None:
+        state = effects.load_game_state(self.game)
+        state.special_actions_used = []
+        effects.save_game_state(self.game, state)
+
+    def _gain_condition(self, code: str, target_idx: int = 0) -> dict:
+        return effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "gain_condition", "target": "self",
+                        "code": code}]},
+            {"player_id": self.players[target_idx].id})
+
+    # --- Лола Хейз (7): действие и пассивка ---
+
+    def test_lola_action_reallocates_improvements(self):
+        self._sheet(0, 7)
+        self.inv(0)["skill_modifiers"].update({"Знания": 2, "Воля": 0})
+        self.game.save(update_fields=["state"])
+        res = actions.do_special(
+            self.game, self.players[0].id,
+            choice=Choice(spend={"Знания": 2}, improve={"Воля": 2}))
+        mods = self.inv(0)["skill_modifiers"]
+        self.assertEqual(mods["Знания"], 0)
+        self.assertEqual(mods["Воля"], 2)
+        self.assertEqual(res.log[0].spent, {"Знания": 2})
+        self.assertEqual(res.log[0].improved, {"Воля": 2})
+
+    def test_lola_action_cannot_exceed_cap(self):
+        self._sheet(0, 7)
+        self.inv(0)["skill_modifiers"].update({"Знания": 2, "Воля": 1})
+        self.game.save(update_fields=["state"])
+        res = actions.do_special(
+            self.game, self.players[0].id,
+            choice=Choice(spend={"Знания": 2}, improve={"Воля": 2}))
+        self.assertTrue(res.log[0].skipped)
+        mods = self.inv(0)["skill_modifiers"]
+        self.assertEqual(mods["Знания"], 2)
+        self.assertEqual(mods["Воля"], 1)
+
+    def test_lola_action_invalid_choices_skipped(self):
+        self._sheet(0, 7)
+        self.inv(0)["skill_modifiers"]["Знания"] = 1
+        self.game.save(update_fields=["state"])
+        bad_choices = [
+            Choice(),
+            Choice(spend={"Знания": 1}, improve={"Воля": 2}),
+            Choice(spend={"Сила": 1}, improve={"Воля": 1}),
+            Choice(spend={"Знания": 1}, improve={"Знания": 1}),
+            Choice(spend={"Неведомый": 1}, improve={"Воля": 1}),
+        ]
+        for choice in bad_choices:
+            self._reset_special()
+            res = actions.do_special(
+                self.game, self.players[0].id, choice=choice)
+            self.assertTrue(res.log[0].skipped, choice)
+        mods = self.inv(0)["skill_modifiers"]
+        self.assertEqual(mods["Знания"], 1)
+        self.assertEqual(mods["Воля"], 0)
+
+    def test_lola_passive_bonus_once_per_round(self):
+        self._sheet(1, 7)  # Лола у игрока 1
+        self.assertEqual(
+            effect_hooks.investigator_check_bonus(
+                self.game, self.players[0].id, "Воля"), 1)
+        self.assertEqual(
+            effect_hooks.investigator_check_bonus(
+                self.game, self.players[0].id, "Воля"), 0)
+        phases.next_round(self.game)
+        self.assertEqual(
+            effect_hooks.investigator_check_bonus(
+                self.game, self.players[1].id, "Сила"), 1)
+
+    def test_lola_passive_requires_same_location(self):
+        self._sheet(1, 7)
+        self.inv(1)["location_id"] = "london"
+        self.game.save(update_fields=["state"])
+        self.assertEqual(
+            effect_hooks.investigator_check_bonus(
+                self.game, self.players[0].id, "Воля"), 0)
+
+    # --- Жаклин Файн (4): пассивка «улика за чужое состояние» ---
+
+    def test_jacqueline_gains_clue_for_other_condition_once(self):
+        self._sheet(1, 4)  # Жаклин у игрока 1
+        res = self._gain_condition("curse", target_idx=0)
+        self.assertEqual(res["log"][0].clue_watchers, [self.players[1].id])
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
+        self.assertIn("Проклятие", [
+            c["name"] for c in self.inv(0)["inventory"]["conditions"]])
+        # раз в раунд: второе состояние в том же раунде — без улики
+        self._gain_condition("dark_pact", target_idx=0)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
+        phases.next_round(self.game)
+        self._gain_condition("blessing", target_idx=0)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 4)
+
+    def test_jacqueline_ignores_own_condition(self):
+        self._sheet(1, 4)
+        res = self._gain_condition("curse", target_idx=1)
+        self.assertEqual(res["log"][0].clue_watchers, [])
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
+
+    def test_jacqueline_ignores_common_condition(self):
+        common_debt = Card.objects.create(
+            external_id=98700, name="Долг", card_type="Состояние",
+            subtype="Соглашение — Обычное",
+            data={"meta": {"code": "debt"}})
+        self.game.state["condition_deck"] = {
+            "cards": [common_debt.id], "discard": []}
+        self.game.save(update_fields=["state"])
+        self._sheet(1, 4)
+        res = self._gain_condition("debt", target_idx=0)
+        self.assertEqual(res["log"][0].clue_watchers, [])
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
+        self.assertIn("Долг", [
+            c["name"] for c in self.inv(0)["inventory"]["conditions"]])
+
+    # --- Дженни Барнс (34): пассивка сброса «Долга» ---
+
+    def test_jenny_removes_debt_once_per_round(self):
+        self._sheet(1, 34)  # Дженни у игрока 1
+        res = self._gain_condition("debt", target_idx=0)
+        self.assertEqual(res["log"][0].removed_by, self.players[1].id)
+        self.assertNotIn("Долг", [
+            c["name"] for c in self.inv(0)["inventory"]["conditions"]])
+        # второй «Долг» в том же раунде уже не сбрасывается
+        res = self._gain_condition("debt", target_idx=0)
+        self.assertIsNone(res["log"][0].removed_by)
+        self.assertIn("Долг", [
+            c["name"] for c in self.inv(0)["inventory"]["conditions"]])
+        phases.next_round(self.game)
+        second_debt = Card.objects.create(
+            external_id=98701, name="Долг", card_type="Состояние",
+            data={"meta": {"code": "debt"}})
+        self.game.state["condition_deck"]["cards"].append(second_debt.id)
+        self.game.save(update_fields=["state"])
+        res = self._gain_condition("debt", target_idx=1)
+        self.assertEqual(res["log"][0].removed_by, self.players[1].id)
+        self.assertNotIn("Долг", [
+            c["name"] for c in self.inv(1)["inventory"]["conditions"]])
+
+    def test_jenny_removes_debt_from_acquire_loan(self):
+        self._sheet(1, 34)
+        res = actions.do_acquire(
+            self.game, self.players[0].id, take_loan=True,
+            rng=self._rng(1))
+        self.assertTrue(res.loan_taken)
+        self.assertNotIn("Долг", [
+            c["name"] for c in self.inv(0)["inventory"]["conditions"]])
+
+    # --- Норман Уизерс (9): пассивка «рассудок вместо улики» ---
+
+    def test_norman_spends_sanity_instead_of_missing_clue(self):
+        self._sheet(0, 9)
+        self.inv(0)["inventory"]["clues"] = [{"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "spend", "target": "self", "clues": 2}]},
+            {"player_id": self.players[0].id})
+        inv = self.inv(0)
+        self.assertEqual(len(inv["inventory"]["clues"]), 0)
+        self.assertEqual(inv["sanity"], 2)
+        # раз в раунд: второй обмен невозможен
+        with self.assertRaises(effects.EffectError):
+            effects.apply_effect(
+                self.game,
+                {"steps": [{"op": "spend", "target": "self", "clues": 1}]},
+                {"player_id": self.players[0].id})
+        phases.next_round(self.game)
+        effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "spend", "target": "self", "clues": 1}]},
+            {"player_id": self.players[0].id})
+        self.assertEqual(self.inv(0)["sanity"], 1)
+
+    def test_norman_optional_cost_uses_sanity(self):
+        self._sheet(0, 9)
+        self.inv(0)["inventory"]["clues"] = [{"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "optional", "cost": {"clues": 2},
+                        "steps": []}]},
+            {"player_id": self.players[0].id})
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(
+            self.game, self.players[0].id, pending.id, apply=True)
+        inv = self.inv(0)
+        self.assertEqual(len(inv["inventory"]["clues"]), 0)
+        self.assertEqual(inv["sanity"], 2)
+
+    def test_norman_dreamlands_rest_by_sanity(self):
+        self._sheet(0, 9)
+        self.inv(0)["inventory"]["clues"] = []
+        self.game.save(update_fields=["state"])
+        res = actions.do_rest(
+            self.game, self.players[0].id,
+            enter_dreamlands=True, spend_clue=True)
+        self.assertEqual(res.dreamlands, "clue")
+        # отдых +1 рассудок (3→4), затем потрачен 1 рассудок (4→3)
+        self.assertEqual(self.inv(0)["sanity"], 3)
+
+    # --- Акачи Оньеле (1): пассивка перемещения после закрытия врат ---
+
+    def _close_gate_effect(self, *, encounter_kind: str):
+        return effects.apply_effect(
+            self.game,
+            {"trigger": "on_encounter", "steps": [
+                {"op": "close_gate", "location": "arkham"}]},
+            {"player_id": self.players[0].id, "location": "arkham",
+             "encounter_kind": encounter_kind})
+
+    def test_akachi_moves_after_closing_gate_in_otherworld(self):
+        self._sheet(0, 1)
+        self.game.state["gates"] = [
+            {"location_id": "arkham", "symbol": "green"},
+            {"location_id": "london", "symbol": "green"},
+        ]
+        self.game.state["clues_on_board"] = [{"location_id": "amazon"}]
+        self.game.save(update_fields=["state"])
+        res = self._close_gate_effect(encounter_kind="otherworld")
+        log = res["log"][0]
+        self.assertTrue(log.removed)
+        self.assertTrue(log.log)
+        opt = reactions.get_pending(self.game)
+        self.assertEqual(opt.kind, "optional")
+        reactions.resolve(self.game, self.players[0].id, opt.id, apply=True)
+        loc = reactions.get_pending(self.game)
+        self.assertEqual(loc.kind, "location")
+        self.assertEqual(sorted(loc.options), ["amazon", "london"])
+        reactions.resolve(
+            self.game, self.players[0].id, loc.id, apply=True,
+            location="amazon")
+        self.assertEqual(self.inv(0)["location_id"], "amazon")
+
+    def test_akachi_passive_only_in_otherworld(self):
+        self._sheet(0, 1)
+        self.game.state["gates"] = [
+            {"location_id": "arkham", "symbol": "green"},
+            {"location_id": "london", "symbol": "green"},
+        ]
+        self.game.state["clues_on_board"] = [{"location_id": "amazon"}]
+        self.game.save(update_fields=["state"])
+        res = self._close_gate_effect(encounter_kind="general")
+        self.assertTrue(res["log"][0].removed)
+        self.assertEqual(res["log"][0].log, [])
+        self.assertIsNone(reactions.get_pending(self.game))
+
+    def test_akachi_no_destinations_no_question(self):
+        self._sheet(0, 1)
+        self.game.state["gates"] = [
+            {"location_id": "arkham", "symbol": "green"}]
+        self.game.state["clues_on_board"] = []
+        self.game.save(update_fields=["state"])
+        res = self._close_gate_effect(encounter_kind="otherworld")
+        self.assertTrue(res["log"][0].removed)
+        self.assertEqual(res["log"][0].log, [])
+        self.assertIsNone(reactions.get_pending(self.game))

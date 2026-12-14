@@ -410,9 +410,11 @@ def do_rest(
     )
     if enter_dreamlands:
         if spend_clue:
-            if inv.inventory.clue_count() < 1:
+            from apps.game.engine import effects as effects_mod
+            try:
+                effects_mod.pay_clues(game, inv, player_id, 1)
+            except effects_mod.EffectError:
                 raise ActionError("Нет улики для входа в Мир грёз")
-            inv.inventory.spend_clues(1)
             inv.location_id = dreamlands_id
             result.dreamlands = "clue"
         else:
@@ -604,17 +606,26 @@ def do_acquire(
         reserve.remove(discard_reserve_id)
         discarded_reserve_id = discard_reserve_id
 
+    debt_card = None
     if loan_taken:
         # «Долг» — карта состояния; тянем из колоды состояний по коду.
         from apps.game.engine.state import draw_condition
         debt = draw_condition(game, code="debt", rng=rng)
         if debt is not None:
+            debt_card = debt
             inv.inventory.add_condition(
                 "Долг", card_id=debt.id, subtype=debt.subtype or ""
             )
 
     for pid, inv_model in invs.items():
         _save_inv(game, pid, inv_model)
+
+    if debt_card is not None:
+        # Пассивки-наблюдатели за состоянием: Дженни может сбросить «Долг».
+        from apps.game.engine import effects as effects_mod
+
+        effects_mod.notify_condition_gained(
+            game, int(player_id), debt_card, rng=rng)
 
     # Резерв: сохранить изменения и добрать до 4 (один раз в конце действия)
     from apps.game.engine.state import refill_asset_reserve, return_card_to_deck

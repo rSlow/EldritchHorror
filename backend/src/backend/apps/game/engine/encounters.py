@@ -256,6 +256,7 @@ def resolve_encounter(
         player_id=player_id,
         location=location,
         zone=zone,
+        encounter_kind=kind,
         choice=choice or {},
         rng=rng,
     )

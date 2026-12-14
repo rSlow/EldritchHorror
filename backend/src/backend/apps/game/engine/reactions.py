@@ -674,9 +674,10 @@ def _resolve_optional(
         # Проверяем и списываем цену
         if cost is not None and cost.clues is not None:
             amount = cost.clues
-            if inv.inventory.clue_count() < amount:
+            try:
+                effects.pay_clues(game, inv, player_id, amount)
+            except effects.EffectError:
                 raise ReactionError("Недостаточно улик для оплаты")
-            inv.inventory.spend_clues(amount)
         if cost is not None and cost.focus is not None:
             amount = cost.focus
             if inv.inventory.focus_count() < amount:
