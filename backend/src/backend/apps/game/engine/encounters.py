@@ -14,9 +14,14 @@
   общая колода (general), египет → egypt/africa, Мир грёз →
   dreamland/dreamquest, Антарктида → mountains/outpost.
 - Динамические контакты добавляются по состоянию поля:
-  врата → Контакт в Ином мире; улика → Поисковый контакт;
+  врата → Контакт в Ином мире; улика → Поисковый контакт (на антарктическом
+  поле — своя колода «Поисковый контакт в Антарктиде»);
   жетон экспедиции → Экспедиционный контакт; жетон руин → Контакт в
   таинственных руинах; слух → Особый контакт (слух).
+- Поисковые колоды (`search`, `antarctica`) НЕ считаются базовыми, даже
+  если перечислены в `world.json` у локации (у антарктических локаций
+  карта мира перечисляет и базовую, и поисковую колоды): они доступны
+  только при улике в локации.
 
 Модуль чистый: меняет Game.state в памяти, без сохранения в БД и
 broadcast (это делают сервисы).
@@ -46,6 +51,14 @@ from apps.game.engine.triggers import EffectTrigger
 
 class EncounterError(Exception):
     """Ошибка фазы контактов (преобразуется в HTTP 400)."""
+
+
+# Поисковые колоды: доступны только при улике в локации, базовыми не
+# считаются (в world.json у антарктических локаций перечислены и базовая
+# колода, и поисковая). На антарктическом поле — своя поисковая колода
+# («Поисковый контакт в Антарктиде»), в остальных локациях — общая.
+SEARCH_DECKS = frozenset({EncounterDeck.SEARCH, EncounterDeck.ANTARCTICA})
+FIELD_SEARCH_DECKS = {"antarctica": EncounterDeck.ANTARCTICA}
 
 
 # ---------------------------------------------------------------------------
@@ -140,7 +153,8 @@ def available_encounters(game: Game, player_id: int) -> list[EncounterOption]:
     source — откуда контакт доступен:
         "location"  — базовая колода локации (по карте мира);
         "gate"      — открыты врата (Контакт в Ином мире);
-        "clue"      — улика в локации (Поисковый контакт);
+        "clue"      — улика в локации (Поисковый контакт; на антарктическом
+                      поле — «Поисковый контакт в Антарктиде»);
         "expedition"— жетон текущей экспедиции;
         "ruins"     — жетон таинственных руин;
         "rumor"     — активный слух (Особый контакт).
@@ -151,6 +165,7 @@ def available_encounters(game: Game, player_id: int) -> list[EncounterOption]:
     state = _state(game)
     location = _location(game, player_id)
     world = _world(game)
+    place = world.get(location)
 
     result: list[EncounterOption] = []
     seen: set[str] = set()
@@ -162,19 +177,23 @@ def available_encounters(game: Game, player_id: int) -> list[EncounterOption]:
         result.append(EncounterOption(
             kind=deck.code, card_type=deck.card_type, source=source))
 
-    # 1) Базовые колоды локации (по карте мира)
+    # 1) Базовые колоды локации (по карте мира). Поисковые колоды из
+    #    `decks` не берём: они доступны только при улике (см. п. 2).
     for deck_code in _base_decks(world, location):
         try:
             deck = EncounterDeck(deck_code)
         except ValueError:
             continue  # неизвестный код колоды — пропускаем
+        if deck in SEARCH_DECKS:
+            continue
         add(deck, "location")
 
     # 2) Динамические контакты по состоянию поля
     if _has_gate(state, location):
         add(EncounterDeck.OTHERWORLD, "gate")
     if _has_clue(state, location):
-        add(EncounterDeck.SEARCH, "clue")
+        field = place.field if place is not None else ""
+        add(FIELD_SEARCH_DECKS.get(field, EncounterDeck.SEARCH), "clue")
     if _expedition_location(state) == location:
         add(EncounterDeck.EXPEDITION, "expedition")
     if _has_ruins(state, location):

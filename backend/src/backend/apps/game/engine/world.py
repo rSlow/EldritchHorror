@@ -18,9 +18,15 @@
         "name": "Аркхэм",
         "kind": "city" | "wild" | "space" | "mark",
         "type": "city" | "wild" | "sea" | "",   # тип локации ("" у mark)
-        "decks": ["america", "expedition"],      # базовые колоды контактов
+        "decks": ["america", "expedition"],      # колоды контактов локации
         "linked_cards": [1825, 1826]             # карты, привязанные к локации
     }
+
+В `decks` у антарктических локаций карта мира перечисляет и базовую
+колоду (`mountains`/`outpost`), и поисковую (`antarctica` — «Поисковый
+контакт в Антарктиде»). Поисковые колоды не считаются базовыми — движок
+отбрасывает их из базовых (`encounters.SEARCH_DECKS`), они доступны
+только при улике в локации (`encounters.FIELD_SEARCH_DECKS`).
 
 Модуль только читает снапшот и фильтрует по дополнениям; он не трогает
 Game.state. Сборка карты в state — в state.build_initial_state.

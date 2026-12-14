@@ -39,7 +39,8 @@ class EncounterTestBase(TestCase):
                 "space-2": {"type": "sea", "decks": ["general"]},
                 "space-4": {"type": "wild", "decks": ["general"]},
                 "amazon": {"type": "wild", "decks": ["expedition"]},
-                "plateau-of-leng": {"type": "", "decks": ["mountains", "antarctica"]},
+                "plateau-of-leng": {"type": "", "field": "antarctica",
+                                    "decks": ["mountains", "antarctica"]},
             },
         }
         self.game.save(update_fields=["state"])
@@ -103,9 +104,21 @@ class AvailableEncounterTests(EncounterTestBase):
         self.set_location("space-4")
         self.assertEqual(self.kinds(), ["general"])
 
-    def test_antarctica_decks(self):
+    def test_antarctica_base_decks_without_clue(self):
+        # Поисковая колода Антарктиды — не базовая (нужна улика).
         self.set_location("plateau-of-leng")
-        self.assertEqual(self.kinds(), ["mountains", "antarctica"])
+        self.assertEqual(self.kinds(), ["mountains"])
+
+    def test_antarctica_clue_adds_antarctica_search(self):
+        # Улика на антарктическом поле → «Поисковый контакт в Антарктиде».
+        self.set_location("plateau-of-leng")
+        self.game.state["clues_on_board"].append(
+            {"location_id": "plateau-of-leng"})
+        self.game.save(update_fields=["state"])
+        options = encounters.available_encounters(self.game, self.player.id)
+        self.assertEqual(
+            [(o.kind, o.source) for o in options],
+            [("mountains", "location"), ("antarctica", "clue")])
 
     def test_monsters_block_noncombat(self):
         self.add_monster()
