@@ -475,6 +475,15 @@
     ],
     "extra": [
       {
+        "trigger": "passive",
+        "steps": [
+          {
+            "op": "clue_reroll",
+            "dice_per_clue": 2
+          }
+        ]
+      },
+      {
         "trigger": "on_play",
         "steps": [
           {

@@ -627,6 +627,7 @@ def _execute_fight(
     combat_pending,
     *,
     use_options: list[str] | None = None,
+    clue_rerolls: int = 0,
     actor_user=None,
 ) -> dict[str, Any]:
     """Непосредственный бой (после pre-flight выбора опций)."""
@@ -634,7 +635,8 @@ def _execute_fight(
 
     try:
         result = combat.fight_monster(
-            game, actor_id, token_id, use_options=use_options or [])
+            game, actor_id, token_id, use_options=use_options or [],
+            clue_rerolls=clue_rerolls)
     except combat.CombatError as e:
         raise LobbyError(str(e))
     # Снимаем ТОЛЬКО тот бой, который ждали. Если бой приостановлен на
@@ -665,6 +667,7 @@ def _execute_encounter(
     zone: str | None = None,
     choice=None,
     use_options: list[str] | None = None,
+    clue_rerolls: int = 0,
     actor_user=None,
 ) -> dict[str, Any]:
     """Непосредственный розыгрыш контакта (после pre-flight выбора)."""
@@ -673,7 +676,7 @@ def _execute_encounter(
     try:
         result = encounters.resolve_encounter(
             game, actor_id, kind, zone=zone, choice=choice,
-            use_options=use_options or [])
+            use_options=use_options or [], clue_rerolls=clue_rerolls)
     except encounters.EncounterError as e:
         raise LobbyError(str(e))
     game.save(update_fields=["state"])
@@ -707,6 +710,7 @@ def _execute_intent(game: Game, user, intent) -> dict[str, Any]:
         return _execute_fight(
             game, intent.actor_id, int(intent.token_id or 0), combat_pending,
             use_options=list(intent.selected),
+            clue_rerolls=int(intent.clue_rerolls or 0),
             actor_user=_actor_user(game, intent.actor_id))
     if intent.kind == "encounter":
         choice = None
@@ -716,6 +720,7 @@ def _execute_intent(game: Game, user, intent) -> dict[str, Any]:
             game, intent.actor_id, intent.encounter_kind or "",
             zone=intent.zone, choice=choice,
             use_options=list(intent.selected),
+            clue_rerolls=int(intent.clue_rerolls or 0),
             actor_user=_actor_user(game, intent.actor_id))
     raise LobbyError("Неизвестное отложенное намерение")
 
@@ -800,8 +805,14 @@ def pass_turn(user, game: Game) -> dict[str, Any]:
 
 
 @transaction.atomic
-def fight(user, game: Game, token_id: int) -> dict[str, Any]:
-    """Бой сыщика с монстром (с pre-flight опциями «можете»)."""
+def fight(
+    user, game: Game, token_id: int, *, clue_rerolls: int = 0
+) -> dict[str, Any]:
+    """Бой сыщика с монстром (с pre-flight опциями «можете»).
+
+    `clue_rerolls` — сколько улик игрок готов потратить на перебросы
+    кубиков в проверках боя (лишние не тратятся).
+    """
     from apps.game.engine import options, reactions
     from apps.game.engine.state_models import PendingIntent
 
@@ -819,6 +830,7 @@ def fight(user, game: Game, token_id: int) -> dict[str, Any]:
         combat_pending = pending
     intent = PendingIntent(
         kind="fight", actor_id=player.id, token_id=token_id,
+        clue_rerolls=int(clue_rerolls or 0),
         combat_pending=(
             combat_pending.model_dump() if combat_pending is not None else None
         ),
@@ -834,7 +846,7 @@ def fight(user, game: Game, token_id: int) -> dict[str, Any]:
         return data
     return _execute_fight(
         game, player.id, token_id, combat_pending,
-        use_options=[], actor_user=user)
+        use_options=[], clue_rerolls=clue_rerolls, actor_user=user)
 
 
 @transaction.atomic
@@ -845,8 +857,13 @@ def resolve_encounter(
     *,
     zone: str | None = None,
     choice: Choice | None = None,
+    clue_rerolls: int = 0,
 ) -> dict[str, Any]:
-    """Разыгрывает контакт в фазе контактов (с pre-flight опциями «можете»)."""
+    """Разыгрывает контакт в фазе контактов (с pre-flight опциями «можете»).
+
+    `clue_rerolls` — сколько улик игрок готов потратить на перебросы
+    кубиков в проверках контакта (лишние не тратятся).
+    """
     from apps.game.engine import encounters, options, phases
     from apps.game.engine.state_models import PendingIntent
 
@@ -868,6 +885,7 @@ def resolve_encounter(
     intent = PendingIntent(
         kind="encounter", actor_id=player.id, encounter_kind=kind,
         zone=zone,
+        clue_rerolls=int(clue_rerolls or 0),
         choice=choice.model_dump() if choice is not None else {})
     if options.begin_intent(game, intent):
         game.save(update_fields=["state"])
@@ -877,7 +895,7 @@ def resolve_encounter(
         return data
     return _execute_encounter(
         game, player.id, kind, zone=zone, choice=choice,
-        use_options=[], actor_user=user)
+        use_options=[], clue_rerolls=clue_rerolls, actor_user=user)
 
 
 @transaction.atomic

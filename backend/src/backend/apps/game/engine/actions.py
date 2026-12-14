@@ -25,12 +25,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from apps.game.engine import phases
-from apps.game.engine.dice import roll_check
 from apps.game.models import Card, Game
 from apps.game.engine.log_models import EffectLogEntry
-from apps.game.engine.results import CardEffectRun, InventoryTriggerResult
+from apps.game.engine.results import (
+    CardEffectRun,
+    CheckSummary,
+    InventoryTriggerResult,
+)
 from apps.game.engine.state import (
-    effective_skill,
     load_game_state,
     resolve_location_id,
     save_game_state,
@@ -80,9 +82,14 @@ class ActionPayload(BaseModel):
     `extra="forbid"` — лишние/опечатанные ключи считаются ошибкой
     (раньше они молча игнорировались). Неверный payload → ActionError
     (HTTP 400), а не KeyError/500.
+
+    `clue_rerolls` — сколько улик игрок готов потратить на перебросы
+    кубиков в проверках этого действия (лишние не тратятся).
     """
 
     model_config = ConfigDict(extra="forbid")
+
+    clue_rerolls: int = Field(default=0, ge=0)
 
 
 class RestPayload(ActionPayload):
@@ -204,16 +211,6 @@ ACTION_PAYLOADS: dict[str, type[ActionPayload]] = {
 # ---------------------------------------------------------------------------
 # Результаты действий (модели вместо result-словарей)
 # ---------------------------------------------------------------------------
-
-
-class CheckSummary(BaseModel):
-    """Краткий результат проверки навыка в действии."""
-
-    model_config = ConfigDict(extra="allow")
-
-    successes: int = 0
-    rolls: list[int] = Field(default_factory=list)
-    passed: bool | None = None
 
 
 class PurchasedItem(BaseModel):
@@ -385,6 +382,7 @@ def do_rest(
     *,
     enter_dreamlands: bool = False,
     spend_clue: bool = False,
+    clue_rerolls: int = 0,
     use_options: list[str] | None = None,
     rng=None,
 ) -> dict[str, Any]:
@@ -392,11 +390,38 @@ def do_rest(
 
     Опционально — вход в Мир грёз: потратить 1 улику ИЛИ пройти проверку
     Воли − 1. При успехе сыщик перемещается в «Зачарованный лес».
+    `clue_rerolls` — сколько улик можно потратить на перебросы в этой
+    проверке (лишние не тратятся).
 
     Возвращает результат (для лога/UI).
     """
     inv = _inv(game, player_id)
     result = RestResult()
+
+    # Вход в Мир грёз (локация «Зачарованный лес» по id): проверка Воли − 1
+    # или улика. Проверка идёт ДО восстановления — она работает с актуальной
+    # копией сыщика из state (engine/checks.py) и может списать улики.
+    dreamlands_id = resolve_location_id(
+        load_game_state(game).world, "Зачарованный лес"
+    )
+    enter_by_check = False
+    if enter_dreamlands and not spend_clue:
+        from apps.game.engine import checks
+
+        outcome = checks.perform_check(
+            game, player_id, "Воля",
+            modifier=-1,
+            clue_rerolls=clue_rerolls,
+            use_options=use_options or [],
+            rng=rng,
+        )
+        check = outcome.check
+        inv = outcome.inv
+        result.dreamlands_check = CheckSummary.from_check(check)
+        if check.passed:
+            enter_by_check = True
+        else:
+            result.dreamlands = "check_failed"
 
     # Восстановление: +1 здоровье и +1 рассудок, не выше максимума
     before_h, before_s = inv.health, inv.sanity
@@ -405,41 +430,20 @@ def do_rest(
     result.health_restored = inv.health - before_h
     result.sanity_restored = inv.sanity - before_s
 
-    # Вход в Мир грёз (локация «Зачарованный лес» по id)
-    dreamlands_id = resolve_location_id(
-        load_game_state(game).world, "Зачарованный лес"
-    )
-    if enter_dreamlands:
-        if spend_clue:
-            from apps.game.engine import effects as effects_mod
-            try:
-                effects_mod.pay_clues(
-                    game, inv, player_id, 1,
-                    use_options=use_options or [])
-            except effects_mod.EffectError:
-                raise ActionError("Нет улики для входа в Мир грёз")
-            inv.location_id = dreamlands_id
-            result.dreamlands = "clue"
-        else:
-            from apps.game.engine import effect_hooks
-            bonus = effect_hooks.investigator_check_bonus(
-                game, player_id, "Воля",
+    if enter_by_check:
+        inv.location_id = dreamlands_id
+        result.dreamlands = "check_passed"
+    elif enter_dreamlands and spend_clue:
+        from apps.game.engine import effects as effects_mod
+        try:
+            effects_mod.pay_clues(
+                game, inv, player_id, 1,
                 use_options=use_options or [])
-            check = roll_check(
-                effective_skill(inv, "Воля") + bonus,
-                modifier=-1,
-                skill="Воля",
-                rng=rng,
-            )
-            result.dreamlands_check = CheckSummary(
-                successes=check.successes,
-                passed=check.passed,
-            )
-            if check.passed:
-                inv.location_id = dreamlands_id
-                result.dreamlands = "check_passed"
-            else:
-                result.dreamlands = "check_failed"
+        except effects_mod.EffectError:
+            # Оплата не прошла — состояние партии не меняем.
+            raise ActionError("Нет улики для входа в Мир грёз")
+        inv.location_id = dreamlands_id
+        result.dreamlands = "clue"
 
     _save_inv(game, player_id, inv)
 
@@ -472,6 +476,7 @@ def do_acquire(
     discard_reserve_id: int | None = None,
     take_loan: bool = False,
     recipients: dict[int, int] | None = None,
+    clue_rerolls: int = 0,
     use_options: list[str] | None = None,
     rng=None,
 ) -> dict[str, Any]:
@@ -548,11 +553,17 @@ def do_acquire(
             if rid not in state.investigators:
                 raise ActionError("Получатель не найден в партии")
 
-    # Проверка Общения (+ бонусы пассивок сыщиков в локации)
-    bonus = effect_hooks.investigator_check_bonus(
-        game, player_id, "Общение", use_options=use_options or [])
-    check = roll_check(
-        effective_skill(inv, "Общение") + bonus, skill="Общение", rng=rng)
+    # Проверка Общения: бонусы пассивок, перебросы уликами (engine/checks.py)
+    from apps.game.engine import checks
+
+    outcome = checks.perform_check(
+        game, player_id, "Общение",
+        clue_rerolls=clue_rerolls,
+        use_options=use_options or [],
+        rng=rng,
+    )
+    check = outcome.check
+    inv = outcome.inv
     money = check.successes
 
     # Банковская ссуда: +2 успеха, но состояние «Долг»
@@ -675,7 +686,7 @@ def do_acquire(
             _remove_from_inventory(game, recipient_id, card.id)
 
     return AcquireResult(
-        check=CheckSummary(successes=check.successes, rolls=check.rolls),
+        check=CheckSummary.from_check(check),
         money=money,
         loan_taken=loan_taken,
         purchased=purchased,
@@ -998,6 +1009,7 @@ def do_special(
     card_id: int | None = None,
     monster_token_id: int | None = None,
     choice: Choice | None = None,
+    clue_rerolls: int = 0,
     use_options: list[str] | None = None,
     rng=None,
     **payload,
@@ -1061,6 +1073,7 @@ def do_special(
             location=inv.location_id,
             monster_token_id=monster_token_id,
             choice=choice,
+            clue_rerolls=int(clue_rerolls or 0),
             use_options=list(use_options or []),
             rng=rng,
         )
@@ -1109,6 +1122,7 @@ def do_special(
         location=inv.location_id,
         monster_token_id=monster_token_id,
         choice=choice,
+        clue_rerolls=int(clue_rerolls or 0),
         use_options=list(use_options or []),
         rng=rng,
     )
@@ -1278,6 +1292,7 @@ def _dispatch_action(
             game, player_id,
             enter_dreamlands=payload.enter_dreamlands,
             spend_clue=payload.spend_clue,
+            clue_rerolls=payload.clue_rerolls,
             use_options=use_options,
             rng=rng,
         )
@@ -1288,6 +1303,7 @@ def _dispatch_action(
             discard_reserve_id=payload.discard_reserve_id,
             take_loan=payload.take_loan,
             recipients=payload.recipients,
+            clue_rerolls=payload.clue_rerolls,
             use_options=use_options,
             rng=rng,
         )
@@ -1310,6 +1326,7 @@ def _dispatch_action(
             card_id=payload.card_id,
             monster_token_id=payload.monster_token_id,
             choice=payload.choice,
+            clue_rerolls=payload.clue_rerolls,
             use_options=use_options,
             rng=rng,
         )

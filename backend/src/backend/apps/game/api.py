@@ -498,6 +498,9 @@ ActionIn = Annotated[
 
 class FightIn(Schema):
     token_id: int
+    # Сколько улик игрок готов потратить на перебросы кубиков в проверках
+    # боя (лишние не тратятся; см. engine/checks.py).
+    clue_rerolls: int = Field(default=0, ge=0)
 
 
 class LocalMoveIn(Schema):
@@ -523,6 +526,9 @@ class EncounterIn(Schema):
     # локации); не произвольная структура.
     zone: str | None = None
     choice: Choice = Field(default_factory=Choice)
+    # Сколько улик игрок готов потратить на перебросы кубиков в проверках
+    # контакта (лишние не тратятся).
+    clue_rerolls: int = Field(default=0, ge=0)
 
 
 class GameStateOut(Schema):
@@ -586,7 +592,9 @@ def fight(request, code: str, payload: FightIn):
     """Бой с монстром."""
     game = _get_game(code)
     try:
-        result = services.fight(request.user, game, payload.token_id)
+        result = services.fight(
+            request.user, game, payload.token_id,
+            clue_rerolls=payload.clue_rerolls)
     except LobbyError as e:
         raise HttpError(400, str(e))
     return result
@@ -644,6 +652,7 @@ def resolve_encounter(request, code: str, payload: EncounterIn):
         result = services.resolve_encounter(
             request.user, game, payload.kind,
             zone=payload.zone, choice=payload.choice,
+            clue_rerolls=payload.clue_rerolls,
         )
     except LobbyError as e:
         raise HttpError(400, str(e))

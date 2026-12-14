@@ -93,6 +93,7 @@ def apply_monster_trigger(
     player_id: int,
     rng: Any = None,
     resume: Any = None,
+    clue_rerolls: int = 0,
 ) -> CardEffectRun:
     """Применяет триггер карты монстра (текст на обороте, side=1).
 
@@ -103,6 +104,8 @@ def apply_monster_trigger(
     `resume` — данные продолжения боя (dict `CombatResume`): передаются в
     контекст, чтобы шаг `optional` («сбросьте актива-союзника вместо
     потери здоровья») мог приостановить бой и затем его продолжить.
+    `clue_rerolls` — сколько улик можно потратить на перебросы в проверках
+    способности (пробрасывается в контекст эффекта).
     """
     card_id = getattr(monster, "card_id", None)
     if card_id is None:
@@ -116,6 +119,7 @@ def apply_monster_trigger(
         location=monster.location_id,
         rng=rng,
         resume=resume,
+        clue_rerolls=int(clue_rerolls or 0),
     )
     return apply_card_effect(
         game, card, player_id=player_id, trigger=trigger,
@@ -293,6 +297,31 @@ def investigator_check_bonus(
             dict.fromkeys(list(state.passive_uses) + once_keys))
         save_game_state(game, state)
     return total
+
+
+def investigator_clue_reroll_dice(game, actor_id: int) -> int:
+    """Сколько кубиков перебрасывает 1 улика для сыщика (обычно 1).
+
+    Смотрит пассивки `clue_reroll` сыщиков в ТОЙ ЖЕ локации, что и актор:
+    Триш Скарборо — «если сыщик в вашей локации тратит улику, чтобы
+    перебросить кубик, вместо этого он может перебросить 2 кубика».
+    Берётся максимум по подходящим пассивкам; по умолчанию 1.
+    """
+    from apps.game.engine.state import load_game_state
+
+    state = load_game_state(game)
+    actor = state.investigators.get(int(actor_id))
+    if actor is None:
+        return 1
+    best = 1
+    for owner_id, owner in state.investigators.items():
+        if owner.location_id != actor.location_id or owner.defeated:
+            continue
+        for entry in investigator_passive_entries(game, int(owner_id)):
+            if entry.op != "clue_reroll":
+                continue
+            best = max(best, int(getattr(entry, "dice_per_clue", 1) or 1))
+    return best
 
 
 def investigator_monster_caps(

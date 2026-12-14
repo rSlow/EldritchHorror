@@ -669,6 +669,9 @@ class CombatResume(BaseModel):
     loss: int = 0
     # Способность монстра запретила проверку ущерба (например, 3628)
     skip_damage: bool = False
+    # Сколько улик игрок готов потратить на перебросы в оставшихся проверках
+    # боя (переносится из объявления игрока в `clue_rerolls`).
+    clue_rerolls: int = 0
 
 
 class EffectLossResume(BaseModel):
@@ -726,6 +729,9 @@ class PendingIntent(BaseModel):
     # kind="action"
     action: str | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
+    # Сколько улик игрок готов потратить на перебросы кубиков в проверках
+    # намерения (бой/контакт; для действия — внутри payload).
+    clue_rerolls: int = 0
     # kind="fight"
     token_id: int | None = None
     # Сохранённый боевой pending (засада): переносится в намерение, чтобы

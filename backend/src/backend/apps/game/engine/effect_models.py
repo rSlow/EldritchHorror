@@ -955,6 +955,20 @@ class DoubleImproveStep(StepBase):
     op: Literal["double_improve"] = "double_improve"
 
 
+class ClueRerollStep(StepBase):
+    """Пассивка: улика перебрасывает больше кубиков (op=clue_reroll).
+
+    Триш Скарборо: «Если сыщик в вашей локации тратит улику, чтобы
+    перебросить кубик, вместо этого он может перебросить 2 кубика».
+    `dice_per_clue` — сколько кубиков перебрасывает одна улика. Читается
+    хуком `effect_hooks.investigator_clue_reroll_dice` (проверки
+    `effects._op_check`, бой, действия, контакты).
+    """
+
+    op: Literal["clue_reroll"] = "clue_reroll"
+    dice_per_clue: int = 2
+
+
 class RollDieStep(StepBase):
     """Бросок кубика с ветвлением (op=roll_die)."""
 
@@ -1132,6 +1146,7 @@ STEP_MODELS = (
     MonsterCheckCapStep,
     PreventDelayStep,
     DoubleImproveStep,
+    ClueRerollStep,
     RollDieStep,
     OptionalStep,
     GrantActionStep,

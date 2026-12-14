@@ -26,7 +26,6 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from apps.game.engine import combat, effect_models, log_models, traits
-from apps.game.engine.dice import roll_check
 from apps.game.models import Card, Game
 from apps.game.engine.state import (
     effective_skill,
@@ -114,6 +113,7 @@ OPS = (
     "monster_check_cap",
     "prevent_delay",
     "double_improve",
+    "clue_reroll",
     "roll_die",
     "optional",
     "grant_action",
@@ -159,6 +159,9 @@ class EffectContext(BaseModel):
     # Выбранные игроком pre-flight опции «можете» (id из engine/options.py):
     # например, `passive:<id>:bonus_dice`, `passive:<id>:clue_to_sanity`.
     use_options: list[str] = Field(default_factory=list)
+    # Сколько улик игрок готов потратить на перебросы кубиков в проверках
+    # (клиент объявляет максимум; лишние улики не тратятся — `dice.roll_check`).
+    clue_rerolls: int = 0
     choice: Choice | None = None
     rng: Any = None
     successes: int | None = None
@@ -315,12 +318,9 @@ def pay_clues(
         mark_passive_use(game, player_id, "clue_to_sanity")
     if spent_items:
         # Потраченные улики-жетоны уходят лицом вверх в сброс банка улик.
-        from apps.game.engine import tokens
+        from apps.game.engine import checks
 
-        for item in spent_items:
-            face = getattr(item, "location_id", "") or ""
-            if face:
-                tokens.return_clue_token_to_game(game, face)
+        checks.return_spent_clue_tokens(game, spent_items)
     return (clues, sanity)
 
 
@@ -851,6 +851,18 @@ def _op_double_improve(
 ):
     """Пассивка: улучшение навыка срабатывает дважды (читает improve_skill)."""
     return log_models.DoubleImproveLog(player_id=int(ctx.player_id or 0))
+
+
+def _op_clue_reroll(
+    game, step: effect_models.ClueRerollStep, ctx: EffectContext
+):
+    """Пассивка: улика перебрасывает `dice_per_clue` кубиков (Триш).
+
+    Читает хук проверок `effect_hooks.investigator_clue_reroll_dice`.
+    """
+    return log_models.ClueRerollLog(
+        player_id=int(ctx.player_id or 0),
+        dice_per_clue=max(1, int(step.dice_per_clue)))
 
 
 def _op_gain(game, step: effect_models.GainStep, ctx: EffectContext):
@@ -1536,31 +1548,30 @@ def _op_defeat(game, step, ctx):
 
 def _op_check(game, step: effect_models.CheckStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
-    inv = _inv(game, pid)
-    skill = step.skill
-    modifier = step.modifier
-    rerolls = step.rerolls
-    from apps.game.engine import effect_hooks
-    bonus = effect_hooks.investigator_check_bonus(
-        game, pid, skill, use_options=ctx.use_options)
-    check = roll_check(
-        effective_skill(inv, skill) + bonus,
-        modifier=modifier,
-        rerolls=rerolls,
-        skill=skill,
-        success_min=success_threshold(inv),
+    from apps.game.engine import checks
+
+    # Единая точка проверок: бонусы пассивок, перебросы уликами (в т.ч.
+    # пассивка Триш), списание улик. См. engine/checks.py.
+    outcome = checks.perform_check(
+        game, pid, step.skill,
+        modifier=step.modifier,
+        rerolls=step.rerolls,
+        clue_rerolls=ctx.clue_rerolls,
+        use_options=ctx.use_options,
         rng=ctx.rng,
     )
+    check = outcome.check
     # Сохраняем успехи в контексте: оборот карты (flip_self + apply_back)
     # может использовать их через check_by_successes(use_ctx_successes).
     ctx.successes = check.successes
     branch = step.then if check.passed else step.else_steps
     sub_log = apply_steps(game, branch, ctx)
     return log_models.CheckLog(
-        skill=skill,
+        skill=step.skill,
         dice_count=check.dice_count,
         successes=check.successes,
         passed=check.passed,
+        clues_spent=check.clues_spent,
         branch=sub_log,
     )
 
@@ -1569,26 +1580,26 @@ def _op_check_by_successes(
     game, step: effect_models.CheckBySuccessesStep, ctx: EffectContext
 ):
     pid = _target_player_id(step, ctx)
-    inv = _inv(game, pid)
     skill = step.skill
     modifier = step.modifier
+    clues_spent = 0
     # use_ctx_successes: взять успехи уже сделанной проверки (например,
     # проверки лица карты) вместо нового броска. Так работает «откат»
     # заклинаний: оборот разыгрывается по успехам проверки лица.
     if step.use_ctx_successes and ctx.successes is not None:
         successes = int(ctx.successes)
     else:
-        from apps.game.engine import effect_hooks
-        bonus = effect_hooks.investigator_check_bonus(
-            game, pid, skill, use_options=ctx.use_options)
-        check = roll_check(
-            effective_skill(inv, skill) + bonus,
+        from apps.game.engine import checks
+
+        outcome = checks.perform_check(
+            game, pid, skill,
             modifier=modifier,
-            skill=skill,
-            success_min=success_threshold(inv),
+            clue_rerolls=ctx.clue_rerolls,
+            use_options=ctx.use_options,
             rng=ctx.rng,
         )
-        successes = check.successes
+        successes = outcome.check.successes
+        clues_spent = outcome.check.clues_spent
     chosen_steps: list[effect_models.StepBase | dict[str, Any]] = []
     for branch in step.branches:
         lo = int(branch.min or 0)
@@ -1600,6 +1611,7 @@ def _op_check_by_successes(
     return log_models.CheckBySuccessesLog(
         skill=skill,
         successes=successes,
+        clues_spent=clues_spent,
         branch=sub_log,
     )
 
@@ -3021,6 +3033,7 @@ _HANDLERS = {
     "monster_check_cap": _op_monster_check_cap,
     "prevent_delay": _op_prevent_delay,
     "double_improve": _op_double_improve,
+    "clue_reroll": _op_clue_reroll,
     "roll_die": _op_roll_die,
     "optional": _op_optional,
     "grant_action": _op_grant_action,

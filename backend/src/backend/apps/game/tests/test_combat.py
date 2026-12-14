@@ -487,7 +487,7 @@ class MitigationChoiceTests(CombatTestBase):
         fail = dice.CheckResult(
             skill="Сила", dice_count=3, rolls=[1, 1, 1], successes=0)
         with mock.patch(
-                "apps.game.engine.combat.roll_check", return_value=fail):
+                "apps.game.engine.checks.roll_check", return_value=fail):
             services.fight(self.players[0].user, self.game, 7)
         pending = reactions.get_pending(self.game)
         self.assertEqual(pending.kind, "optional")

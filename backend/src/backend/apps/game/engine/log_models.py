@@ -146,6 +146,14 @@ class DoubleImproveLog(LogEntryBase):
     player_id: int
 
 
+class ClueRerollLog(LogEntryBase):
+    """op=clue_reroll: пассивка «улика — 2 кубика» (читают проверки)."""
+
+    op: Literal["clue_reroll"] = "clue_reroll"
+    player_id: int = 0
+    dice_per_clue: int = 2
+
+
 class PreventLossLog(LogEntryBase):
     """op=prevent_loss: защита от потери."""
 
@@ -271,13 +279,17 @@ class DefeatLog(LogEntryBase):
 
 
 class CheckLog(LogEntryBase):
-    """op=check: проверка навыка с ветвлением (`dice_count` — с бонусами)."""
+    """op=check: проверка навыка с ветвлением (`dice_count` — с бонусами).
+
+    `clues_spent` — сколько улик потрачено на перебросы кубиков.
+    """
 
     op: Literal["check"] = "check"
     skill: str
     dice_count: int = 0
     successes: int
     passed: bool
+    clues_spent: int = 0
     branch: list["EffectLogEntry"] = Field(default_factory=list)
 
 
@@ -287,6 +299,7 @@ class CheckBySuccessesLog(LogEntryBase):
     op: Literal["check_by_successes"] = "check_by_successes"
     skill: str
     successes: int
+    clues_spent: int = 0
     branch: list["EffectLogEntry"] = Field(default_factory=list)
 
 
@@ -698,6 +711,7 @@ LOG_MODELS = (
     MonsterCheckCapLog,
     PreventDelayLog,
     DoubleImproveLog,
+    ClueRerollLog,
     RollDieLog,
     OptionalLog,
     GrantActionLog,

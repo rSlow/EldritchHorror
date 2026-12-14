@@ -356,13 +356,15 @@ class InvestigatorAbilitiesTests(ActionsTestBase):
         })
         self.game.save(update_fields=["state"])
         captured = []
-        real = combat.roll_check
+        from apps.game.engine import checks
+
+        real = checks.roll_check
 
         def spy(skill_value, **kw):
             captured.append(skill_value)
             return real(skill_value, **kw)
 
-        with mock.patch("apps.game.engine.combat.roll_check",
+        with mock.patch("apps.game.engine.checks.roll_check",
                         side_effect=spy):
             combat.fight_monster(
                 self.game, self.players[0].id, 7, rng=self._rng(1))

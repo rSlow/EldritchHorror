@@ -10,10 +10,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from apps.game.engine.dice import CheckResult
 from apps.game.engine.log_models import EffectLogEntry
 
 
@@ -27,6 +28,43 @@ class ResultBase(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 from apps.game.engine.state_models import PendingChoice
+
+# Тип для аннотации `from_check` (cls → наследник CheckSummary).
+T = TypeVar("T", bound="CheckSummary")
+
+
+class CheckSummary(ResultBase):
+    """Итог проверки навыка (единая модель для действий, боя и т.п.).
+
+    Собирается из `dice.CheckResult` через `from_check`. `clues_spent` —
+    сколько улик реально потрачено на перебросы кубиков (единственное
+    место в результатах, где объявлено это поле; боевые результаты
+    наследуются от `CheckSummary`).
+    """
+
+    skill: str = ""
+    dice_count: int = 0
+    successes: int = 0
+    rolls: list[int] = Field(default_factory=list)
+    passed: bool | None = None
+    clues_spent: int = 0
+
+    @classmethod
+    def from_check(cls: type[T], check: CheckResult, **extra: Any) -> T:
+        """Собирает итог проверки из `dice.CheckResult`.
+
+        `extra` — дополнительные поля результата-наследника (например,
+        `sanity_lost` у проверки ужаса).
+        """
+        return cls(
+            skill=check.skill,
+            dice_count=check.dice_count,
+            successes=check.successes,
+            rolls=list(check.rolls),
+            passed=check.passed,
+            clues_spent=check.clues_spent,
+            **extra,
+        )
 
 
 class ReactionResolveResult(ResultBase):
@@ -76,13 +114,11 @@ class EncounterResult(ResultBase):
     effect_errors: list[str] = Field(default_factory=list)
 
 
-class CombatCheckResult(ResultBase):
+class CombatCheckResult(CheckSummary):
     """Результат проверки ущерба после реакции (ужас → ущерб)."""
 
-    skill: str
-    successes: int
-    health_lost: int
-    wounds_dealt: int
+    health_lost: int = 0
+    wounds_dealt: int = 0
 
 
 class CombatResumeResult(ResultBase):
@@ -246,21 +282,17 @@ class ResolveMythosResult(ResultBase):
     effect_errors: list[str] = Field(default_factory=list)
 
 
-class HorrorCheckResult(ResultBase):
-    """Результат проверки ужаса в бою."""
+class HorrorCheckResult(CheckSummary):
+    """Результат проверки ужаса в бою (итог проверки + потеря рассудка)."""
 
-    skill: str
-    successes: int
-    sanity_lost: int
+    sanity_lost: int = 0
 
 
-class DamageCheckResult(ResultBase):
-    """Результат проверки ущерба в бою."""
+class DamageCheckResult(CheckSummary):
+    """Результат проверки ущерба в бою (итог проверки + потеря/раны)."""
 
-    skill: str
-    successes: int
-    health_lost: int
-    wounds_dealt: int
+    health_lost: int = 0
+    wounds_dealt: int = 0
 
 
 class FightResult(ResultBase):
