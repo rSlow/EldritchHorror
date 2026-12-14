@@ -536,6 +536,28 @@
         "target": "self",
         "transport": "ship"
       }
+    ],
+    "extra": [
+      {
+        "trigger": "on_play",
+        "steps": [
+          {
+            "op": "choose_player",
+            "exclude_self": false,
+            "location_type": "city",
+            "prompt": "Кто приобретает активы (+2 Общение)?",
+            "steps": [
+              {
+                "op": "grant_action",
+                "target": "$choice.player_id",
+                "action": "acquire",
+                "skill": "Общение",
+                "modifier": 2
+              }
+            ]
+          }
+        ]
+      }
     ]
   },
   "35": {

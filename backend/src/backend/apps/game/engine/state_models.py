@@ -471,6 +471,23 @@ class ClueOnBoard(BaseModel):
     location_id: str
 
 
+class GrantedAction(BaseModel):
+    """Выданное дополнительное действие (кредит в `TurnState.granted_actions`).
+
+    `count` — сколько действий осталось; `action` — ограничение на вид
+    действия (None — любое; например, «acquire»); `skill`/`modifier` —
+    временный модификатор навыка на время этого действия (Дженни Барнс:
+    +2 Общение при приобретении активов).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    count: int = 1
+    action: str | None = None
+    skill: str | None = None
+    modifier: int | None = None
+
+
 class TurnState(BaseModel):
     """Прогресс фаз/ходов (Game.state["turn"])."""
 
@@ -480,9 +497,10 @@ class TurnState(BaseModel):
     active_player_id: int | None = None
     actions_done: list[str] = Field(default_factory=list)
     passed: list[int] = Field(default_factory=list)
-    # Выданные дополнительные действия (player_id -> сколько осталось):
-    # Чарли Кейн / эффекты «немедленно совершить 1 дополнительное действие».
-    granted_actions: dict[int, int] = Field(default_factory=dict)
+    # Выданные дополнительные действия (player_id -> список GrantedAction):
+    # Чарли Кейн / Дженни Барнс / эффекты «немедленно совершить действие».
+    granted_actions: dict[int, list[GrantedAction]] = Field(
+        default_factory=dict)
 
 
 class Deck(BaseModel):

@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 
 from apps.game.engine import actions, effects, phases, reactions
-from apps.game.engine.actions import TradeItem
+from apps.game.engine.actions import AcquirePayload, TradeItem
 from apps.game.models import Card, Player
 from apps.game.tests.test_actions import ActionsTestBase
 from apps.users.models import User
@@ -143,7 +143,9 @@ class InvestigatorAbilitiesTests(ActionsTestBase):
         # Активный всё ещё Чарли, но цель может действовать вне очереди
         turn = phases.get_turn_state(self.game)
         self.assertEqual(turn.active_player_id, self.players[0].id)
-        self.assertEqual(turn.granted_actions.get(target_id), 1)
+        entries = turn.granted_actions.get(target_id) or []
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].action, None)
         phases.register_action(self.game, target_id, "rest")
         turn = phases.get_turn_state(self.game)
         self.assertNotIn(target_id, turn.granted_actions)
@@ -164,7 +166,8 @@ class InvestigatorAbilitiesTests(ActionsTestBase):
         self.assertTrue(res.applied)
         self.assertIsNone(reactions.get_pending(self.game))
         turn = phases.get_turn_state(self.game)
-        self.assertEqual(turn.granted_actions.get(self.players[1].id), 1)
+        entries = turn.granted_actions.get(self.players[1].id) or []
+        self.assertEqual(len(entries), 1)
 
     def test_charlie_action_once_per_round(self):
         self._sheet(0, {
@@ -219,4 +222,72 @@ class InvestigatorAbilitiesTests(ActionsTestBase):
                 to_player_id=self.players[1].id,
                 items=[TradeItem(type="asset", value=item.id)],
             )
+
+
+    # --- Дженни Барнс: acquire с +2 Общение на выданное действие ---
+
+    def _jenny_sheet(self):
+        return self._sheet(0, {
+            "trigger": "on_start", "steps": [],
+            "extra": [{"trigger": "on_play", "steps": [
+                {"op": "choose_player", "exclude_self": False,
+                 "location_type": "city", "steps": [
+                     {"op": "grant_action", "target": "$choice.player_id",
+                      "action": "acquire", "skill": "Общение",
+                      "modifier": 2},
+                 ]},
+            ]}],
+        })
+
+    def test_jenny_grants_acquire_with_bonus(self):
+        self._jenny_sheet()
+        res = actions.do_special(self.game, self.players[0].id)
+        self.assertTrue(res.applied)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "player")
+        self.assertEqual(
+            sorted(int(x) for x in pending.options),
+            sorted([self.players[0].id, self.players[1].id]))
+        target = self.players[1].id
+        reactions.resolve(
+            self.game, self.players[0].id, pending.id, apply=True,
+            choice={"player_id": target})
+        turn = phases.get_turn_state(self.game)
+        entries = turn.granted_actions.get(target) or []
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].action, "acquire")
+        self.assertEqual(entries[0].skill, "Общение")
+        self.assertEqual(entries[0].modifier, 2)
+        # Другое действие кредит не тратит (ограничение acquire)
+        with self.assertRaises(phases.PhaseError):
+            actions.perform_action(
+                self.game, target, "rest", actions.RestPayload())
+        out = actions.perform_action(
+            self.game, target, "acquire", AcquirePayload(),
+            rng=self._rng(1))
+        # Общение 3 + 2 = 5 кубиков; модификатор откатился после действия
+        self.assertEqual(len(out.check.rolls), 5)
+        self.assertEqual(self.inv(1)["skill_modifiers"]["Общение"], 0)
+        self.assertIsNone(
+            phases.get_turn_state(self.game).granted_actions.get(target))
+
+    def test_jenny_city_filter_and_self_grant(self):
+        self._jenny_sheet()
+        self.inv(1)["location_id"] = "amazon"  # глушь — не город
+        self.game.save(update_fields=["state"])
+        res = actions.do_special(self.game, self.players[0].id)
+        self.assertTrue(res.applied)
+        # В городе только сама Дженни — единственный вариант, без вопроса
+        self.assertIsNone(reactions.get_pending(self.game))
+        entries = (
+            phases.get_turn_state(self.game)
+            .granted_actions.get(self.players[0].id) or []
+        )
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].action, "acquire")
+        out = actions.perform_action(
+            self.game, self.players[0].id, "acquire", AcquirePayload(),
+            rng=self._rng(1))
+        self.assertEqual(len(out.check.rolls), 5)
+        self.assertEqual(self.inv(0)["skill_modifiers"]["Общение"], 0)
 

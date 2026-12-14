@@ -585,8 +585,8 @@ class EffectContext(BaseModel):
 | `roll_die`        | `branches`                                  | Простой бросок d6 (НЕ проверка): ветвление по результату (`min`/`max`; границы могут быть `"half_investigators"` / `"investigators"`) |
 | `optional`        | `cost?`, `steps`, `else?`, `prompt?`        | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional); цена — улики/собранность/предмет (`item_type`+`subtype`); `else` — «В противном случае» |
 | `choose_location` | `from?`, `adjacent?`, `locations?`, `player_id?`, `steps`, `prompt?` | Выбор локации игроком: `pending_choice` (kind=location), шаги с `$choice.location` |
-| `choose_player`   | `player_id?`, `exclude_self?`, `steps`, `prompt?` | Выбор сыщика игроком: `pending_choice` (kind=player), шаги с `$choice.player_id`; один вариант — сразу |
-| `grant_action`    | `target`, `modifier?`                       | Выдать сыщику доп. действие (вне очереди, `turn.granted_actions`); `target` — id или `$choice.player_id` |
+| `choose_player`   | `player_id?`, `exclude_self?`, `location_type?`, `steps`, `prompt?` | Выбор сыщика игроком: `pending_choice` (kind=player), шаги с `$choice.player_id`; один вариант — сразу; `location_type` (city/wild/sea) фильтрует варианты |
+| `grant_action`    | `target`, `action?`, `skill?`, `modifier?`  | Выдать сыщику доп. действие (вне очереди, `turn.granted_actions`); `action` ограничивает вид действия; `skill`+`modifier` — временный модификатор навыка на это действие |
 | `modify_cost`     | `amount?`, `min?`                           | Пассивка: изменить цену карт резерва (читает `do_acquire`; Боб: −1, min 1) |
 | `acquire_gift`    | —                                           | Пассивка: разрешить дарить купленные активы (Чарли; `AcquirePayload.recipients`) |
 | `trade_anywhere`  | —                                           | Свойство: обмен в любой локации (читает `do_trade`; Боб) |

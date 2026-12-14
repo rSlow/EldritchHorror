@@ -1181,9 +1181,42 @@ def perform_action(
             f"Payload для действия «{action}» должен быть {expected.__name__}"
         )
 
-    # Сначала регистрируем (проверка хода/повторов/лимита)
+    # Кредит доп. действия (Чарли/Дженни): смотрим до расхода, чтобы
+    # применить временный модификатор навыка на это действие.
+    grant = phases.peek_granted_action(game, player_id, action)
+
+    # Сначала регистрируем (проверка хода/повторов/лимита/кредита)
     phases.register_action(game, player_id, action)
 
+    temp_skill = grant.skill if grant and grant.modifier and grant.skill else None
+    temp_mod = int(grant.modifier) if temp_skill else 0
+    if temp_skill:
+        from apps.game.engine.state import get_investigator, save_investigator
+        inv = get_investigator(game, player_id)
+        if inv is not None:
+            inv.skill_modifiers[temp_skill] = (
+                int(inv.skill_modifiers.get(temp_skill, 0)) + temp_mod)
+            save_investigator(game, player_id, inv)
+    try:
+        return _dispatch_action(game, player_id, action, payload, rng)
+    finally:
+        if temp_skill:
+            from apps.game.engine.state import get_investigator, save_investigator
+            inv = get_investigator(game, player_id)
+            if inv is not None:
+                inv.skill_modifiers[temp_skill] = (
+                    int(inv.skill_modifiers.get(temp_skill, 0)) - temp_mod)
+                save_investigator(game, player_id, inv)
+
+
+def _dispatch_action(
+    game: Game,
+    player_id: int,
+    action: str,
+    payload: ActionPayload,
+    rng=None,
+) -> dict[str, Any]:
+    """Диспетчер payload действия → соответствующая do_*-функция."""
     if isinstance(payload, RestPayload):
         return do_rest(
             game, player_id,

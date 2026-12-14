@@ -476,6 +476,8 @@ class GrantActionLog(LogEntryBase):
     player_id: int | None = None
     target: str | int = "other"
     target_player_id: int | None = None
+    action: str | None = None
+    skill: str | None = None
     modifier: int | None = None
     deferred: bool = False
 

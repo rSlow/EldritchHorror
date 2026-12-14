@@ -783,7 +783,8 @@ class OptionalStep(TargetedStep):
 class ChoosePlayerStep(StepBase):
     """Выбор сыщика игроком (op=choose_player).
 
-    Варианты — сыщики партии (кроме выбирающего, если `exclude_self`).
+    Варианты — сыщики партии (кроме выбирающего, если `exclude_self`;
+    можно фильтровать по типу локации `location_type`: city/wild/sea).
     Отложенные `steps` применяются с `$choice.player_id`. Если вариант
     один — шаги применяются сразу без вопроса.
     """
@@ -791,6 +792,7 @@ class ChoosePlayerStep(StepBase):
     op: Literal["choose_player"] = "choose_player"
     player_id: Ref | None = None
     exclude_self: bool = True
+    location_type: Literal["city", "wild", "sea"] | None = None
     steps: list["Step"] = Field(default_factory=list)
     prompt: str = ""
 
@@ -827,11 +829,17 @@ class GrantActionStep(StepBase):
 
     `target` — сыщик (id или `$choice.player_id`); он может немедленно
     совершить 1 дополнительное действие (вне очереди, через
-    `phases.register_action`).
+    `phases.register_action`). `action` — ограничение вида действия
+    (например, «acquire»); `skill` + `modifier` — временный модификатор
+    навыка на время этого действия (Дженни: +2 Общение при приобретении).
     """
 
     op: Literal["grant_action"] = "grant_action"
     target: str | int = "other"
+    action: Literal[
+        "rest", "acquire", "trade", "travel", "special", "local",
+    ] | None = None
+    skill: Skill | None = None
     modifier: int | None = None
 
 

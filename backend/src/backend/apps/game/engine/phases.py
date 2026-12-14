@@ -130,17 +130,24 @@ def init_turn(game: Game) -> TurnState:
 
 
 def grant_action(
-    game: Game, player_id: int, *, count: int = 1, modifier: int | None = None
+    game: Game,
+    player_id: int,
+    *,
+    count: int = 1,
+    action: str | None = None,
+    skill: str | None = None,
+    modifier: int | None = None,
 ) -> TurnState:
     """Выдать сыщику дополнительное действие (немедленно, вне очереди).
 
-    Например, действие Чарли Кейна. Кредит хранится в
-    `turn.granted_actions[player_id]`; `register_action` разрешает такому
-    сыщику выполнить действие, даже когда он не активный. `modifier`
-    (временный модификатор навыков) пока не применяется — хранится на
-    будущее (см. backlog).
+    Например, действие Чарли Кейна или Дженни Барнс. Кредит хранится в
+    `turn.granted_actions[player_id]` (список `GrantedAction`);
+    `register_action` разрешает такое действие (в т.ч. не активному
+    сыщику). `action` — ограничение вида действия; `skill`/`modifier` —
+    временный модификатор навыка на время этого действия.
     """
     from apps.game.engine.state import load_game_state
+    from apps.game.engine.state_models import GrantedAction
 
     if int(player_id) not in load_game_state(game).investigators:
         raise PhaseError("Сыщик не найден в партии")
@@ -148,10 +155,41 @@ def grant_action(
     if turn.phase != PHASE_ACTION:
         raise PhaseError("Дополнительное действие доступно только в фазе действий")
     pid = int(player_id)
-    turn.granted_actions[pid] = (
-        int(turn.granted_actions.get(pid, 0)) + max(1, int(count)))
+    entry = GrantedAction(
+        count=max(1, int(count)), action=action, skill=skill,
+        modifier=modifier)
+    turn.granted_actions.setdefault(pid, []).append(entry)
     _save_turn_state(game, turn)
     return turn
+
+
+def peek_granted_action(
+    game: Game, player_id: int, action: str
+) -> "GrantedAction | None":
+    """Первый подходящий кредит доп. действия (без расхода)."""
+    turn = get_turn_state(game)
+    for entry in turn.granted_actions.get(int(player_id), []):
+        if entry.action is None or entry.action == action:
+            return entry
+    return None
+
+
+def _consume_granted(turn: TurnState, player_id: int, action: str) -> bool:
+    """Расходует подходящий кредит доп. действия. True — был и потрачен."""
+    entries = turn.granted_actions.get(int(player_id))
+    if not entries:
+        return False
+    for i, entry in enumerate(entries):
+        if entry.action is not None and entry.action != action:
+            continue
+        if entry.count > 1:
+            entry.count -= 1
+        else:
+            entries.pop(i)
+        if not entries:
+            turn.granted_actions.pop(int(player_id), None)
+        return True
+    return False
 
 
 def register_action(game: Game, player_id: int, action: str) -> TurnState:
@@ -161,9 +199,10 @@ def register_action(game: Game, player_id: int, action: str) -> TurnState:
     - ход только активного игрока;
     - одно и то же действие нельзя дважды за раунд;
     - не больше двух действий за ход;
-    - выданное дополнительное действие (`granted_actions`, Чарли Кейн)
-      позволяет сыщику выполнить действие вне очереди, не меняя
-      активного игрока.
+    - выданное дополнительное действие (`granted_actions`, Чарли Кейн /
+      Дженни Барнс) позволяет сыщику выполнить действие вне очереди (или
+      сверх лимита), не меняя активного игрока. Сначала расходуется
+      подходящий кредит (с учётом ограничения `action`).
 
     Возвращает обновлённый turn. НЕ переключает ход — это делает
     advance_turn (после 2 действий или явного «пас»).
@@ -171,17 +210,11 @@ def register_action(game: Game, player_id: int, action: str) -> TurnState:
     turn = get_turn_state(game)
     if turn.phase != PHASE_ACTION:
         raise PhaseError("Сейчас не фаза действий")
-    if turn.active_player_id != player_id:
-        granted = int(turn.granted_actions.get(player_id, 0))
-        if granted <= 0:
-            raise PhaseError("Сейчас не ваш ход")
-        # Дополнительное действие вне очереди: расходуем кредит.
-        if granted == 1:
-            turn.granted_actions.pop(player_id, None)
-        else:
-            turn.granted_actions[player_id] = granted - 1
+    if _consume_granted(turn, player_id, action):
         _save_turn_state(game, turn)
         return turn
+    if turn.active_player_id != player_id:
+        raise PhaseError("Сейчас не ваш ход")
 
     if action in turn.actions_done:
         raise PhaseError("Это действие уже выполнено в этом раунде")

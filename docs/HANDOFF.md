@@ -23,8 +23,14 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **557 тест OK**, `manage.py check` чистый.
+- **559 тест OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «grant_action: временный модификатор навыка и Дженни Барнс» —
+    `GrantActionStep.action/skill/modifier`, `GrantedAction` (список
+    кредитов), `peek_granted_action`, расход кредита в `register_action`
+    (в т.ч. активному сверх лимита), временный модификатор в
+    `perform_action` с откатом, `choose_player.location_type`,
+    разметка Дженни (34: acquire +2 Общение);
   - «Пассивки: хук passive и Чарли/Боб» — `apply_investigator_passive`,
     `modify_cost`, `acquire_gift`, `trade_anywhere`, реальный
     `grant_action` (`turn.granted_actions`, действие вне очереди),
@@ -597,7 +603,7 @@
 монстров (`on_horror_*`/`on_damage_*`/`on_*_lost`, `skip_damage`);
 `engine/traits.py` (таксономия), предметные колоды/резерв и публичный
 `/state`; `nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
-DSL; **557 тест OK**.
+DSL; **559 тест OK**.
 
 Сделано 14.12.2026 (продолжение): **3613 «выбор игрока»** — `optional`
 монстра приостанавливает бой (`pending.resume` = `CombatResume`), при
@@ -662,6 +668,17 @@ DSL; **557 тест OK**.
 (`pending kind="player"`), `do_special(card_id=None)` — особое действие с
 листа (`on_play`). Разметка Чарли/Боба — `data/investigator_abilities.json`
 (генератор подмешивает в `extra`). Остальные 57 сыщиков — backlog.
+
+Сделано следом-6: **временный модификатор выданного действия и Дженни** —
+`grant_action` получил `action` (ограничение вида действия), `skill` и
+`modifier`; `TurnState.granted_actions` — `dict[int, list[GrantedAction]]`
+(count/action/skill/modifier); `phases.peek_granted_action` +
+`register_action` расходуют подходящий кредит (в т.ч. активному сыщику
+сверх лимита); `perform_action` добавляет временный модификатор навыка на
+время действия и откатывает его в `finally`; `choose_player.location_type`
+фильтрует варианты по типу локации. Размечено действие Дженни Барнс (34):
+выбор сыщика в городе → `grant_action(action="acquire", skill="Общение",
+modifier=2)`.
 
 Что дальше (по убыванию приоритета):
 1. **Колоды, фаза 4** (см. backlog): UI/API — корзина `uniques`, выбор
@@ -991,9 +1008,9 @@ TurnState` (`state` остаётся JSON-границей).
 - `test_starting_items` (12): `on_start` (билеты/ресурсы/`improve_skill`/
   выбор навыка), стартовые локации, разметка 59 сыщиков,
   `apply_start_effects`.
-- `test_investigator_abilities` (10): пассивки и действия Чарли/Боба
-  (скидка в резерве, подарки/`on_acquire` у получателя, выбор сыщика и
-  доп. действие вне очереди, обмен в любой локации).
+- `test_investigator_abilities` (12): пассивки и действия Чарли/Боба,
+  Дженни (acquire +2 Общение, фильтр города, временный модификатор с
+  откатом).
 - `test_actions`: `AcquireTests` (+1: тег «Долга» при ссуде и сброс по
   категории «Соглашение»).
 - `test_combat`: `AmbushCombatTests` (2) + сохранение reaction-pending
@@ -1005,7 +1022,7 @@ TurnState` (`state` остаётся JSON-границей).
 - `test_reactions`: `LocationChoiceTests` (4) + очередь (3: sequential
   optional/не-голова, две реакции на потери, `adopt_combat_pending`).
 - `test_mythos`: `ReckoningMarkupTests` (20), `OnSpawnMarkupTests` (2).
-- Итого **557 тест OK**.
+- Итого **559 тест OK**.
 
 ## ВАЖНО (окружение)
 

@@ -1698,6 +1698,16 @@ def _op_choose_player(
     options = sorted(int(pid) for pid in state.investigators)
     if step.exclude_self:
         options = [pid for pid in options if pid != chooser]
+    if step.location_type:
+        world = state.world
+        filtered = []
+        for pid in options:
+            inv = state.investigators.get(pid)
+            loc = inv.location_id if inv is not None else ""
+            place = world.get(loc)
+            if place is not None and place.type == step.location_type:
+                filtered.append(pid)
+        options = filtered
     if not options:
         return log_models.ChoosePlayerLog(skipped="нет вариантов")
 
@@ -2069,13 +2079,15 @@ def _op_grant_action(game, step: effect_models.GrantActionStep, ctx: EffectConte
     if target_id is None:
         return log_models.GrantActionLog(
             player_id=ctx.player_id, target=step.target,
+            action=step.action, skill=step.skill,
             modifier=step.modifier, deferred=True)
     phases.grant_action(
-        game, int(target_id), count=1, modifier=step.modifier)
+        game, int(target_id), count=1, action=step.action,
+        skill=step.skill, modifier=step.modifier)
     return log_models.GrantActionLog(
         player_id=ctx.player_id, target=step.target,
-        target_player_id=int(target_id), modifier=step.modifier,
-        deferred=False)
+        target_player_id=int(target_id), action=step.action,
+        skill=step.skill, modifier=step.modifier, deferred=False)
 
 
 def _op_log(game, step: effect_models.LogStep, ctx: EffectContext):
