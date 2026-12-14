@@ -317,5 +317,7 @@ backend/data/*
 !backend/data/mythos_symbols.json
 # Проверки монстров (ужас/ущерб) — тоже исходник
 !backend/data/monster_checks.json
+# Жетоны врат и улик (компоненты: локации/знаки/дополнения) — исходник
+!backend/data/tokens.json
 backend/media/
 backend/staticfiles/

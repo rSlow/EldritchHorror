@@ -213,9 +213,14 @@ class SurgeResult(ResultBase):
 
 
 class CluesResult(ResultBase):
-    """Результат выкладывания улик (`mythos.place_clues`)."""
+    """Результат выкладывания улик (`mythos.place_clues`).
+
+    `pending_ids` — id `pending kind="location"` для ведущего, если
+    жетонов улик не осталось и локацию выбирает ведущий.
+    """
 
     placed: list[str] = Field(default_factory=list)
+    pending_ids: list[str] = Field(default_factory=list)
 
 
 class MythosCardInfo(ResultBase):

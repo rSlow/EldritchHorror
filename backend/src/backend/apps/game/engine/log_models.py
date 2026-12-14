@@ -14,7 +14,7 @@ from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from apps.game.engine.state_models import CardItem
+from apps.game.engine.state_models import CardItem, GateToken
 
 
 class LogEntryBase(BaseModel):
@@ -480,6 +480,21 @@ class ExchangeHealthSanityLog(LogEntryBase):
     defeated: bool = False
 
 
+class ChooseGateTokenLog(LogEntryBase):
+    """op=choose_gate_token: просмотр/выбор верхнего жетона врат (Акачи).
+
+    `tokens` — верхние жетоны (что игрок увидел); `pending=True` — задан
+    вопрос (`choice={"gate_token": N}`); `skipped` — почему пропущено.
+    """
+
+    op: Literal["choose_gate_token"] = "choose_gate_token"
+    tokens: list[GateToken] = Field(default_factory=list)
+    pending: bool = False
+    pending_id: str | None = None
+    skipped: str | None = None
+    log: list["EffectLogEntry"] = Field(default_factory=list)
+
+
 class ModifyDoomLog(LogEntryBase):
     """op=modify_doom: изменение безысходности."""
 
@@ -489,11 +504,16 @@ class ModifyDoomLog(LogEntryBase):
 
 
 class PlaceClueLog(LogEntryBase):
-    """op=place_clue: выставление улик."""
+    """op=place_clue: выставление улик.
+
+    `pending_ids` — id `pending kind="location"` ведущему, если жетонов
+    улик не осталось и локацию выбирает ведущий.
+    """
 
     op: Literal["place_clue"] = "place_clue"
     location: str = ""
     count: int = 1
+    pending_ids: list[str] = Field(default_factory=list)
 
 
 class DiscardClueLog(LogEntryBase):
@@ -656,6 +676,7 @@ LOG_MODELS = (
     AmbushLog,
     ChooseLocationLog,
     ChooseMonsterLog,
+    ChooseGateTokenLog,
     ChoosePlayerLog,
     ModifyCostLog,
     AcquireGiftLog,
@@ -695,6 +716,7 @@ for _model in (
     RollDieLog,
     ChooseLocationLog,
     ChooseMonsterLog,
+    ChooseGateTokenLog,
     ChoosePlayerLog,
     OptionalLog,
     CloseGateLog,

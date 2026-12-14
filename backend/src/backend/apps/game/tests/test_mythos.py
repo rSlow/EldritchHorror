@@ -218,10 +218,11 @@ class GateTests(MythosTestBase):
         self.assertEqual(res.symbol, mythos.omen_symbol(self.game))
 
     def test_gates_exhausted_raises_doom(self):
-        self.state()["gates_exhausted"] = True
+        self.state()["gate_deck"] = {"cards": [], "discard": []}
         self.game.save(update_fields=["state"])
-        res = mythos.open_gate(self.game, "arkham")
+        res = mythos.open_gate(self.game)
         self.assertIsNone(res.monster_token_id)
+        self.assertEqual(res.location_id, "")
         self.assertEqual(res.doom, 16)
         self.assertEqual(len(self.state()["gates"]), 0)
 

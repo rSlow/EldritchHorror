@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import random
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -40,6 +41,7 @@ from apps.game.engine.state_models import (
     GameState,
     InvestigatorState,
     Monster,
+    PendingOption,
     TicketItem,
     make_card_item,
 )
@@ -89,6 +91,7 @@ OPS = (
     "ambush",
     "choose_location",
     "choose_monster",
+    "choose_gate_token",
     "choose_player",
     "modify_cost",
     "acquire_gift",
@@ -302,6 +305,7 @@ def pay_clues(
     if plan is None:
         raise EffectError("Недостаточно улик")
     clues, sanity = plan
+    spent_items = list(inv.inventory.clues[:clues]) if clues else []
     if clues:
         inv.inventory.spend_clues(clues)
     if sanity:
@@ -309,6 +313,14 @@ def pay_clues(
         if inv.sanity <= 0:
             inv.defeated = True
         mark_passive_use(game, player_id, "clue_to_sanity")
+    if spent_items:
+        # Потраченные улики-жетоны уходят лицом вверх в сброс банка улик.
+        from apps.game.engine import tokens
+
+        for item in spent_items:
+            face = getattr(item, "location_id", "") or ""
+            if face:
+                tokens.return_clue_token_to_game(game, face)
     return (clues, sanity)
 
 
@@ -846,7 +858,19 @@ def _op_gain(game, step: effect_models.GainStep, ctx: EffectContext):
     inv = _inv(game, pid)
     gained = {}
     if step.clues is not None:
-        inv.inventory.add_clues(step.clues)
+        state = _state(game)
+        if state.clue_deck is not None:
+            from apps.game.engine import tokens
+
+            faces: list[str] = []
+            for _ in range(max(0, int(step.clues))):
+                token = tokens.draw_clue_token(state, rng=ctx.rng)
+                faces.append(token.location_id if token is not None else "")
+            _save_state(game, state)
+            for face in faces:
+                inv.inventory.add_clues(1, location=face)
+        else:
+            inv.inventory.add_clues(step.clues)
         gained["clues"] = step.clues
     if step.focus is not None:
         inv.inventory.add_focus(step.focus)
@@ -1937,10 +1961,9 @@ def _op_open_gate(
 
     explicit = _resolve(step.location, ctx)
     if step.random_location and not explicit:
-        res = mythos._open_random_gate(game, rng=ctx.rng)
-        if res is None:
-            return log_models.OpenGateLog(
-                location_id="", doom=_state(game).doom)
+        # Врата открываются по стопке жетонов врат (локация/знак с жетона).
+        res = mythos.open_gate(
+            game, None, symbol=step.symbol, rng=ctx.rng)
         return log_models.OpenGateLog(**res.model_dump())
     location = resolve_location_id(
         _state(game).world, explicit or ctx.location
@@ -1966,13 +1989,22 @@ def _op_close_gate(game, step: effect_models.CloseGateStep, ctx: EffectContext):
         state.world, _resolve(step.location, ctx) or ctx.location)
     gates = list(state.gates)
     removed = False
+    closed_gate = None
     for i, gate in enumerate(gates):
         if gate.location_id == location:
-            gates.pop(i)
+            closed_gate = gates.pop(i)
             removed = True
             break
     if removed:
         state.gates = gates
+        if closed_gate is not None and closed_gate.token_location_id:
+            from apps.game.engine import tokens
+
+            tokens.return_gate_token(
+                state,
+                location_id=closed_gate.token_location_id,
+                symbol=closed_gate.symbol,
+            )
         _save_state(game, state)
     bonus_log: list = []
     # Пассивка Акачи: закрыв врата в ходе контакта в Ином мире, можно
@@ -2002,6 +2034,56 @@ def _op_close_gate(game, step: effect_models.CloseGateStep, ctx: EffectContext):
                 bonus_log.append(_op_optional(game, optional_step, ctx))
     return log_models.CloseGateLog(
         location=location, removed=removed, log=bonus_log)
+
+
+def _op_choose_gate_token(
+    game, step: effect_models.ChooseGateTokenStep, ctx: EffectContext
+):
+    """Посмотреть верхние жетоны врат и выбрать один наверх (Акачи).
+
+    Показывает `count` верхних жетонов стопки; если в стопке не хватает —
+    сброс перемешивается и кладётся под низ стопки. Игрок выбирает один
+    (`pending kind="gate_token"`): выбранный возвращается на верх стопки,
+    остальные просмотренные — под низ. Если жетонов меньше двух — выбора
+    нет (`skipped`), стопка не меняется.
+    """
+    from apps.game.engine import reactions, tokens
+
+    state = _state(game)
+    if state.gate_deck is None:
+        return log_models.ChooseGateTokenLog(
+            skipped="стопка жетонов врат не смоделирована")
+    count = max(1, int(step.count or 1))
+    tokens.ensure_gate_tokens(state, count, ctx.rng or random.Random())
+    top = state.gate_deck.peek_top(count)
+    _save_state(game, state)
+    if len(top) < 2:
+        return log_models.ChooseGateTokenLog(
+            tokens=list(top),
+            skipped="в стопке меньше 2 жетонов врат")
+    pid = _target_player_id(step, ctx)
+    choices: list[PendingOption] = []
+    for index, token in enumerate(top):
+        place = state.world.get(token.location_id)
+        place_name = place.name if place is not None else token.location_id
+        choices.append(PendingOption(
+            id=str(index),
+            owner_id=pid,
+            kind="gate_token",
+            label=f"{place_name} ({token.symbol})",
+            data={
+                "location_id": token.location_id,
+                "symbol": token.symbol,
+                "index": index,
+            },
+        ))
+    bound_steps = [bind_ctx(s.model_dump(), ctx) for s in step.steps]
+    pending = reactions.build_gate_token_pending(
+        game, player_id=pid, choices=choices, steps=bound_steps,
+        prompt=step.prompt, location=ctx.location or None,
+    )
+    return log_models.ChooseGateTokenLog(
+        tokens=list(top), pending=True, pending_id=pending.id)
 
 
 def _op_skip_damage(game, step: effect_models.SkipDamageStep, ctx: EffectContext):
@@ -2485,26 +2567,57 @@ def _op_modify_doom(game, step: effect_models.ModifyDoomStep, ctx: EffectContext
 
 
 def _op_place_clue(game, step: effect_models.PlaceClueStep, ctx: EffectContext):
-    """Выкладывает улику(и) в локации.
+    """Выкладывает улику(и) на поле из банка жетонов улик.
 
-    По справочнику при выкладывании в конкретную локацию лицо жетона
-    игнорируется, поэтому в локации может оказаться несколько улик
-    (ограничение «одна на локацию» действует только для жетонов банка —
-    их лицо определяет локацию, и `mythos.place_clues` такие не дублирует).
+    При выкладывании в конкретную локацию лицо жетона игнорируется (но
+    запоминается в `ClueOnBoard.token_location_id` для возврата в сброс),
+    поэтому в локации может оказаться несколько улик. Без локации —
+    локация берётся с лица жетона из банка; если жетонов нет ни в банке,
+    ни в сбросе — локацию выбирает ведущий (`pending kind="location"`).
+    `from_bank: false` — не тянуть жетон (шаги после выбора ведущего).
     """
-    location = resolve_location_id(
-        _state(game).world, _resolve(step.location, ctx) or ctx.location
-    )
-    count = step.count or 1
     state = _state(game)
-    clues = list(state.clues_on_board)
-    if location:
-        for _ in range(count):
-            clues.append(ClueOnBoard(location_id=location))
-    state.clues_on_board = clues
-    _save_state(game, state)
+    explicit = resolve_location_id(
+        state.world, _resolve(step.location, ctx))
+    count = step.count or 1
+    placed = 0
+    pending_ids: list[str] = []
+    for _ in range(max(0, int(count))):
+        from apps.game.engine import mythos, tokens
+
+        current = _state(game)
+        token = None
+        if step.from_bank and current.clue_deck is not None:
+            token = tokens.draw_clue_token(current, rng=ctx.rng)
+        location = explicit or (
+            token.location_id if token is not None else None)
+        if location is None:
+            if current.clue_deck is not None:
+                pending = mythos.lead_location_pending(
+                    game,
+                    prompt=(
+                        "Жетонов улик не осталось: "
+                        "выберите локацию для улики"),
+                    steps=[{
+                        "op": "place_clue",
+                        "location": "$choice.location",
+                        "from_bank": False,
+                    }],
+                )
+                if pending is not None:
+                    pending_ids.append(pending.id)
+            continue
+        clues = list(current.clues_on_board)
+        clues.append(ClueOnBoard(
+            location_id=location,
+            token_location_id=(
+                token.location_id if token is not None else ""),
+        ))
+        current.clues_on_board = clues
+        _save_state(game, current)
+        placed += 1
     return log_models.PlaceClueLog(
-        location=location, count=count if location else 0)
+        location=explicit, count=placed, pending_ids=pending_ids)
 
 
 def _op_take_clue(game, step: effect_models.TakeClueStep, ctx: EffectContext):
@@ -2520,16 +2633,19 @@ def _op_take_clue(game, step: effect_models.TakeClueStep, ctx: EffectContext):
         state.world, _resolve(step.location, ctx) or ctx.location)
     clues = list(state.clues_on_board)
     taken = False
+    taken_face = location
     for i, c in enumerate(clues):
         if c.location_id == location:
-            clues.pop(i)
+            removed = clues.pop(i)
             taken = True
+            taken_face = (
+                getattr(removed, "token_location_id", "") or location)
             break
     if taken:
         state.clues_on_board = clues
         _save_state(game, state)
         inv = _inv(game, pid)
-        inv.inventory.add_clues(1, location=location)
+        inv.inventory.add_clues(1, location=taken_face)
         _save_inv(game, pid, inv)
     return log_models.TakeClueLog(
         player_id=pid, location=location, taken=taken)
@@ -2554,7 +2670,10 @@ def _op_move_clue(game, step: effect_models.MoveClueStep, ctx: EffectContext):
     for i, clue in enumerate(clues):
         if clue.location_id == src:
             clues.pop(i)
-            clues.append(ClueOnBoard(location_id=dst))
+            clues.append(ClueOnBoard(
+                location_id=dst,
+                token_location_id=getattr(clue, "token_location_id", ""),
+            ))
             moved = True
             break
     if moved:
@@ -2568,13 +2687,20 @@ def _op_discard_clue(game, step: effect_models.DiscardClueStep, ctx: EffectConte
     location = resolve_location_id(
         _state(game).world, _resolve(step.location, ctx) or ctx.location
     )
+    from apps.game.engine import tokens
+
     state = _state(game)
     clues = list(state.clues_on_board)
+    removed = None
     for i, c in enumerate(clues):
         if c.location_id == location:
-            clues.pop(i)
+            removed = clues.pop(i)
             break
     state.clues_on_board = clues
+    if removed is not None:
+        face = getattr(removed, "token_location_id", "") or ""
+        if face:
+            tokens.return_clue_token(state, face)
     _save_state(game, state)
     return log_models.DiscardClueLog(location=location)
 
@@ -2872,6 +2998,7 @@ _HANDLERS = {
     "ambush": _op_ambush,
     "choose_location": _op_choose_location,
     "choose_monster": _op_choose_monster,
+    "choose_gate_token": _op_choose_gate_token,
     "choose_player": _op_choose_player,
     "modify_cost": _op_modify_cost,
     "acquire_gift": _op_acquire_gift,

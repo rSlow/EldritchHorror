@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Annotated, Any, Literal, Union
+from typing import Annotated, Any, Generic, Literal, TypeVar, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -456,10 +456,10 @@ class Monster(BaseModel):
     ambush: bool = False
 
 
-class Gate(BaseModel):
-    """Открытые врата на поле (Game.state["gates"]).
+class GateToken(BaseModel):
+    """Жетон врат (стопка/сброс): локация на лице и знак знамения.
 
-    `symbol` — символ древнего знака (совпадает с omen_symbol).
+    `location_id` — локация, указанная на лицевой стороне жетона.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -468,12 +468,42 @@ class Gate(BaseModel):
     symbol: str = ""
 
 
-class ClueOnBoard(BaseModel):
-    """Улика на поле (Game.state["clues_on_board"])."""
+class ClueToken(BaseModel):
+    """Жетон улики (банк/сброс): на лицевой стороне указана локация."""
 
     model_config = ConfigDict(extra="allow")
 
     location_id: str
+
+
+class Gate(BaseModel):
+    """Открытые врата на поле (Game.state["gates"]).
+
+    `symbol` — символ древнего знака (совпадает с omen_symbol).
+    `token_location_id` — локация жетона врат, из которого открыты врата
+    (None — врата открыты без жетона, напр. в тестовых состояниях).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    location_id: str
+    symbol: str = ""
+    token_location_id: str | None = None
+
+
+class ClueOnBoard(BaseModel):
+    """Улика на поле (Game.state["clues_on_board"]).
+
+    `location_id` — где лежит улика; `token_location_id` — локация,
+    указанная на лицевой стороне жетона (для возврата в сброс при
+    сбросе/получении; может отличаться, если улику выложили в
+    конкретную локацию, игнорируя лицо).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    location_id: str
+    token_location_id: str = ""
 
 
 class GrantedAction(BaseModel):
@@ -508,10 +538,13 @@ class TurnState(BaseModel):
         default_factory=dict)
 
 
-class Deck(BaseModel):
-    """Колода карт: неоткрытые карты + сброс (единая модель для всех колод).
+T = TypeVar("T")
 
-    `cards` — ещё НЕ открытые карты; порядок = порядок вытягивания:
+
+class Deck(BaseModel, Generic[T]):
+    """Колода: неоткрытые элементы + сброс (единая модель для колод и жетонов).
+
+    `cards` — ещё НЕ открытые элементы; порядок = порядок вытягивания:
     `cards[0]` — верх, `cards[-1]` — низ (для двусторонних колод —
     заклинания/состояния/уникальные активы — случайная карта берётся с
     низа, лицо верхней при этом видно).
@@ -520,6 +553,10 @@ class Deck(BaseModel):
     его можно просматривать/искать по правилам. Когда `cards` пусты,
     сброс перемешивается и становится новой колодой.
 
+    Используется и для карт (`Deck[int]` — id карт), и для жетонов:
+    `Deck[GateToken]` — стопка врат, `Deck[ClueToken]` — банк улик
+    (те же правила «верх/сброс/перетасовка при исчерпании»).
+
     Раньше в модели был `index` («сколько уже вытянуто» из общего списка):
     это смешивало неоткрытые и вытянутые карты и позволяло поиску вернуть
     уже вытянутую карту. Старых партий нет — формат сразу новый.
@@ -527,8 +564,8 @@ class Deck(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    cards: list[int] = Field(default_factory=list)
-    discard: list[int] = Field(default_factory=list)
+    cards: list[T] = Field(default_factory=list)
+    discard: list[T] = Field(default_factory=list)
 
     # --- Операции с колодой ---
 
@@ -541,13 +578,13 @@ class Deck(BaseModel):
         rng.shuffle(self.cards)
         return True
 
-    def take_top(self, rng) -> int | None:
-        """Берёт верхнюю карту (cards[0]); при исчерпании тасует сброс."""
+    def take_top(self, rng) -> T | None:
+        """Берёт верхний элемент (cards[0]); при исчерпании тасует сброс."""
         self.reshuffle(rng)
         return self.cards.pop(0) if self.cards else None
 
-    def take_bottom(self, rng) -> int | None:
-        """Берёт нижнюю карту (cards[-1]) — для двусторонних колод."""
+    def take_bottom(self, rng) -> T | None:
+        """Берёт нижний элемент (cards[-1]) — для двусторонних колод."""
         self.reshuffle(rng)
         return self.cards.pop() if self.cards else None
 
@@ -560,6 +597,39 @@ class Deck(BaseModel):
             self.discard.remove(card_id)
             return True
         return False
+
+    def take_at(self, index: int) -> T | None:
+        """Забирает элемент по индексу из неоткрытых (cards). None — нет."""
+        if 0 <= index < len(self.cards):
+            return self.cards.pop(index)
+        return None
+
+    def peek_top(self, count: int) -> list[T]:
+        """Верхние `count` элементов без извлечения (копия списка)."""
+        return list(self.cards[:max(0, int(count))])
+
+    def put_top(self, item: T) -> None:
+        """Кладёт элемент на верх колоды (cards[0])."""
+        self.cards.insert(0, item)
+
+    def put_bottom(self, item: T) -> None:
+        """Кладёт элемент под низ колоды (cards[-1])."""
+        self.cards.append(item)
+
+    def ensure_cards(self, count: int, rng) -> None:
+        """Добирает cards до `count` из сброса (перемешанным) ПОД низ.
+
+        Правило для эффектов, которым нужно несколько верхних элементов
+        (напр. посмотреть 2 верхних жетона врат): если в колоде не хватает,
+        перемешайте сброс и положите его под низ колоды.
+        """
+        need = max(0, int(count) - len(self.cards))
+        if need <= 0 or not self.discard:
+            return
+        extra = list(self.discard)
+        self.discard = []
+        rng.shuffle(extra)
+        self.cards.extend(extra)
 
     def is_empty(self) -> bool:
         """Нет ни неоткрытых карт, ни сброса."""
@@ -698,7 +768,11 @@ class PendingChoice(BaseModel):
       строками), `steps` (что применить с `$choice.monster_token_id`),
       `prompt`;
     - `kind="confirm"` — pre-flight выбор опций «можете»: `choices`
-      (`PendingOption`), ответ `/reaction` с `choice={"selected": [...]}`.
+      (`PendingOption`), ответ `/reaction` с `choice={"selected": [...]}`;
+    - `kind="gate_token"` — выбор верхнего жетона врат
+      (`op=choose_gate_token`, Акачи): `choices` (`PendingOption`,
+      id — индекс среди верхних жетонов), ответ `/reaction` с
+      `choice={"gate_token": N}`.
 
     `resume` — данные продолжения после ответа:
     - бой: `{"stage": "horror"|"damage", "token_id": ..., "loss": ...}`;
@@ -713,7 +787,7 @@ class PendingChoice(BaseModel):
     id: str
     kind: Literal[
         "reaction", "optional", "grant", "combat", "location", "skill",
-        "player", "monster", "confirm",
+        "player", "monster", "confirm", "gate_token",
     ] = "reaction"
     player_id: int
     card_id: int | None = None
@@ -836,7 +910,13 @@ class GameState(BaseModel):
     doom: int = 0
     omen: int = 0
     ancient_awakened: bool = False
-    gates_exhausted: bool = False
+
+    # Жетоны (через обобщённый Deck): стопка врат (лицом вниз) + сброс
+    # (лицом вверх) и банк улик (лицом вниз) + сброс. None — партия без
+    # модели жетонов (legacy/тестовые state): тогда open_gate/place_clues
+    # работают по упрощённым правилам.
+    gate_deck: Deck[GateToken] | None = None
+    clue_deck: Deck[ClueToken] | None = None
 
     # Ход
     turn: TurnState | None = None
@@ -852,16 +932,17 @@ class GameState(BaseModel):
     # mythos_deck — ссылки на карты в порядке колоды (этапы I → II → III)
     mythos_deck: list[MythosCardRef] = Field(default_factory=list)
     mythos_index: int = 0
-    monster_deck: Deck = Field(default_factory=Deck)
-    condition_deck: Deck = Field(default_factory=Deck)
+    monster_deck: Deck[int] = Field(default_factory=Deck)
+    condition_deck: Deck[int] = Field(default_factory=Deck)
     # Предметные колоды (фаза 2 колод): активы/артефакты/заклинания/
     # уникальные активы; резерв — 4 открытые карты активов.
-    asset_deck: Deck = Field(default_factory=Deck)
-    artifact_deck: Deck = Field(default_factory=Deck)
-    spell_deck: Deck = Field(default_factory=Deck)
-    unique_deck: Deck = Field(default_factory=Deck)
+    asset_deck: Deck[int] = Field(default_factory=Deck)
+    artifact_deck: Deck[int] = Field(default_factory=Deck)
+    spell_deck: Deck[int] = Field(default_factory=Deck)
+    unique_deck: Deck[int] = Field(default_factory=Deck)
     asset_reserve: list[int] = Field(default_factory=list)
-    encounter_decks: dict[EncounterDeck, Deck] = Field(default_factory=dict)
+    encounter_decks: dict[EncounterDeck, Deck[int]] = Field(
+        default_factory=dict)
 
     # Мир и экспедиция
     world: dict[str, WorldLocation] = Field(default_factory=dict)

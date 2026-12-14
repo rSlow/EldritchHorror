@@ -1057,7 +1057,7 @@ def transfer_lead(user, game: Game, to_player_id: int) -> dict[str, Any]:
 # количество оставшихся карт и открытый сброс).
 HIDDEN_DECK_KEYS = (
     "monster_deck", "condition_deck", "asset_deck", "artifact_deck",
-    "spell_deck", "unique_deck",
+    "spell_deck", "unique_deck", "gate_deck", "clue_deck",
 )
 
 
@@ -1094,6 +1094,15 @@ def _public_state(state: dict[str, Any]) -> dict[str, Any]:
         index = int(public.get("mythos_index") or 0)
         public["mythos_deck"] = []
         public["mythos_remaining"] = max(0, len(mythos) - index)
+    # Улики на поле лежат лицом вниз: лицо жетона (token_location_id) —
+    # скрытая информация, наружу отдаём только локацию улики.
+    clues = public.get("clues_on_board")
+    if isinstance(clues, list):
+        public["clues_on_board"] = [
+            {"location_id": clue.get("location_id")}
+            if isinstance(clue, dict) else clue
+            for clue in clues
+        ]
     return public
 
 

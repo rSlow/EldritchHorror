@@ -311,6 +311,37 @@ def build_confirm_pending(
     return pending
 
 
+def build_gate_token_pending(
+    game: Game,
+    *,
+    player_id: int,
+    choices: list[PendingOption],
+    steps: list[dict[str, Any]] | None = None,
+    prompt: str = "",
+    location: str | None = None,
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="gate_token") — выбор верхнего жетона врат.
+
+    `choices` — верхние жетоны стопки (`PendingOption`, id — индекс среди
+    них); `steps` — отложенные шаги с `$choice.gate_token_index`/
+    `$choice.gate_token_location`/`$choice.gate_token_symbol`. Ответ —
+    `/reaction` с `choice={"gate_token": N}`.
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="gate_token",
+        player_id=player_id,
+        target_player_id=player_id,
+        options=[choice.id for choice in choices],
+        choices=list(choices),
+        steps=list(steps or []),
+        prompt=prompt,
+        location=location,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
 def has_pending_passive(game: Game, player_id: int, op: str) -> bool:
     """Есть ли в очереди выбор-пассивка этого сыщика с данным `op`."""
     for item in get_pending_queue(game):
@@ -639,6 +670,8 @@ def resolve(
             game, pending, apply, rng=rng, choice=choice)
     if kind == "confirm":
         return _resolve_confirm(game, pending, apply, choice=choice)
+    if kind == "gate_token":
+        return _resolve_gate_token(game, pending, choice=choice, rng=rng)
     if kind == "grant":
         return _resolve_grant(game, pending, apply, rng=rng)
     if kind == "combat":
@@ -819,6 +852,55 @@ def _resolve_confirm(
     clear_pending(game, pending.id)
     options.record_selected(game, pending.id, selected)
     return ReactionResolveResult(pending=pending, applied=True, log=[])
+
+
+def _resolve_gate_token(
+    game: Game, pending: PendingChoice, *, rng=None, choice=None
+) -> ReactionResolveResult:
+    """Разрешает выбор верхнего жетона врат (kind="gate_token").
+
+    Ответ — `choice={"gate_token": N}` (индекс среди верхних жетонов
+    `pending.options`). Выбранный жетон перекладывается на верх стопки,
+    остальные просмотренные — под низ (см. `tokens.pick_gate_token`);
+    затем применяются отложенные шаги с выбором в контексте.
+    """
+    from apps.game.engine import tokens
+    from apps.game.engine.state import load_game_state, save_game_state
+
+    chosen = Choice.model_validate(choice or {})
+    raw = getattr(chosen, "gate_token", None)
+    if raw is None:
+        raw = getattr(chosen, "gate_token_index", None)
+    try:
+        index = int(raw)
+    except (TypeError, ValueError):
+        raise ReactionError("Недопустимый жетон врат")
+    if str(index) not in pending.options:
+        raise ReactionError("Недопустимый жетон врат")
+    state = load_game_state(game)
+    count = len(pending.options)
+    token = tokens.pick_gate_token(state, index, count)
+    if token is None:
+        raise ReactionError("В стопке врат изменилось число жетонов")
+    save_game_state(game, state)
+    clear_pending(game, pending.id)
+    ctx = effects.EffectContext(
+        player_id=pending.player_id,
+        location=pending.location,
+        choice=Choice(
+            gate_token_index=index,
+            gate_token_location=token.location_id,
+            gate_token_symbol=token.symbol,
+        ),
+        rng=rng,
+    )
+    log: list[log_models.EffectLogEntry] = []
+    if pending.steps:
+        try:
+            log = effects.apply_steps(game, pending.steps, ctx)
+        except effects.EffectError as e:
+            raise ReactionError(str(e))
+    return ReactionResolveResult(pending=pending, applied=True, log=log)
 
 
 def _resolve_location(

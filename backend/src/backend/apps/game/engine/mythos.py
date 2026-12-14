@@ -279,27 +279,61 @@ def _next_token_id(monsters: list[Monster]) -> int:
 
 def open_gate(
     game: Game,
-    location: str,
+    location: str | None = None,
     *,
     symbol: str | None = None,
     rng: random.Random | None = None,
 ) -> GateResult:
-    """Открывает врата в локации и выкладывает монстра.
+    """Открывает врата и выкладывает монстра.
 
-    Если стопка и сброс врат пусты — вместо открытия +1 doom (по
-    правилам). Здесь стопка врат не моделируется отдельно: считаем, что
-    врата есть, пока не исчерпан пул (упрощение — открываем всегда, но
-    проверяем флаг gates_exhausted в state).
+    По правилам локацию и знак врат определяет верхний жетон стопки врат
+    (`location=None`): если стопка пуста — сброс перемешивается в стопку;
+    если пусты и стопка, и сброс — вместо врат +1 безысходность.
+
+    Явная `location` (нестандартный вызов/тесты): если жетон врат этой
+    локации есть в стопке/сбросе — берём его (знак с жетона); иначе
+    открываем врата без жетона (знак — `symbol` или текущее знамение).
+    Если модель жетонов не используется (`state.gate_deck is None`), для
+    `location=None` выбирается случайная локация без врат.
 
     Возвращает `GateResult` (location_id/symbol/monster_token_id/doom).
     """
-    state = _state(game)
-    if state.gates_exhausted:
-        res = modify_doom(game, 1)
-        return GateResult(location_id=location, doom=res.doom)
+    from apps.game.engine import tokens
 
-    symbol = symbol or omen_symbol(game)
-    state.gates.append(Gate(location_id=location, symbol=symbol))
+    rng = rng or random.Random()
+    state = _state(game)
+    token = None
+    if state.gate_deck is not None:
+        if location is None:
+            token = tokens.draw_gate_token(state, rng=rng)
+            if token is None:
+                res = modify_doom(game, 1)
+                return GateResult(location_id="", doom=res.doom)
+            location = token.location_id
+            symbol = symbol or token.symbol
+        else:
+            token = tokens.take_matching_gate_token(state, location)
+            if token is not None:
+                symbol = symbol or token.symbol
+            else:
+                symbol = symbol or omen_symbol(game)
+    else:
+        if location is None:
+            occupied = {g.location_id for g in state.gates}
+            candidates = [
+                loc for loc in state.world.keys() if loc not in occupied]
+            if not candidates:
+                res = modify_doom(game, 1)
+                return GateResult(location_id="", doom=res.doom)
+            rng.shuffle(candidates)
+            location = candidates[0]
+        symbol = symbol or omen_symbol(game)
+
+    state.gates.append(Gate(
+        location_id=location, symbol=symbol,
+        token_location_id=(
+            token.location_id if token is not None else None),
+    ))
 
     # С вратами приходит монстр
     monsters = _load_monsters(state)
@@ -430,27 +464,120 @@ def monster_surge(
 def place_clues(
     game: Game, count: int | None = None, *, rng: random.Random | None = None
 ) -> CluesResult:
-    """Выкладывает улики в случайные локации без улики.
+    """Выкладывает улики из банка жетонов (лицо жетона → локация).
 
     `count` по умолчанию — значение с памятки для числа игроков.
-    Возвращает `CluesResult` (placed — id локаций).
+    Каждая улика вытягивает жетон из банка и кладётся в локацию с его
+    лица. Если банк и сброс пусты — локацию выбирает ведущий
+    (`pending kind="location"`; `pending_ids` в результате). Если модель
+    жетонов не используется (`state.clue_deck is None`) — прежнее
+    поведение: случайные локации без улики.
+
+    Возвращает `CluesResult` (placed — id локаций, pending_ids).
     """
+    from apps.game.engine import tokens
+
     if count is None:
         count = mythos_scaling(game).clues
-    state = _state(game)
     rng = rng or random.Random()
+    state = _state(game)
+    if state.clue_deck is not None:
+        placed: list[str] = []
+        pending_ids: list[str] = []
+        for _ in range(max(0, int(count))):
+            current = _state(game)
+            token = tokens.draw_clue_token(current, rng=rng)
+            if token is not None:
+                current.clues_on_board.append(ClueOnBoard(
+                    location_id=token.location_id,
+                    token_location_id=token.location_id,
+                ))
+                _save_state(game, current)
+                placed.append(token.location_id)
+                continue
+            # Жетонов нет ни в банке, ни в сбросе — выбирает ведущий.
+            pending = lead_location_pending(
+                game,
+                prompt=(
+                    "Жетонов улик не осталось: выберите локацию для улики"),
+                steps=[{
+                    "op": "place_clue",
+                    "location": "$choice.location",
+                    "from_bank": False,
+                }],
+            )
+            if pending is not None:
+                pending_ids.append(pending.id)
+        return CluesResult(placed=placed, pending_ids=pending_ids)
+
+    # Legacy (state без модели жетонов): случайные локации без улики.
     clues = list(state.clues_on_board)
     occupied = {c.location_id for c in clues}
     candidates = [loc for loc in _locations(game) if loc not in occupied]
     rng.shuffle(candidates)
-
-    placed: list[str] = []
+    placed = []
     for loc in candidates[:count]:
         clues.append(ClueOnBoard(location_id=loc))
         placed.append(loc)
     state.clues_on_board = clues
     _save_state(game, state)
     return CluesResult(placed=placed)
+
+
+def lead_location_pending(
+    game: Game,
+    *,
+    prompt: str = "",
+    steps: list[dict[str, Any]] | None = None,
+):
+    """Pending-выбор локации ведущим сыщиком (когда жетонов улик нет).
+
+    Варианты — все локации карты мира; отложенные `steps` применяются с
+    `$choice.location`. Возвращает PendingChoice (или None, если нет
+    ведущего/локаций).
+    """
+    from apps.game.engine import reactions
+
+    state = _state(game)
+    lead_id = getattr(game, "lead_investigator_id", None)
+    if lead_id not in state.investigators:
+        lead_id = min(state.investigators) if state.investigators else None
+    if lead_id is None:
+        return None
+    options = list(state.world.keys())
+    if not options:
+        return None
+    return reactions.build_location_pending(
+        game, player_id=int(lead_id), options=options,
+        steps=list(steps or []), prompt=prompt, location=None,
+    )
+
+
+def random_location(
+    game: Game, *, rng: random.Random | None = None
+) -> str | None:
+    """Случайная локация по правилу «Случайные локации».
+
+    Сбрасывает верхний жетон улики из банка (лицом вверх в сброс) и
+    возвращает локацию с его лица. None — банк и сброс пусты (локацию
+    выбирает ведущий; см. `lead_location_pending`).
+    """
+    from apps.game.engine import tokens
+
+    rng = rng or random.Random()
+    state = _state(game)
+    if state.clue_deck is None:
+        locs = list(state.world.keys())
+        if not locs:
+            return None
+        rng.shuffle(locs)
+        return locs[0]
+    token = tokens.draw_clue_token(state, rng=rng)
+    if token is None:
+        return None
+    state.clue_deck.discard.append(token)
+    _save_state(game, state)
+    return token.location_id
 
 
 # ---------------------------------------------------------------------------
@@ -534,7 +661,7 @@ def resolve_mythos(
     if MythosSymbol.GATE in symbol_set:
         for _ in range(scaling.gates):
             gate = _open_random_gate(game, rng=rng)
-            if gate is not None:
+            if gate is not None and gate.location_id:
                 gates.append(gate)
 
     # 4) Наплыв — только по символу.
@@ -580,16 +707,13 @@ def resolve_mythos(
 
 def _open_random_gate(
     game: Game, *, rng: random.Random | None = None
-) -> GateResult | None:
-    """Открывает врата в случайной локации без врат (если есть куда)."""
-    state = _state(game)
-    rng = rng or random.Random()
-    occupied = {g.location_id for g in state.gates}
-    candidates = [loc for loc in _locations(game) if loc not in occupied]
-    if not candidates:
-        return None
-    rng.shuffle(candidates)
-    return open_gate(game, candidates[0], rng=rng)
+) -> GateResult:
+    """Открывает врата по правилам: локацию определяет жетон врат.
+
+    Обёртка над `open_gate(game, None)`: при пустых стопке и сбросе
+    врат повышается безысходность (GateResult с пустой локацией).
+    """
+    return open_gate(game, None, rng=rng)
 
 
 def _register_ongoing(game: Game, card: Card, kind: str) -> None:

@@ -350,7 +350,7 @@ class MoveClueTests(EffectsTestBase):
         self.assertTrue(res["log"][0].moved)
         self.assertEqual(
             self.game.state["clues_on_board"],
-            [{"location_id": "london"}])
+            [{"location_id": "london", "token_location_id": ""}])
 
     def test_moves_into_occupied_location(self):
         # По справочнику в целевой локации может оказаться две улики
@@ -2013,7 +2013,7 @@ class ContactMarkupTests(EffectsTestBase):
         self._run(2020, "Глушь", rng_value=1)
         self.assertEqual(
             self.game.state["clues_on_board"],
-            [{"location_id": "space-8"}])
+            [{"location_id": "space-8", "token_location_id": ""}])
         self.assertIsNone(reactions.get_pending(self.game))
 
     def test_2029_sea_fail_moves_clue_to_nearest_wild(self):
@@ -2022,7 +2022,7 @@ class ContactMarkupTests(EffectsTestBase):
         self._run(2029, "Море", rng_value=1)
         self.assertEqual(
             self.game.state["clues_on_board"],
-            [{"location_id": "space-9"}])
+            [{"location_id": "space-9", "token_location_id": ""}])
 
     def test_2029_wild_fail_ambushes_dark_young(self):
         self._card(3605, "Тёмная молодь")
@@ -2062,7 +2062,7 @@ class ContactMarkupTests(EffectsTestBase):
         self.assertIn("Амнезия", names)
         self.assertEqual(
             self.game.state["clues_on_board"],
-            [{"location_id": "space-8"}])
+            [{"location_id": "space-8", "token_location_id": ""}])
 
     def test_2024_sea_victory_gives_ruby(self):
         artifact = self._card(505, "Рубин Р’льеха", "Артефакт")

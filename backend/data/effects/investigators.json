@@ -22,6 +22,16 @@
             "op": "move_after_close_gate"
           }
         ]
+      },
+      {
+        "trigger": "on_play",
+        "steps": [
+          {
+            "op": "choose_gate_token",
+            "count": 2,
+            "prompt": "Какой жетон врат вернуть наверх стопки? Второй уйдёт под низ."
+          }
+        ]
       }
     ]
   },

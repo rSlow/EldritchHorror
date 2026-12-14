@@ -859,9 +859,15 @@ def build_initial_state(
     мира (локации включённых дополнений) и перемешанные колоды контактов.
     В JSON (`Game.state`) сохраняется сервисом через `save_game_state`.
     """
+    from apps.game.engine import tokens as tokens_mod
+
+    rng = rng or random.Random()
     # Карта мира: только поля включённых дополнений (ключ — id локации)
     expansion_codes = list(game.expansions.values_list("code", flat=True))
     world = world_mod.build_world(expansion_codes)
+    # Жетоны: стопка врат и банк улик (перемешаны; только включённые поля)
+    gate_deck = tokens_mod.build_gate_deck(expansion_codes, rng=rng)
+    clue_deck = tokens_mod.build_clue_deck(world, rng=rng)
 
     investigators: dict[int, InvestigatorState] = {}
     for player in game.players.select_related("investigator").all():
@@ -900,6 +906,8 @@ def build_initial_state(
         gates=[],
         monsters=[],
         clues_on_board=[],
+        gate_deck=gate_deck,
+        clue_deck=clue_deck,
         expedition=Expedition(),
         world=world,
         encounter_decks=encounter_decks,

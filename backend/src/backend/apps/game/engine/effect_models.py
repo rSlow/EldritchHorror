@@ -769,11 +769,18 @@ class ModifyDoomStep(StepBase):
 
 
 class PlaceClueStep(StepBase):
-    """Выложить улику(и) на поле (op=place_clue)."""
+    """Выложить улику(и) на поле (op=place_clue).
+
+    `location` — конкретная локация (лицо жетона игнорируется); если не
+    указана — локация берётся с лица жетона из банка улик (или выбирает
+    ведущий, если жетонов нет). `from_bank: false` — не тянуть жетон из
+    банка (нужно для шагов после выбора ведущего, когда банк пуст).
+    """
 
     op: Literal["place_clue"] = "place_clue"
     location: str | None = None
     count: int = 1
+    from_bank: bool = True
 
 
 class DiscardClueStep(StepBase):
@@ -970,6 +977,26 @@ class OptionalStep(TargetedStep):
     else_steps: list["Step"] = Field(default_factory=list, alias="else")
 
 
+class ChooseGateTokenStep(StepBase):
+    """Посмотреть верхние жетоны врат и выбрать один наверх
+    (op=choose_gate_token).
+
+    Верхние `count` жетонов стопки врат показываются игроку (лог
+    `ChooseGateTokenLog.tokens`); он выбирает один — он возвращается на
+    верх стопки, остальные просмотренные кладутся под низ стопки
+    (Акачи Оньеле). Если в стопке не хватает жетонов, сброс перемешивается
+    и кладётся под низ стопки. Ответ — `/reaction` с
+    `choice={"gate_token": N}` (индекс среди верхних жетонов); в
+    отложенных `steps` доступны `$choice.gate_token_index`,
+    `$choice.gate_token_location`, `$choice.gate_token_symbol`.
+    """
+
+    op: Literal["choose_gate_token"] = "choose_gate_token"
+    count: int = 2
+    prompt: str = ""
+    steps: list["Step"] = Field(default_factory=list)
+
+
 class ChoosePlayerStep(StepBase):
     """Выбор сыщика игроком (op=choose_player).
 
@@ -1082,6 +1109,7 @@ STEP_MODELS = (
     AmbushStep,
     ChooseLocationStep,
     ChooseMonsterStep,
+    ChooseGateTokenStep,
     ChoosePlayerStep,
     ModifyCostStep,
     AcquireGiftStep,
@@ -1179,6 +1207,7 @@ for _model in (
     RollDieStep,
     ChooseLocationStep,
     ChooseMonsterStep,
+    ChooseGateTokenStep,
     AmbushStep,
     ExtraEffect,
 ):
