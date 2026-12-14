@@ -32,6 +32,7 @@ class GainAmounts(BaseModel):
 
     clues: int = 0
     focus: int = 0
+    resources: int = 0
 
 
 class MonsterDamageLog(BaseModel):
@@ -103,6 +104,26 @@ class ModifySkillLog(LogEntryBase):
     player_id: int
     skill: str
     amount: int
+
+
+class ImproveSkillLog(LogEntryBase):
+    """op=improve_skill: улучшение навыка (или выбор навыка — pending)."""
+
+    op: Literal["improve_skill"] = "improve_skill"
+    player_id: int
+    skill: str = ""
+    amount: int = 0
+    pending: bool = False
+    pending_id: str | None = None
+
+
+class GainTicketLog(LogEntryBase):
+    """op=gain_ticket: получение билета (transport — вид транспорта)."""
+
+    op: Literal["gain_ticket"] = "gain_ticket"
+    player_id: int
+    transport: str = ""
+    count: int = 1
 
 
 class GainItemLog(LogEntryBase):
@@ -435,7 +456,9 @@ LOG_MODELS = (
     PreventLossLog,
     GainLog,
     SpendLog,
+    GainTicketLog,
     ModifySkillLog,
+    ImproveSkillLog,
     GainItemLog,
     DiscardItemLog,
     GainConditionLog,

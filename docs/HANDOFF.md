@@ -23,8 +23,13 @@
 ## Текущий статус (эстафета, 14.12.2026)
 
 - Ветка `master`, **рабочее дерево чистое** (после коммита сессии).
-- **534 тест OK**, `manage.py check` чистый.
+- **547 тест OK**, `manage.py check` чистый.
 - Последние коммиты:
+  - «Стартовые предметы всех сыщиков (`on_start`)» — триггер `on_start`,
+    `apply_start_effects` в `start_game`, `gain_ticket`, `improve_skill`
+    (+`pending kind="skill"`), ресурсы (`ResourceItem`), именованный актив
+    из резерва, разметка 59 листов (`data/effects/investigators.json`,
+    скрипт `parse_starting_items.py`), починка стартовых локаций;
   - «Очередь `pending_choices`: несколько выборов подряд» —
     `pending_choices: list[PendingChoice]` в state, `deque`-хелперы,
     `resolve` только головы, замена боевого pending на месте при паузе,
@@ -586,7 +591,7 @@
 монстров (`on_horror_*`/`on_damage_*`/`on_*_lost`, `skip_damage`);
 `engine/traits.py` (таксономия), предметные колоды/резерв и публичный
 `/state`; `nearest_location` по типу локации; `Skill`/`ConditionCode` — enum в
-DSL; **534 тест OK**.
+DSL; **547 тест OK**.
 
 Сделано 14.12.2026 (продолжение): **3613 «выбор игрока»** — `optional`
 монстра приостанавливает бой (`pending.resume` = `CombatResume`), при
@@ -631,13 +636,25 @@ DSL; **534 тест OK**.
 становится головой и наследует исходы боя (`adopt_combat_pending`);
 `/fight` проверяет голову очереди.
 
+Сделано следом-4: **стартовые предметы всех 59 сыщиков** — триггер
+`on_start` + `effect_hooks.apply_start_effects` (в `start_game`, после
+сборки колод); операции `gain_ticket` (train/ship/airship/caravan),
+`improve_skill` (+`pending kind="skill"`, ответ `/reaction` с
+`choice={"skill": ...}`, потолок +2), `gain`/`spend` с `resources`
+(`ResourceItem`); именованный актив сначала берётся из резерва;
+`scripts/parse_starting_items.py` → `data/effects/investigators.json`
+(59 карт, 13 паттернов, без ошибок); стартовые локации
+(`Токио, Япония`→`tokyo`, `(локация 8)`→`space-8`, Люк — пусто, backlog).
+Пассивки/действия сыщиков (118 текстов) — следующий этап.
+
 Что дальше (по убыванию приоритета):
 1. **Колоды, фаза 4** (см. backlog): UI/API — корзина `uniques`, выбор
    карт при приобретении, выбор предмета из резерва (`from_reserve`),
    выдача «Задач» по Древнему/локации.
 2. **Тексты карт Мифа** (`on_mythos`, 217 карт) — большой объём.
-3. **Пассивки сыщиков** (Чарли Кейн, Боб Дженкинс) и стартовые предметы —
-   см. backlog.
+3. **Пассивки/действия сыщиков** (118 текстов, 59 сыщиков) — стартовые
+   предметы уже сделаны; пассивки размечать порциями (Чарли/Боб — см.
+   backlog), нужны `modify_cost`, `acquire_gift`, `grant_action`.
 
 Сделано (13.12.2026): результаты боя (`FightResult`,
 `HorrorCheckResult`/`DamageCheckResult`, `MonsterDamageResult`,
@@ -950,11 +967,14 @@ TurnState` (`state` остаётся JSON-границей).
   `OnSpawnTests` (4), `MonsterAbilitiesTests` (7), `test_ctx_set` (1).
 - `test_traits` (10): таксономия предметов/состояний; `TraitMatchesTests`
   (5): `matches`/`item_matches` для фильтров по подтипу.
-- `test_decks` (21): `BuildDeckTests` (8), `DeckModelTests` (4: верх/низ/
-  тасовка сброса/забор по id), `FilteredDrawTests` (9: подтип, цена,
+- `test_decks` (22): `BuildDeckTests` (8), `DeckModelTests` (4: верх/низ/
+  тасовка сброса/забор по id), `FilteredDrawTests` (10: подтип, цена,
   резерв, уникальные без «Задач», состояния, забор карты из колод,
-  `from_reserve` только для актива);
+  именованный актив из резерва, `from_reserve` только для актива);
   `test_public_state` (3): колоды/резерв/сброс и публичный вид состояния.
+- `test_starting_items` (12): `on_start` (билеты/ресурсы/`improve_skill`/
+  выбор навыка), стартовые локации, разметка 59 сыщиков,
+  `apply_start_effects`.
 - `test_actions`: `AcquireTests` (+1: тег «Долга» при ссуде и сброс по
   категории «Соглашение»).
 - `test_combat`: `AmbushCombatTests` (2) + сохранение reaction-pending
@@ -966,7 +986,7 @@ TurnState` (`state` остаётся JSON-границей).
 - `test_reactions`: `LocationChoiceTests` (4) + очередь (3: sequential
   optional/не-голова, две реакции на потери, `adopt_combat_pending`).
 - `test_mythos`: `ReckoningMarkupTests` (20), `OnSpawnMarkupTests` (2).
-- Итого **534 тест OK**.
+- Итого **547 тест OK**.
 
 ## ВАЖНО (окружение)
 

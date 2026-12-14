@@ -234,6 +234,17 @@ class FilteredDrawTests(DeckTestBase):
         self.assertEqual(deck.cards, [])
         self.assertNotIn(b.id, self.game.state["asset_reserve"])
 
+    def test_named_asset_taken_from_reserve_first(self):
+        named = self._card(260, "Личный помощник", expansion=self.core)
+        other = self._card(261, "Вещь", expansion=self.core)
+        self.set_deck("asset_deck", Deck(cards=[other.id]))
+        self.game.state["asset_reserve"] = [named.id]
+        self.game.save(update_fields=["state"])
+        card = state.draw_item(
+            self.game, "asset", name="Личный помощник")
+        self.assertEqual(card.id, named.id)
+        self.assertEqual(self.game.state["asset_reserve"], [other.id])
+
     def test_draw_from_reserve_non_asset_raises(self):
         self.set_deck("artifact_deck", Deck(cards=[]))
         with self.assertRaises(ValueError):

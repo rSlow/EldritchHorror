@@ -34,11 +34,13 @@ from apps.game.engine.state import (
     save_game_state,
 )
 from apps.game.engine.state_models import (
+    SKILL_NAMES,
     Choice,
     ClueOnBoard,
     GameState,
     InvestigatorState,
     Monster,
+    TicketItem,
     make_card_item,
 )
 from apps.game.engine.triggers import EffectTrigger
@@ -57,7 +59,9 @@ OPS = (
     "lose",
     "gain",
     "spend",
+    "gain_ticket",
     "modify_skill",
+    "improve_skill",
     "gain_item",
     "discard_item",
     "gain_condition",
@@ -511,6 +515,9 @@ def _op_gain(game, step: effect_models.GainStep, ctx: EffectContext):
     if step.focus is not None:
         inv.inventory.add_focus(step.focus)
         gained["focus"] = step.focus
+    if step.resources is not None:
+        inv.inventory.add_resources(step.resources)
+        gained["resources"] = step.resources
     _save_inv(game, pid, inv)
     return log_models.GainLog(
         player_id=pid, gained=log_models.GainAmounts(**gained))
@@ -527,8 +534,57 @@ def _op_spend(game, step: effect_models.SpendStep, ctx: EffectContext):
         if inv.inventory.focus_count() < step.focus:
             raise EffectError("Недостаточно собранности для эффекта")
         inv.inventory.spend_focus(step.focus)
+    if step.resources is not None:
+        if inv.inventory.resource_count() < step.resources:
+            raise EffectError("Недостаточно ресурсов для эффекта")
+        inv.inventory.spend_resources(step.resources)
     _save_inv(game, pid, inv)
     return log_models.SpendLog(player_id=pid)
+
+
+def _op_gain_ticket(game, step: effect_models.GainTicketStep, ctx: EffectContext):
+    """Получить билет (жетон транспорта) — стартовые предметы и эффекты."""
+    pid = _target_player_id(step, ctx)
+    inv = _inv(game, pid)
+    count = max(1, int(step.count or 1))
+    for _ in range(count):
+        inv.inventory.tickets.append(TicketItem(transport=step.transport))
+    _save_inv(game, pid, inv)
+    return log_models.GainTicketLog(
+        player_id=pid, transport=step.transport, count=count)
+
+
+def _apply_improve_skill(inv: InvestigatorState, skill: str, amount: int = 1) -> int:
+    """Улучшает навык (жетон улучшения) с потолком +2.
+
+    Возвращает новое значение модификатора навыка. Отрицательные
+    модификаторы (ухудшения) могут быть нейтрализованы улучшением;
+    выше +2 улучшение не поднимает (правило «Улучшение навыков»).
+    """
+    current = int(inv.skill_modifiers.get(skill, 0))
+    new_value = min(2, current + int(amount))
+    inv.skill_modifiers[skill] = new_value
+    return new_value
+
+
+def _op_improve_skill(game, step: effect_models.ImproveSkillStep, ctx: EffectContext):
+    """Улучшить навык; без `skill` — спросить игрока (pending kind=skill)."""
+    from apps.game.engine import reactions
+
+    pid = _target_player_id(step, ctx)
+    amount = int(step.amount or 1)
+    if step.skill is None:
+        pending = reactions.build_skill_pending(
+            game, player_id=pid, options=list(SKILL_NAMES), amount=amount,
+            prompt="Выберите навык для улучшения",
+        )
+        return log_models.ImproveSkillLog(
+            player_id=pid, amount=amount, pending=True, pending_id=pending.id)
+    inv = _inv(game, pid)
+    _apply_improve_skill(inv, step.skill, amount)
+    _save_inv(game, pid, inv)
+    return log_models.ImproveSkillLog(
+        player_id=pid, skill=step.skill, amount=amount)
 
 
 def _op_modify_skill(game, step: effect_models.ModifySkillStep, ctx: EffectContext):
@@ -1942,7 +1998,9 @@ _HANDLERS = {
     "lose": _op_lose,
     "gain": _op_gain,
     "spend": _op_spend,
+    "gain_ticket": _op_gain_ticket,
     "modify_skill": _op_modify_skill,
+    "improve_skill": _op_improve_skill,
     "gain_item": _op_gain_item,
     "discard_item": _op_discard_item,
     "gain_condition": _op_gain_condition,

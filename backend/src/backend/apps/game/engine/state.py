@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -492,6 +493,7 @@ def _draw_from_reserve(
     *,
     subtype: str | None = None,
     max_cost: int | None = None,
+    name: str | None = None,
     rng: random.Random | None = None,
 ) -> Card | None:
     """Берёт подходящий актив из резерва (лицом вверх) и добирает резерв."""
@@ -504,6 +506,8 @@ def _draw_from_reserve(
         if card is not None and _card_matches(
             card, subtype=subtype, max_cost=max_cost,
         ):
+            if name and card.name.strip() != name.strip():
+                continue
             chosen = card
             reserve.remove(card_id)
             break
@@ -634,6 +638,14 @@ def draw_item(
         raise ValueError(
             "В резерве только обычные активы (item_type='asset')")
     if name and name.strip():
+        if item_type == "asset":
+            # Правило: нужная карта в резерве — берём её из резерва,
+            # а не ищем в колоде.
+            card = _draw_from_reserve(game, name=name, rng=rng)
+            if card is not None:
+                return card
+            if from_reserve:
+                return None
         return draw_deck_by_name(game, attr, name, rng=rng)
     exclude_tasks = item_type == "unique" and not subtype and not spell_kind
     if from_reserve and item_type == "asset":
@@ -691,11 +703,9 @@ def init_investigator_state(
     sanity = int(inv_data.get("sanity", 0) or 0)
     skills = dict(inv_data.get("skills", {}) or {})
 
-    # Стартовая локация: "Южная Африка (локация 15)" -> "Южная Африка"
+    # Стартовая локация: «Токио, Япония» → «Токио»; «(локация 8)» → space-8.
     start_location = inv_data.get("start_location", "") or ""
-    location_id = _clean_location(start_location)
-    if world:
-        location_id = resolve_location_id(world, location_id)
+    location_id = _parse_start_location(start_location, world)
 
     return InvestigatorState(
         card_id=card.id if card else None,
@@ -717,6 +727,34 @@ def init_investigator_state(
         # (без действия, раз в раунд). Сбрасывается в начале раунда.
         local_paths_used=False,
     )
+
+
+def _parse_start_location(
+    raw: str, world: dict[str, WorldLocation] | None = None
+) -> str:
+    """Стартовая локация листа сыщика → стабильный id локации.
+
+    Форматы в данных карт:
+    - «Токио, Япония» → имя до запятой («Токио»);
+    - «Карибские острова (локация 8)» → `space-8` (номер клетки);
+    - «Любая локация, в которой есть врата» (Люк Робинсон) → "" — особое
+      правило, требует выбора локации с вратами (пока не реализовано).
+    """
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    if text.lower().startswith("любая локация"):
+        return ""
+    match = re.search(r"\(локация\s+(\d+)\)", text)
+    if match:
+        space_id = f"space-{match.group(1)}"
+        if not world or space_id in world:
+            return space_id
+        return resolve_location_id(world, space_id)
+    name = text.split(",")[0].strip()
+    if world:
+        return resolve_location_id(world, name)
+    return _clean_location(name)
 
 
 def _clean_location(raw: str) -> str:

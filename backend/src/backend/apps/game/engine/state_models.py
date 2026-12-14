@@ -42,6 +42,9 @@ class Skill(str, Enum):
 # Навыки в порядке для UI (совпадает с прежним state.SKILL_NAMES).
 SKILL_NAMES = tuple(skill.value for skill in Skill)
 
+# Виды транспорта для билетов (жетон `TicketItem.transport`).
+# Базовые: поезд/корабль; дополнения добавляют дирижабль/караван.
+Transport = Literal["train", "ship", "airship", "caravan"]
 # Виды предметов инвентаря (корзины Inventory; совпадает с effects._item_bucket)
 # `unique` — уникальные активы/задачи: отдельная колода `unique_deck` и
 # отдельная корзина `Inventory.uniques` (не смешиваются с обычными активами).
@@ -265,9 +268,9 @@ class TokenItem(BaseModel):
 
 
 class TicketItem(TokenItem):
-    """Билет: жетон транспорта. `transport` — "train" | "ship"."""
+    """Билет: жетон транспорта (`Transport`: train/ship/airship/caravan)."""
 
-    transport: Literal["train", "ship"]
+    transport: Transport
 
 
 class ClueItem(TokenItem):
@@ -278,6 +281,10 @@ class ClueItem(TokenItem):
 
 class FocusItem(TokenItem):
     """Собранность: жетон без дополнительных свойств."""
+
+
+class ResourceItem(TokenItem):
+    """Ресурс: жетон без дополнительных свойств (Максимум 2 одновременно)."""
 
 
 class Inventory(BaseModel):
@@ -301,6 +308,8 @@ class Inventory(BaseModel):
     tickets: list[TicketItem] = Field(default_factory=list)
     clues: list[ClueItem] = Field(default_factory=list)
     focus: list[FocusItem] = Field(default_factory=list)
+    # Жетоны ресурсов (Маски Ньярлатхотепа; не больше 2 одновременно)
+    resources: list[ResourceItem] = Field(default_factory=list)
 
     # --- Работа с состояниями (единый формат ConditionItem) ---
 
@@ -340,6 +349,20 @@ class Inventory(BaseModel):
 
     def focus_count(self) -> int:
         return len(self.focus)
+
+    def resource_count(self) -> int:
+        return len(self.resources)
+
+    def add_resources(self, count: int) -> None:
+        """Добавляет жетоны ресурсов."""
+        for _ in range(max(0, count)):
+            self.resources.append(ResourceItem())
+
+    def spend_resources(self, count: int) -> None:
+        """Убирает жетоны ресурсов. Ошибка, если не хватает."""
+        if len(self.resources) < count:
+            raise ValueError("Недостаточно ресурсов")
+        del self.resources[:count]
 
     def ticket_transports(self) -> list[str]:
         """Типы транспорта имеющихся билетов ("train"/"ship")."""
@@ -591,6 +614,8 @@ class PendingChoice(BaseModel):
       `player_id`; разрешается через `/fight`, а не `resolve`;
     - `kind="location"` — выбор локации игроком: `options` (допустимые
       id), `steps` (что применить с `$choice.location`), `prompt`.
+    - `kind="skill"` — выбор навыка (улучшение): `options` (имена
+      навыков), `amount` (на сколько улучшить), `prompt`.
 
     `resume` — данные продолжения после ответа:
     - бой: `{"stage": "horror"|"damage", "token_id": ..., "loss": ...}`;
@@ -603,9 +628,9 @@ class PendingChoice(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     id: str
-    kind: Literal["reaction", "optional", "grant", "combat", "location"] = (
-        "reaction"
-    )
+    kind: Literal[
+        "reaction", "optional", "grant", "combat", "location", "skill",
+    ] = "reaction"
     player_id: int
     card_id: int | None = None
     side: int = 0

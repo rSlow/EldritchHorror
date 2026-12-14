@@ -157,6 +157,33 @@ def apply_monster_defeat(
         player_id=player_id, rng=rng)
 
 
+def apply_start_effects(game, *, rng: Any = None) -> list:
+    """Применяет `on_start` листов сыщиков (стартовые предметы/эффекты).
+
+    Вызывается при старте партии после сборки state/колод: для каждого
+    сыщика берётся его лист (`InvestigatorState.card_id`), эффект стороны 0
+    с триггером `on_start`; контекст — `player_id` и стартовая локация.
+    Возвращает список `(player_id, CardEffectRun)`.
+    """
+    from apps.game.engine.state import load_game_state
+
+    state = load_game_state(game)
+    results: list = []
+    for pid, inv in state.investigators.items():
+        if inv.card_id is None:
+            continue
+        card = Card.objects.filter(id=inv.card_id).first()
+        if card is None or not card.effect:
+            continue
+        ctx = effects.EffectContext(
+            player_id=int(pid), location=inv.location_id, rng=rng)
+        res = apply_card_effect(
+            game, card, player_id=int(pid),
+            trigger=EffectTrigger.ON_START, side=0, ctx=ctx)
+        results.append((int(pid), res))
+    return results
+
+
 def apply_inventory_trigger(
     game: Game,
     player_id: int,

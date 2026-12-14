@@ -146,6 +146,7 @@
 | `on_encounter`   | В фазе контактов                                    |
 | `on_spawn`       | Монстр выложен на поле («Когда этот монстр выкладывается…»); НЕ при засаде |
 | `on_defeat`      | Монстр побеждён в боевом контакте («Победив этого монстра…»); `player_id` — победитель |
+| `on_start`       | Старт партии: лист сыщика стороны 0 (`steps` — стартовые предметы/эффекты) |
 | `on_horror_fail` / `on_horror_success` | Исход проверки ужаса (способность монстра, ДО потери рассудка) |
 | `on_damage_fail` / `on_damage_success` | Исход проверки ущерба (до потери здоровья/ран) |
 | `on_health_lost` / `on_sanity_lost` | После применения потери здоровья/рассудка в бою |
@@ -281,6 +282,7 @@
 | `reaction` | Реакция `on_event` (защита от потери)     | применить/отказаться |
 | `optional` | Необязательный шаг `op=optional` («можете …») | согласиться/отказаться |
 | `location` | Выбор локации `op=choose_location`        | `location` (id из `options`) |
+| `skill`    | Выбор навыка (`improve_skill` без `skill`) | `choice={"skill": "..."}` |
 | `combat`   | Немедленный бой из эффекта                | через `POST /fight` |
 | `grant`    | Передача действия (Этап 3)                | согласиться/отказаться |
 
@@ -293,6 +295,8 @@
   (`clues`/`focus`/`item_type`/`subtype`), `prompt`;
 - для `kind="location"`: `options` (допустимые id локаций), `steps`,
   `prompt`;
+- для `kind="skill"`: `options` (имена навыков), `amount` (на сколько
+  улучшить), `prompt`;
 - для `kind="combat"`: `monster_token_id`, `prompt`;
 - `location` — локация события: отложенные шаги (`take_clue`, `move`
   и т.п.) используют её после ответа игрока;
@@ -480,7 +484,9 @@ class EffectContext(BaseModel):
 | `lose`            | `target`, `health?`, `sanity?`              | Потерять здоровье/рассудок          |
 | `gain`            | `target`, `clues?`, `focus?`, `resources?`  | Получить улики/собранность/ресурсы  |
 | `spend`           | `target`, `clues?`, `focus?`, `resources?`  | Потратить (ошибка, если не хватает) |
+| `gain_ticket`     | `target`, `transport`, `count?`             | Получить билет (train/ship/airship/caravan) |
 | `modify_skill`    | `target`, `skill`, `amount`, `duration?`    | Изменить навык (жетон/эффект)       |
+| `improve_skill`   | `target`, `skill?`, `amount?`               | Улучшить навык (потолок +2); без `skill` — выбор навыка (`pending kind="skill"`) |
 | `gain_item`       | `target`, `item_type`, `card_id?`/`card_external_id?`, `name?`, `subtype?`, `spell_kind?`, `max_cost?`, `from_reserve?` | Получить предмет: по карте (забирается из колоды/сброса/резерва), либо без id — из колоды/резерва по имени или фильтру |
 | `discard_item`    | `target`, `item_type`, `card_id?`/`card_external_id?`, `subtype?` | Сбросить предмет (`card_id` может быть ссылкой `$choice.x`; без id — последний подходящий) — в сброс/колоду по правилам |
 | `gain_condition`  | `target`, `code?`, `subtype?`               | Получить состояние (из колоды по коду/категории или случайное) |
@@ -607,6 +613,9 @@ class EffectContext(BaseModel):
   В логе `GainItemLog`: `skipped` (причина), `card_id`, `card_name`,
   `owner_player_id` (у кого карта) — индикация для UI. После поиска
   конкретной карты колода тасуется.
+- Именованная карта (`gain_item name=...`): для активов сначала ищется в
+  резерве (правило «если нужная карта лежит в резерве — берём оттуда»),
+  затем в колоде/сбросе.
 - `discard_item` с фиксированным `card_id`/`card_external_id`, которого нет
   у сыщика, ничего не сбрасывает; ссылка `$choice.*` без переданного
   выбора сохраняет детерминированный запасной вариант (последний предмет).

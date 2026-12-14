@@ -37,5 +37,6 @@ class EffectTrigger(str, Enum):
     ON_HEALTH_LOST = "on_health_lost"
     ON_SANITY_LOST = "on_sanity_lost"
     ON_EVENT = "on_event"
+    ON_START = "on_start"
     PASSIVE = "passive"
     MANUAL = "manual"

@@ -42,6 +42,7 @@ from apps.game.engine.state_models import (
     MonsterCheck,
     OptionalCost,
     Skill,
+    Transport,
 )
 from apps.game.engine.traits import (
     ConditionCategory,
@@ -285,19 +286,32 @@ class LoseStep(TargetedStep):
 
 
 class GainStep(TargetedStep):
-    """Получить улики/собранность (op=gain)."""
+    """Получить улики/собранность/ресурсы (op=gain)."""
 
     op: Literal["gain"] = "gain"
     clues: int | None = None
     focus: int | None = None
+    resources: int | None = None
 
 
 class SpendStep(TargetedStep):
-    """Потратить улики/собранность (op=spend)."""
+    """Потратить улики/собранность/ресурсы (op=spend)."""
 
     op: Literal["spend"] = "spend"
     clues: int | None = None
     focus: int | None = None
+    resources: int | None = None
+
+
+class GainTicketStep(TargetedStep):
+    """Получить билет (op=gain_ticket).
+
+    `transport` — train | ship | airship | caravan (жетон транспорта).
+    """
+
+    op: Literal["gain_ticket"] = "gain_ticket"
+    transport: Transport
+    count: int = 1
 
 
 class ModifySkillStep(TargetedStep):
@@ -306,6 +320,20 @@ class ModifySkillStep(TargetedStep):
     op: Literal["modify_skill"] = "modify_skill"
     skill: Skill
     amount: int
+
+
+class ImproveSkillStep(TargetedStep):
+    """Улучшить навык (op=improve_skill) — жетон улучшения.
+
+    `skill` задан — улучшаем его; `skill=None` — игрок выбирает навык
+    (`pending_choice(kind="skill")`, ответ через `/reaction` с
+    `choice={"skill": "..."}`). Навык нельзя улучшить выше +2
+    (относительно напечатанного значения).
+    """
+
+    op: Literal["improve_skill"] = "improve_skill"
+    skill: Skill | None = None
+    amount: int = 1
 
 
 class GainItemStep(TargetedStep):
@@ -773,7 +801,9 @@ STEP_MODELS = (
     LoseStep,
     GainStep,
     SpendStep,
+    GainTicketStep,
     ModifySkillStep,
+    ImproveSkillStep,
     GainItemStep,
     DiscardItemStep,
     GainConditionStep,

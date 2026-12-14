@@ -467,6 +467,11 @@ def start_game(host, game: Game) -> Game:
     game.current_phase = "action"
     save_game_state(game, build_initial_state(game, mythos_deck))
     game.save()
+    # Стартовые предметы/эффекты сыщиков (`on_start` листа сыщика) — после
+    # сборки колод/резерва, чтобы `gain_item` честно забирал карты из колод.
+    from apps.game.engine import effect_hooks
+    effect_hooks.apply_start_effects(game)
+    game.save(update_fields=["state"])
     log(game, "Игра началась")
     broadcast_game_update(game, {"action": "game_started"})
     return game
@@ -814,7 +819,8 @@ def resolve_reaction(
     game.save(update_fields=["state"])
     kind = pending.kind
     label = {"reaction": "реакция", "optional": "необязательный шаг",
-             "grant": "передача действия", "location": "выбор локации"}.get(
+             "grant": "передача действия", "location": "выбор локации",
+             "skill": "выбор навыка"}.get(
                  kind, "выбор")
     log(game, f"{user.name}: {label} {'применён' if apply else 'отклонён'}")
     # API/WebSocket получают JSON — модели конвертируем в dict.

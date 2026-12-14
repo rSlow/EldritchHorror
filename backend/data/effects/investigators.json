@@ -1,0 +1,937 @@
+{
+  "1": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "spell",
+        "name": "Туманы Релеха"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1
+      }
+    ]
+  },
+  "2": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "spell",
+        "name": "Иссушение"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1
+      }
+    ]
+  },
+  "3": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "spell",
+        "name": "Лишение силы"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Оккультный манускрипт"
+      }
+    ]
+  },
+  "4": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "spell",
+        "name": "Защита плоти"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1
+      }
+    ]
+  },
+  "5": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Наёмный громила"
+      }
+    ]
+  },
+  "6": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Защитный амулет"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Кроличья лапка"
+      }
+    ]
+  },
+  "7": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "«Дерринджер» 18-го калибра"
+      },
+      {
+        "op": "improve_skill",
+        "target": "self"
+      }
+    ]
+  },
+  "8": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Керосин"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Револьвер 38-го калибра"
+      }
+    ]
+  },
+  "9": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "spell",
+        "name": "Пища для ума"
+      }
+    ]
+  },
+  "10": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Рыболовная сеть"
+      }
+    ]
+  },
+  "11": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Пистолет 45-го калибра"
+      }
+    ]
+  },
+  "12": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Личный помощник"
+      }
+    ]
+  },
+  "13": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Языческий фолиант"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "spell",
+        "name": "Шторм духов"
+      }
+    ]
+  },
+  "14": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "unique",
+        "name": "Старый дневник"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "spell",
+        "name": "Магическое озарение"
+      }
+    ]
+  },
+  "15": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Взломщик"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Виски"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "unique",
+        "name": "Курьерская доставка"
+      }
+    ]
+  },
+  "16": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Инвестиции"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Карманные часы"
+      }
+    ]
+  },
+  "17": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "spell",
+        "name": "Изгнание"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1
+      }
+    ]
+  },
+  "18": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Карабин"
+      },
+      {
+        "op": "improve_skill",
+        "target": "self",
+        "skill": "Воля"
+      }
+    ]
+  },
+  "19": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Минералогическое исследование"
+      },
+      {
+        "op": "improve_skill",
+        "target": "self"
+      }
+    ]
+  },
+  "20": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Обрез"
+      }
+    ]
+  },
+  "21": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Топор"
+      }
+    ]
+  },
+  "22": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Крест"
+      }
+    ]
+  },
+  "23": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Ритуальный кинжал"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "spell",
+        "name": "Глас Ра"
+      }
+    ]
+  },
+  "24": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Наручники"
+      }
+    ]
+  },
+  "25": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Кувалда"
+      }
+    ]
+  },
+  "26": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Древний фолиант"
+      }
+    ]
+  },
+  "27": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Кнут"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "unique",
+        "name": "Карта сокровищ"
+      }
+    ]
+  },
+  "28": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Карманный «Кольт» 32-го калибра"
+      }
+    ]
+  },
+  "29": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Лупа"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "unique",
+        "name": "Знай врага своего"
+      }
+    ]
+  },
+  "30": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Святая вода"
+      },
+      {
+        "op": "gain_ticket",
+        "target": "self",
+        "transport": "ship"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1
+      }
+    ]
+  },
+  "31": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "unique",
+        "name": "Зашифрованный текст"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1
+      }
+    ]
+  },
+  "32": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Счастливый талисман"
+      },
+      {
+        "op": "gain_condition",
+        "target": "self",
+        "code": "curse"
+      },
+      {
+        "op": "improve_skill",
+        "target": "self"
+      }
+    ]
+  },
+  "33": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "spell",
+        "name": "Оковы"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Помощница колдуна"
+      }
+    ]
+  },
+  "34": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "«Кольт» 25-го калибра"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Дорогие украшения"
+      },
+      {
+        "op": "gain_ticket",
+        "target": "self",
+        "transport": "ship"
+      }
+    ]
+  },
+  "35": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Томми-ган"
+      }
+    ]
+  },
+  "36": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_condition",
+        "target": "self",
+        "code": "elusiveness"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1
+      }
+    ]
+  },
+  "37": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "unique",
+        "name": "Тайное расследование"
+      },
+      {
+        "op": "gain_condition",
+        "target": "self",
+        "code": "quick_learner"
+      }
+    ]
+  },
+  "38": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Алхимическая смесь"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "unique",
+        "name": "Зарой их поглубже"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "focus": 1
+      }
+    ]
+  },
+  "39": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Бинты"
+      },
+      {
+        "op": "gain_condition",
+        "target": "self",
+        "code": "composure"
+      }
+    ]
+  },
+  "40": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "unique",
+        "name": "Кодекс мифов"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "spell",
+        "name": "Обнаружение врат"
+      }
+    ]
+  },
+  "41": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "unique",
+        "name": "Исследование измерений"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1
+      }
+    ]
+  },
+  "42": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Дневник сновидений"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "unique",
+        "name": "Смерть XIII"
+      }
+    ]
+  },
+  "43": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Шкатулка сновидений"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1
+      }
+    ]
+  },
+  "44": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Фотоаппарат"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Поиски истины"
+      }
+    ]
+  },
+  "45": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Винчестер"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1
+      }
+    ]
+  },
+  "46": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "unique",
+        "name": "Дюк"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1
+      }
+    ]
+  },
+  "47": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_condition",
+        "target": "self",
+        "code": "endurance"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1
+      }
+    ]
+  },
+  "48": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Маузер К96"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "unique",
+        "name": "Секреты Агентства"
+      }
+    ]
+  },
+  "49": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "spell",
+        "name": "Призыв бури"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "spell",
+        "name": "Вселить отвагу"
+      }
+    ]
+  },
+  "50": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Дорогой костюм"
+      }
+    ]
+  },
+  "51": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_condition",
+        "target": "self",
+        "code": "stubbornness"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1,
+        "resources": 1
+      }
+    ]
+  },
+  "52": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Библия короля Якова"
+      }
+    ]
+  },
+  "53": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Ценный сувенир"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1
+      }
+    ]
+  },
+  "54": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Счастливый портсигар"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1
+      }
+    ]
+  },
+  "55": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Кинжал душ"
+      },
+      {
+        "op": "gain_condition",
+        "target": "self",
+        "code": "possession"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1,
+        "resources": 1
+      }
+    ]
+  },
+  "56": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Бумажник казначея ложи"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Зачарованный билет"
+      },
+      {
+        "op": "spawn_monster",
+        "card_external_id": 3601,
+        "name": "Культист",
+        "location": "$ctx.location"
+      },
+      {
+        "op": "delay",
+        "target": "self"
+      }
+    ]
+  },
+  "57": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Ветхий меч"
+      },
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "unique",
+        "name": "Эрих Вайс"
+      }
+    ]
+  },
+  "58": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain_item",
+        "target": "self",
+        "item_type": "asset",
+        "name": "Лицензия пилота"
+      },
+      {
+        "op": "gain_ticket",
+        "target": "self",
+        "transport": "airship"
+      },
+      {
+        "op": "gain_condition",
+        "target": "self",
+        "code": "hunted"
+      }
+    ]
+  },
+  "59": {
+    "trigger": "on_start",
+    "steps": [
+      {
+        "op": "gain",
+        "target": "self",
+        "clues": 1
+      },
+      {
+        "op": "gain_ticket",
+        "target": "self",
+        "transport": "caravan"
+      },
+      {
+        "op": "gain",
+        "target": "self",
+        "focus": 1
+      }
+    ]
+  }
+}

@@ -335,6 +335,32 @@ def build_location_pending(
     return pending
 
 
+def build_skill_pending(
+    game: Game,
+    *,
+    player_id: int,
+    options: list[str],
+    amount: int = 1,
+    prompt: str = "",
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="skill") — выбор навыка для улучшения.
+
+    `options` — допустимые навыки (`SKILL_NAMES`), `amount` — на сколько
+    улучшить. Ответ — `/reaction` с `choice={"skill": "..."}`.
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="skill",
+        player_id=player_id,
+        target_player_id=player_id,
+        options=list(options),
+        amount=int(amount),
+        prompt=prompt,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
 def _store_pending(
     game: Game, pending: PendingChoice, *, replace_id: str | None = None
 ) -> None:
@@ -500,6 +526,8 @@ def resolve(
     kind = pending.kind
     if kind == "location":
         return _resolve_location(game, pending, location, rng=rng)
+    if kind == "skill":
+        return _resolve_skill(game, pending, choice=choice, rng=rng)
     if kind == "optional":
         return _resolve_optional(
             game, pending, apply, rng=rng, choice=choice)
@@ -672,6 +700,29 @@ def _resolve_location(
     except effects.EffectError as e:
         raise ReactionError(str(e))
 
+    return ReactionResolveResult(
+        pending=pending, applied=True, log=log)
+
+
+def _resolve_skill(
+    game: Game, pending: PendingChoice, *, rng=None, choice=None
+) -> ReactionResolveResult:
+    """Применяет выбранный игроком навык (kind="skill"): улучшение +amount."""
+    chosen = Choice.model_validate(choice or {})
+    skill = getattr(chosen, "skill", None)
+    if skill not in pending.options:
+        raise ReactionError("Недопустимый навык")
+    from apps.game.engine.state import get_investigator, save_investigator
+
+    clear_pending(game, pending.id)
+    inv = get_investigator(game, pending.player_id)
+    if inv is None:
+        raise ReactionError("Сыщик не найден")
+    amount = int(pending.amount or 1)
+    effects._apply_improve_skill(inv, skill, amount)
+    save_investigator(game, pending.player_id, inv)
+    log = [log_models.ImproveSkillLog(
+        player_id=pending.player_id, skill=skill, amount=amount)]
     return ReactionResolveResult(
         pending=pending, applied=True, log=log)
 

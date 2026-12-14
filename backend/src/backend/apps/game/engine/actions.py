@@ -128,8 +128,9 @@ class TradeItem(ActionPayload):
     def _check_value(self) -> "TradeItem":
         """Проверяет, что value соответствует типу предмета."""
         if self.type == "ticket":
-            if self.value not in ("train", "ship"):
-                raise ValueError("Билет: value должен быть 'train' или 'ship'")
+            if self.value not in ("train", "ship", "airship", "caravan"):
+                raise ValueError(
+                    "Билет: value должен быть train/ship/airship/caravan")
         elif self.type in ("clue", "focus"):
             if not isinstance(self.value, int) or self.value <= 0:
                 raise ValueError(
