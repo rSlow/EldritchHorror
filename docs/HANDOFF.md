@@ -371,6 +371,9 @@
   или на английском. Весь диалог, комментарии в коде и документация —
   на русском.
 - БД/Redis поднимаются через docker compose (db redis).
+- **`.idea/` в `.gitignore`** (с 15.12.2026): настройки PyCharm не
+  версионируются (`git rm -r --cached .idea`), IDE-файлы в `git status`
+  больше не появляются (файлы на диске остаются).
 - Тесты: cd backend && uv run python src/backend/manage.py test apps.game.
   - **Ускорено**: `manage.py test` автоматически использует
     `config.settings.test` (быстрый MD5-хешер паролей). Прогон
