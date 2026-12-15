@@ -250,9 +250,15 @@ class ArtifactItem(CardItem):
 
 
 class ConditionItem(CardItem):
-    """Состояние (Талант/Безумие/Дар/Соглашение/… )."""
+    """Состояние (Талант/Безумие/Дар/Соглашение/… ).
+
+    `code` — код типа состояния (`Card.data.meta.code`: "debt", "blessing",
+    "curse", …). Стабильнее имени карты: одинаковые состояния из разных
+    дополнений могут называться по-разному, но код один.
+    """
 
     kind: Literal["condition"] = "condition"
+    code: str = ""
 
 
 # Вид предмета → модель карты (для `gain_item`/обмена/логов).
@@ -386,15 +392,19 @@ class Inventory(BaseModel):
         return any(c.name == name for c in self.conditions)
 
     def add_condition(
-        self, name: str, *, card_id: int, side: int = 0, subtype: str = ""
+        self, name: str, *, card_id: int, side: int = 0, subtype: str = "",
+        code: str = "",
     ) -> ConditionItem:
         """Добавляет состояние (карту). Возвращает добавленный элемент.
 
         `subtype` — сырой признак карты («Безумие», «Дар», «Соглашение —
         Обычное») для сброса/поиска по категории.
+        `code` — код типа состояния (`Card.data.meta.code`: "debt",
+        "blessing", "curse", …) — стабильный идентификатор для правил.
         """
         item = ConditionItem(
-            card_id=card_id, name=name, side=side, subtype=subtype)
+            card_id=card_id, name=name, side=side, subtype=subtype,
+            code=code)
         self.conditions.append(item)
         return item
 

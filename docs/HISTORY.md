@@ -1943,3 +1943,53 @@ any/match, discard_self, once_per_round)/activate (4535 markup, сервис,
 Всего **939 тестов OK** (было 932), `manage.py check` чистый. Документы:
 `docs/effects.md` (опция `focus`), `docs/api.md`, `docs/backlog.md`,
 `docs/HANDOFF.md`.
+
+### Сессия 16.12.2026 (продолжение-16) — Аудит: типы карт и состояния по коду (не по имени)
+
+**Вопрос пользователя:** где ещё тип карты/состояние определяются русским
+именем/строкой вместо кода (активы/артефакты/уникальные активы/состояния/
+заклинания) — как «Долг» в `do_acquire`.
+
+**Исправлено:**
+- `models.py`: `Card.CardType` расширен недостающими типами (`PRELUDE`
+  «Прелюдия», `MYSTERY` «Тайна», `ADVENTURE` «Приключение», `DISASTER`
+  «Бедствие», `TASK` «Личное задание», `OUTCOME` «Награда или последствие»).
+- Русские литералы `card_type="..."` заменены на `Card.CardType.*.value`:
+  `state.CARD_TYPE_ITEMS` (тип карты → item_type), `build_condition_deck`,
+  `actions.do_acquire` (покупка актива из резерва), `services.py`
+  (Лист сыщика/Лист Древнего/Прелюдия/Карта Мифа), `api.py` (списки
+  Древних/сыщиков), `mysteries.MYSTERY_CARD_TYPE`,
+  `adventures.ADVENTURE_TYPE`, `disasters.DISASTER_TYPE`,
+  `personal.TASK_TYPE`/`OUTCOME_TYPE`.
+- Состояния по КОДУ типа (`meta.code`): `ConditionItem.code` (новое поле),
+  `Inventory.add_condition(..., code=)`; `effects.success_threshold` —
+  `blessing`/`curse` по коду (`_condition_keys`, имена — fallback для
+  старых состояний без кода); взаимная замена «Благословение» ↔
+  «Проклятие» — `MUTUALLY_EXCLUSIVE_CODES` + `_find_condition` (по коду,
+  имя — fallback); дубликат состояния в `_op_gain_condition` — по коду
+  (`_find_condition`); `_op_gain_item` — `_is_duplicate_item`: состояния
+  по коду (`state.has_condition_code`), заклинания по имени;
+  `state.has_condition_code` сначала смотрит `ConditionItem.code`, затем
+  карту в БД; `do_acquire`/`_op_gain_condition` пишут `code` при
+  добавлении состояния.
+- Тесты `ConditionCodeTests` (`test_effects.py`, 3 шт.): порог и замена
+  blessing/curse при именах «Curse»/«Blessing» по коду; дубликат
+  состояния с тем же кодом и другим именем (`gain_condition` и
+  `gain_item`). Всего **942 OK**.
+
+**Осталось по имени/тексту (осознанно, отмечено для аудита):**
+- `ancients.is_cultist_name`: монстр «Культист» — по имени карты (у
+  культистов всех Древних одно имя «Культист», кода в данных нет);
+- `mythos.py`: тип карты Мифа по `meta["Признак"]` («Событие»/«Слух»/
+  «Процесс»/«Процесс — слух») — значения данных парсера (можно вынести в
+  enum `MythosKind`);
+- `state.py` (`monster_checks`): устойчивость монстра (физическая/
+  магическая) — разбор русского текста `data` карты;
+- DSL: `has_condition` и `discard_condition` — по `name`/`subtype` (ключи
+  разметки под конкретные карты; можно добавить `code`);
+- заклинания: дубликат по имени (`_has_item_named`, копии одной карты —
+  одно имя); `take_card_copy_by_name`/`draw_deck_by_name` — поиск копии
+  по имени (правило «возьмите карту X»);
+- `traits.py`: категории/подтипы предметов и состояний — русские значения,
+  но это канонические значения данных (`meta.Признак`) в enum'ах
+  (`ItemCategory`/`ConditionCategory`/`SpellKind`/`ItemSubtype`) — ок.

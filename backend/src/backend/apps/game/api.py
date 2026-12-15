@@ -249,7 +249,7 @@ def list_expansions(request):
 @router.get("/ancients", response=list[CardBrief])
 def list_ancients(request, expansion_codes: str = ""):
     """Список Древних (опционально — по кодам дополнений через запятую)."""
-    qs = Card.objects.filter(card_type="Лист Древнего")
+    qs = Card.objects.filter(card_type=Card.CardType.ANCIENT.value)
     if expansion_codes:
         codes = [c.strip() for c in expansion_codes.split(",") if c.strip()]
         qs = qs.filter(expansion__code__in=codes)
@@ -259,7 +259,7 @@ def list_ancients(request, expansion_codes: str = ""):
 @router.get("/investigators", response=list[CardBrief])
 def list_investigators(request, expansion_codes: str = ""):
     """Список сыщиков (опционально — по кодам дополнений)."""
-    qs = Card.objects.filter(card_type="Лист сыщика")
+    qs = Card.objects.filter(card_type=Card.CardType.INVESTIGATOR.value)
     if expansion_codes:
         codes = [c.strip() for c in expansion_codes.split(",") if c.strip()]
         qs = qs.filter(expansion__code__in=codes)

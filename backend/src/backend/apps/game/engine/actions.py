@@ -33,6 +33,7 @@ from apps.game.engine.results import (
     InventoryTriggerResult,
 )
 from apps.game.engine.state import (
+    condition_code,
     has_condition_code,
     load_game_state,
     resolve_location_id,
@@ -653,7 +654,8 @@ def do_acquire(
     for card_id in buy_card_ids:
         if card_id not in reserve:
             raise ActionError("Актив не в резерве")
-        card = Card.objects.filter(id=card_id, card_type="Актив").first()
+        card = Card.objects.filter(
+            id=card_id, card_type=Card.CardType.ASSET.value).first()
         if not card:
             raise ActionError(f"Актив {card_id} не найден")
         base_price = int(card.cost or 0)
@@ -695,6 +697,7 @@ def do_acquire(
                 debt.name or "Долг",
                 card_id=debt.id,
                 subtype=debt.subtype or "",
+                code=condition_code(debt) or "debt",
             )
 
     for pid, inv_model in invs.items():

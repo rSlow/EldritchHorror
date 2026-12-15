@@ -23,7 +23,7 @@ from apps.game.engine.state_models import Deck, GameState, LocationType
 from apps.game.engine.triggers import EffectTrigger
 from apps.game.models import Card, Game
 
-DISASTER_TYPE = "Бедствие"
+DISASTER_TYPE = Card.CardType.DISASTER.value
 
 
 def build_disaster_deck(

@@ -24,8 +24,8 @@ from apps.game.engine.state_models import (
 )
 from apps.game.models import Card, Game
 
-TASK_TYPE = "Личное задание"
-OUTCOME_TYPE = "Награда или последствие"
+TASK_TYPE = Card.CardType.TASK.value
+OUTCOME_TYPE = Card.CardType.OUTCOME.value
 TOKEN_KINDS = ("clue", "elder", "health", "sanity")
 
 

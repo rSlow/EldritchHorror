@@ -35,7 +35,7 @@ from apps.game.engine.state_models import (
 )
 
 # Тип карт тайн в данных (Card.card_type)
-MYSTERY_CARD_TYPE = "Тайна"
+MYSTERY_CARD_TYPE = Card.CardType.MYSTERY.value
 # Сколько тайн нужно разгадать по умолчанию (если лист Древнего без фразы)
 DEFAULT_MYSTERIES_REQUIRED = 3
 

@@ -191,7 +191,7 @@ def select_investigator(user, game: Game, investigator_id: int) -> Player:
         raise LobbyError("Вы не в этой комнате")
 
     investigator = Card.objects.filter(
-        id=investigator_id, card_type="Лист сыщика"
+        id=investigator_id, card_type=Card.CardType.INVESTIGATOR.value
     ).first()
     if not investigator:
         raise LobbyError("Сыщик не найден")
@@ -262,7 +262,7 @@ def update_settings(host, game: Game, **fields) -> Game:
         game.turn_order_mode = fields["turn_order_mode"]
     if "ancient_id" in fields:
         ancient = Card.objects.filter(
-            id=fields["ancient_id"], card_type="Лист Древнего"
+            id=fields["ancient_id"], card_type=Card.CardType.ANCIENT.value
         ).first()
         if not ancient:
             raise LobbyError("Древний не найден")
@@ -276,7 +276,7 @@ def update_settings(host, game: Game, **fields) -> Game:
             game.prelude = None
         else:
             prelude = Card.objects.filter(
-                id=prelude_id, card_type="Прелюдия"
+                id=prelude_id, card_type=Card.CardType.PRELUDE.value
             ).first()
             if not prelude:
                 raise LobbyError("Прелюдия не найдена")
@@ -386,7 +386,7 @@ def build_mythos_deck(game: Game) -> list[MythosCardRef]:
     config = game.mythos_config
 
     # Пул мифов, отфильтрованный по дополнениям
-    mythos_qs = Card.objects.filter(card_type="Карта Мифа")
+    mythos_qs = Card.objects.filter(card_type=Card.CardType.MYTHOS.value)
     if game.expansions.exists():
         mythos_qs = mythos_qs.filter(expansion__in=game.expansions.all())
 

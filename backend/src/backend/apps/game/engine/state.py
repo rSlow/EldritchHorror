@@ -112,13 +112,14 @@ ITEM_DECK_ATTRS = {
     "condition": "condition_deck",
     "unique": "unique_deck",
 }
-# Тип карты → item_type
+# Тип карты → item_type (ключи — значения Card.CardType, чтобы не
+# дублировать русские литералы типов карт по коду).
 CARD_TYPE_ITEMS = {
-    "Актив": "asset",
-    "Уникальный актив": "unique",
-    "Артефакт": "artifact",
-    "Заклинание": "spell",
-    "Состояние": "condition",
+    Card.CardType.ASSET.value: "asset",
+    Card.CardType.UNIQUE_ASSET.value: "unique",
+    Card.CardType.ARTIFACT.value: "artifact",
+    Card.CardType.SPELL.value: "spell",
+    Card.CardType.CONDITION.value: "condition",
 }
 # Резерв активов (лицом вверх) по правилам
 RESERVE_SIZE = 4
@@ -221,7 +222,7 @@ def build_condition_deck(
     rng = rng or random.Random()
     expansion_codes = set(game.expansions.values_list("code", flat=True))
 
-    qs = Card.objects.filter(card_type="Состояние")
+    qs = Card.objects.filter(card_type=Card.CardType.CONDITION.value)
     if expansion_codes:
         qs = qs.filter(expansion__code__in=expansion_codes)
     ids = list(qs.values_list("id", flat=True))
@@ -355,7 +356,15 @@ def has_condition_code(game: Game, player_id: int, code: str) -> bool:
     wanted = str(code or "").strip().lower()
     if not wanted:
         return False
-    card_ids = [c.card_id for c in inv.inventory.conditions if c.card_id]
+    card_ids: list[int] = []
+    for item in inv.inventory.conditions:
+        # Сначала сохранённый в состоянии код (быстро, без БД)…
+        stored = str(getattr(item, "code", "") or "").strip().lower()
+        if stored == wanted:
+            return True
+        # …затем код карты в БД (состояния, добавленные до появления поля).
+        if item.card_id:
+            card_ids.append(item.card_id)
     if not card_ids:
         return False
     for card in Card.objects.filter(id__in=card_ids):

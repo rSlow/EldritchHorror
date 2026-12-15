@@ -33,7 +33,7 @@ from apps.game.engine.state_models import AdventureState
 from apps.game.engine.triggers import EffectTrigger
 from apps.game.models import Card, Game
 
-ADVENTURE_TYPE = "Приключение"
+ADVENTURE_TYPE = Card.CardType.ADVENTURE.value
 STAGE_ORDER = ("I", "II", "III", "IV")
 
 

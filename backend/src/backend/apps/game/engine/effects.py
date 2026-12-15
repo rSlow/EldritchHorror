@@ -387,29 +387,84 @@ def pay_clues(
 # Состояния, меняющие порог успеха проверки
 CONDITION_BLESSED = "Благословение"   # успех на 4, 5, 6
 CONDITION_CURSED = "Проклятие"        # успех только на 6
+# Коды типов состояний (`Card.data.meta.code`) — стабильнее имён карт
+# (имя может отличаться в другом дополнении/переводе, код один).
+CONDITION_BLESSED_CODE = "blessing"
+CONDITION_CURSED_CODE = "curse"
 
 # Взаимно заменяющие состояния (взяв одно — сбрасываешь другое)
 MUTUALLY_EXCLUSIVE = {
     CONDITION_BLESSED: CONDITION_CURSED,
     CONDITION_CURSED: CONDITION_BLESSED,
 }
+# То же по кодам типов: код → (код противоположного, имя для совместимости)
+MUTUALLY_EXCLUSIVE_CODES = {
+    CONDITION_BLESSED_CODE: (CONDITION_CURSED_CODE, CONDITION_CURSED),
+    CONDITION_CURSED_CODE: (CONDITION_BLESSED_CODE, CONDITION_BLESSED),
+}
+
+
+def _condition_keys(inv: dict[str, Any]) -> tuple[set[str], set[str]]:
+    """(коды, имена) состояний сыщика — для проверок «есть ли состояние».
+
+    Коды (`meta.code`: "blessing", "curse", …) — основной ключ; имена
+    оставлены для совместимости со старыми состояниями без `code`.
+    """
+    codes: set[str] = set()
+    names: set[str] = set()
+    if hasattr(inv, "inventory"):
+        for item in inv.inventory.conditions:
+            code = str(getattr(item, "code", "") or "").strip().lower()
+            if code:
+                codes.add(code)
+            name = getattr(item, "name", "")
+            if name:
+                names.add(name)
+    else:
+        raw = inv.get("inventory", {}).get("conditions", [])
+        for c in raw:
+            if isinstance(c, dict):
+                code = str(c.get("code") or "").strip().lower()
+                if code:
+                    codes.add(code)
+                name = c.get("name")
+                if name:
+                    names.add(name)
+            elif c:
+                names.add(c)
+    return codes, names
+
+
+def _find_condition(inv, *, code: str = "", name: str = ""):
+    """Находит состояние сыщика по коду типа (`meta.code`) или имени.
+
+    Возвращает `ConditionItem` или None. Код — приоритетный ключ.
+    """
+    items = getattr(inv.inventory, "conditions", [])
+    wanted = str(code or "").strip().lower()
+    if wanted:
+        for item in items:
+            if str(getattr(item, "code", "") or "").strip().lower() == wanted:
+                return item
+    if name:
+        for item in items:
+            if item.name == name:
+                return item
+    return None
 
 
 def success_threshold(inv: dict[str, Any]) -> int:
     """Порог успеха проверки с учётом состояний сыщика.
 
-    По умолчанию 5 (успех на 5-6). «Благословение» → 4 (успех на 4-6),
-    «Проклятие» → 6 (успех только на 6). Если есть оба (не должно
-    случаться из-за взаимной замены) — берём худший (6).
+    По умолчанию 5 (успех на 5-6). «Благословение» (`meta.code ==
+    "blessing"`) → 4 (успех на 4-6), «Проклятие» (`meta.code == "curse"`)
+    → 6 (успех только на 6). Если есть оба (не должно случаться из-за
+    взаимной замены) — берём худший (6).
     """
-    if hasattr(inv, "inventory"):
-        names = inv.inventory.condition_names()
-    else:
-        raw = inv.get("inventory", {}).get("conditions", [])
-        names = [c.get("name") if isinstance(c, dict) else c for c in raw]
-    if CONDITION_CURSED in names:
+    codes, names = _condition_keys(inv)
+    if CONDITION_CURSED_CODE in codes or CONDITION_CURSED in names:
         return 6
-    if CONDITION_BLESSED in names:
+    if CONDITION_BLESSED_CODE in codes or CONDITION_BLESSED in names:
         return 4
     return 5
 
@@ -1532,7 +1587,8 @@ def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
                 if drawn is None:
                     break
                 if (step.item_type in ("spell", "condition")
-                        and _has_item_named(inv, bucket, drawn.name)):
+                        and _is_duplicate_item(
+                            game, pid, inv, bucket, drawn)):
                     # «Не более одного экземпляра каждого»: дубликат в сброс,
                     # тянем следующую карту.
                     return_card_to_deck(game, drawn, rng=ctx.rng)
@@ -1594,6 +1650,24 @@ def _has_item_named(inv: InvestigatorState, bucket: str, name: str) -> bool:
     )
 
 
+def _is_duplicate_item(
+    game: Game, pid: int, inv: InvestigatorState, bucket: str, card: Card
+) -> bool:
+    """Дубликат заклинания/состояния у сыщика («не более 1 экземпляра»).
+
+    Состояния сравниваются по коду типа (`meta.code` — стабильнее имени:
+    одно состояние из разных дополнений может называться по-разному),
+    заклинания — по имени (копии одной карты имеют одно имя).
+    """
+    if bucket == "conditions":
+        from apps.game.engine.state import condition_code, has_condition_code
+
+        code = condition_code(card)
+        if code and has_condition_code(game, pid, code):
+            return True
+    return _has_item_named(inv, bucket, card.name)
+
+
 def _op_discard_item(game, step: effect_models.DiscardItemStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
@@ -1652,12 +1726,15 @@ def _item_bucket(item_type: str) -> str:
 def _op_gain_condition(game, step: effect_models.GainConditionStep, ctx: EffectContext):
     """Получить состояние из колоды (по коду/категории или случайное).
 
-    Дубликат (состояние с таким именем уже есть у сыщика) сбрасывается и
-    карта тянется снова — «не более одного экземпляра каждого».
+    Дубликат (состояние с тем же кодом типа `meta.code` — а для старых
+    состояний без кода по имени — уже есть у сыщика) сбрасывается и карта
+    тянется снова: «не более одного экземпляра каждого». Взаимная замена
+    «Благословение» ↔ «Проклятие» — тоже по коду типа.
     """
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     from apps.game.engine.state import (
+        condition_code,
         draw_condition,
         load_game_state,
         return_card_to_deck,
@@ -1670,7 +1747,8 @@ def _op_gain_condition(game, step: effect_models.GainConditionStep, ctx: EffectC
         if card is None:
             raise EffectError("Карта состояния не найдена")
         take_card_from_decks(game, card, rng=ctx.rng)
-        if inv.inventory.has_condition(card.name):
+        if _find_condition(
+                inv, code=condition_code(card), name=card.name) is not None:
             return_card_to_deck(game, card, rng=ctx.rng)
             card = None
     else:
@@ -1683,7 +1761,9 @@ def _op_gain_condition(game, step: effect_models.GainConditionStep, ctx: EffectC
                 subtype=step.subtype or None, rng=ctx.rng)
             if drawn is None:
                 break
-            if inv.inventory.has_condition(drawn.name):
+            if _find_condition(
+                    inv, code=condition_code(drawn),
+                    name=drawn.name) is not None:
                 return_card_to_deck(game, drawn, rng=ctx.rng)
                 continue
             card = drawn
@@ -1694,15 +1774,20 @@ def _op_gain_condition(game, step: effect_models.GainConditionStep, ctx: EffectC
         return log_models.GainConditionLog(player_id=pid, name=step.name)
 
     name = card.name
+    code = condition_code(card)
     # Взаимная замена: Благословение и Проклятие гасят друг друга
-    opposite = MUTUALLY_EXCLUSIVE.get(name)
     replaced = None
-    if opposite and inv.inventory.has_condition(opposite):
-        inv.inventory.remove_condition(opposite)
-        replaced = opposite
-    if not inv.inventory.has_condition(name):
+    opposite = MUTUALLY_EXCLUSIVE_CODES.get(code)
+    if opposite:
+        opposite_code, opposite_name = opposite
+        found = _find_condition(
+            inv, code=opposite_code, name=opposite_name)
+        if found is not None:
+            inv.inventory.conditions.remove(found)
+            replaced = found.name
+    if _find_condition(inv, code=code, name=name) is None:
         inv.inventory.add_condition(
-            name, card_id=card.id, subtype=card.subtype or "")
+            name, card_id=card.id, subtype=card.subtype or "", code=code)
     _save_inv(game, pid, inv)
     clue_offers, debt_offers, reveal_offers = notify_condition_gained(
         game, pid, card, rng=ctx.rng)

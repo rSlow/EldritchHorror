@@ -2554,3 +2554,73 @@ class AdvanceOmenStepTests(EffectsTestBase):
         res = effects.apply_effect(self.game, eff, {"player_id": 1})
         self.assertEqual(res["log"][0].omen, 3)
         self.assertEqual(res["log"][0].symbol, "синий")
+
+
+class ConditionCodeTests(EffectsTestBase):
+    """Состояния определяются по коду типа (`meta.code`), а не по имени."""
+
+    def _make_condition(self, ext_id, name, code):
+        return Card.objects.create(
+            external_id=ext_id, name=name, card_type="Состояние",
+            data={"meta": {"code": code}}, effect={})
+
+    def _set_deck(self, cards):
+        self.game.state["condition_deck"] = {
+            "cards": [c.id for c in cards], "discard": [],
+        }
+        self.game.save(update_fields=["state"])
+
+    def _gain(self, **step):
+        step.setdefault("op", "gain_condition")
+        step.setdefault("target", "self")
+        return effects.apply_effect(
+            self.game, {"steps": [step]}, {"player_id": 1})
+
+    def test_curse_and_blessing_by_code_other_names(self):
+        """Имена «Curse»/«Blessing» — порог и замена работают по коду."""
+        from apps.game.engine.state import get_investigator
+
+        curse = self._make_condition(96101, "Curse", "curse")
+        blessing = self._make_condition(96102, "Blessing", "blessing")
+        self._set_deck([curse, blessing])
+        self._gain(code="curse")
+        cond = self.inv(1)["inventory"]["conditions"][0]
+        self.assertEqual(cond["name"], "Curse")
+        self.assertEqual(cond["code"], "curse")
+        inv = get_investigator(self.game, 1)
+        self.assertEqual(effects.success_threshold(inv), 6)
+        # Благословение заменяет Проклятие (по коду, имена другие)
+        res = self._gain(code="blessing")
+        self.assertEqual(res["log"][0].replaced, "Curse")
+        conds = self.inv(1)["inventory"]["conditions"]
+        self.assertEqual([c["name"] for c in conds], ["Blessing"])
+        self.assertEqual(conds[0]["code"], "blessing")
+        inv = get_investigator(self.game, 1)
+        self.assertEqual(effects.success_threshold(inv), 4)
+
+    def test_duplicate_condition_by_code_different_name(self):
+        """Второе состояние с тем же кодом (другое имя) не добавляется."""
+        debt = self._make_condition(96103, "Долг", "debt")
+        other_debt = self._make_condition(96104, "Bank Debt", "debt")
+        self._set_deck([debt, other_debt])
+        self._gain(card_id=debt.id)
+        self._gain(card_id=other_debt.id)
+        conds = self.inv(1)["inventory"]["conditions"]
+        self.assertEqual(len(conds), 1)
+        self.assertEqual(conds[0]["name"], "Долг")
+
+    def test_gain_item_condition_duplicate_by_code(self):
+        """`gain_item` состояния: дубликат по коду (имя другое) — skipped."""
+        debt = self._make_condition(96105, "Долг", "debt")
+        other_debt = self._make_condition(96106, "Bank Debt", "debt")
+        self._set_deck([debt, other_debt])
+        self._gain(card_id=debt.id)
+        res = effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "gain_item", "target": "self",
+                       "item_type": "condition"}]},
+            {"player_id": 1})
+        self.assertEqual(res["log"][0].skipped,
+                         "колода пуста или все карты уже есть у сыщика")
+        conds = self.inv(1)["inventory"]["conditions"]
+        self.assertEqual([c["name"] for c in conds], ["Долг"])
