@@ -8,3 +8,4 @@ node_modules/
 dist/
 build/
 backend/data/cards/
+docs/HISTORY.md
