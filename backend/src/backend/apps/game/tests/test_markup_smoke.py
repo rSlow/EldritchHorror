@@ -137,22 +137,26 @@ def _mythos_kind(raw: dict) -> str | None:
 
 
 def _iter_steps(steps):
-    """Обходит шаги разметки рекурсивно (ветки/варианты/отложенные шаги)."""
-    for step in steps or []:
+    """Обходит шаги разметки рекурсивно (ветки/варианты/отложенные шаги).
+
+    Рекурсия — только по спискам шагов: одноимённые числовые поля (например
+    `advance_omen.steps` — число делений знамения) не обходятся.
+    """
+    if not isinstance(steps, list):
+        return
+    for step in steps:
         if not isinstance(step, dict):
             continue
         yield step
-        yield from _iter_steps(step.get("then"))
-        yield from _iter_steps(step.get("else"))
-        yield from _iter_steps(step.get("steps"))
+        for key in ("then", "else", "steps", "victory_steps",
+                    "otherwise_steps"):
+            yield from _iter_steps(step.get(key))
         for variant in step.get("variants") or []:
             if isinstance(variant, dict):
                 yield from _iter_steps(variant.get("steps"))
         for branch in step.get("branches") or []:
             if isinstance(branch, dict):
                 yield from _iter_steps(branch.get("steps"))
-        for key in ("victory_steps", "otherwise_steps"):
-            yield from _iter_steps(step.get(key))
 
 
 @lru_cache(maxsize=1)

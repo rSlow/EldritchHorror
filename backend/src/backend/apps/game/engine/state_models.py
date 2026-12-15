@@ -783,6 +783,8 @@ class OptionalCost(BaseModel):
     """Цена необязательного шага (`op=optional`, `PendingChoice.cost`).
 
     `None` означает «цены нет»; 0 — явно указанный ноль (`paid=True`).
+    `clues` — потратить улики, `focus` — собранность, `resources` —
+    жетоны ресурсов («можете потратить 1 ресурс, чтобы …»: 1242, 1248);
     `item_type` — сбросить 1 предмет указанного вида (заклинание и т.п.);
     `subtype` — уточнение предмета по признаку («Союзник», «оружие»,
     «Ореол»; см. `traits.parse_traits`). Если подходящего предмета нет,
@@ -793,6 +795,7 @@ class OptionalCost(BaseModel):
 
     clues: int | None = None
     focus: int | None = None
+    resources: int | None = None
     item_type: ItemType | None = None
     subtype: TraitTag | None = None
 

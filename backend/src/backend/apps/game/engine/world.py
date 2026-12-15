@@ -100,6 +100,19 @@ def location_type(world: dict[str, WorldLocation], location: str) -> str:
     return place.type if place else ""
 
 
+def named_cities(world: dict[str, WorldLocation]) -> list[str]:
+    """Id «именных» городских локаций поля (1231 «Знамения Каркозы»).
+
+    Именные города — локации с типом «город» и собственным именем
+    (`kind == "city"`, `type == "city"`): Аркхэм, Лондон, Токио, …
+    Нумерованные клетки (`kind == "space"`) не входят: у них нет имени
+    («Клетка 6»). Возвращает отсортированный список id локаций.
+    """
+    return sorted(
+        location_id for location_id, place in world.items()
+        if place.kind == "city" and place.type == "city")
+
+
 def location_decks(
     world: dict[str, WorldLocation], location: str
 ) -> list[str]:

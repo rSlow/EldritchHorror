@@ -2150,3 +2150,58 @@ any/match, discard_self, once_per_round)/activate (4535 markup, сервис,
   `Card.objects.in_bulk` вместо запроса на каждую просмотренную карту.
 - Тесты: **985 тестов OK** (было 982), `manage.py check` чистый,
   `mark_effects --validate`: 146 карт, ошибок 0.
+
+### Сессия 16.12.2026 (продолжение-21) — Разметка оставшихся 28 «Общих контактов» (48/48) + механики
+
+**Механики (DSL/движок):**
+- `spawn_monster` обобщён фильтром локаций `each_location` (`SpawnLocationFilter`:
+  `named_city` — именные города (kind=city; `world.named_cities`),
+  `city`/`wild`/`sea` — по типу локации, `gate` — локации с открытыми
+  вратами): выкладывает по `count` монстров в КАЖДУЮ подходящую локацию
+  (1231 «Знамения Каркозы»). Монстр берётся по карте (`card_id`/
+  `card_external_id`), по имени `name` (`toughness`/`epic`) или — если
+  карта/имя не заданы — **вслепую из колоды обычных монстров**
+  (`mythos._make_monster`; пустая колода → заглушка с параметрами шага).
+  Выкладка вынесена в `effects._spawn_single_monster` (+ `_spawn_locations`);
+  в `SpawnMonsterLog` добавлено `locations` (пишется, когда локаций > 1).
+- `move.random_location: true` — «переместитесь в случайную локацию»
+  (1219): локация по правилу «Случайные локации» (`mythos.random_location`
+  — верхний жетон банка улик, в сброс); пустой банк → pending-выбор
+  ведущего (`lead_location_pending`). `MoveStep.to_location` стал
+  необязательным (валидатор: нужна `to_location` или `random_location`).
+- `OptionalCost.resources` — цена необязательного шага жетонами ресурсов
+  («можете потратить 1 ресурс, чтобы …»: 1242, 1248): проверка в
+  `effects._op_optional` (не хватает — `else`/пропуск), оплата в
+  `reactions._resolve_optional` (`spend_resources`, `paid`).
+- `docs/effects.md`: `optional` (цена-ресурсы), `spawn_monster`
+  (`each_location`), `move` (`random_location`).
+
+**Разметка (core.json — 109 карт; все 48 «Общих контактов»):** добавлены
+1204, 1205, 1210, 1211, 1212, 1213, 1219, 1221, 1222, 1223, 1224, 1225,
+1226, 1227, 1229, 1230, 1231, 1232, 1233, 1234, 1236, 1237, 1240, 1242,
+1244, 1245, 1247, 1248 (все три зоны). Использованы: `check` с
+`modifier`, `optional` (цена улики/собранность/ресурсы, `else`),
+`choose_effect`, `choose_location` (соседняя), `nearest_location`
+(ближайший город) + `move`, `move.random_location`, `choose_gate` +
+`move`, `spawn_monster.each_location="named_city"`, `advance_omen`,
+`open_gate`, `discard_tickets` (`transport="ship"`), `ambush`, `delay`,
+`improve_skill`/`modify_skill`, состояния по коду (`leg_injury`,
+`back_injury`, `head_injury`, `paranoia`, `imprisonment`, `curse`,
+`blessing`, `hallucinations`, `amnesia`, `hypothermia`, `illness`,
+`wanted`, `possession`, `obsession_utp`, `despair`, `debt`, `pact`,
+`promise_of_power`, `dark_pact`) и по категории (Талант, Безумие,
+Напасть, Травма, Дар), предметы по подтипу/имени («Этьен-Лоран»,
+«Холпин Чалмерс», «Карта сокровищ», «Старый дневник», «Луна XVIII»,
+«Секреты Агентства»).
+
+**Тесты:** +26 (всего **1011 тестов OK**): 19 в
+`test_general_contacts_markup.py` (1211 optional+выбор, 1212
+резерв/колода, 1219 случайная локация, 1226 травма/ухудшение, 1231
+монстры в именных городах, 1232 врата за «Обещание могущества», 1233
+собранность vs рассудок, 1234 врата/ближайший город + билеты, 1236
+знамение+Луна, 1242/1248 цена-ресурс: согласие/отказ/нехватка) и 7 в
+`test_effects.py` (`move.random_location`, `spawn_monster.each_location`
+для `named_city`/`city`/`gate`, слепая выкладка из колоды, валидация
+`move`/`each_location`). `mark_effects --validate`: 174 карты, 0
+ошибок; разметка применена к БД (`mark_effects`). Простые карты
+покрыты авто-smoke (`test_markup_smoke.py`).

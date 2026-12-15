@@ -163,6 +163,17 @@ class MoveDelayTests(EffectsTestBase):
         effects.apply_effect(self.game, eff, {"player_id": 1})
         self.assertEqual(self.inv(1)["location_id"], "rome")
 
+    def test_move_random_location(self):
+        # «Переместитесь в случайную локацию» — верхний жетон банка улик
+        self.game.state["clue_deck"] = {
+            "cards": [{"location_id": "rome"}], "discard": []}
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "move", "target": "self",
+                          "random_location": True}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["location_id"], "rome")
+        self.assertEqual(self.game.state["clue_deck"]["cards"], [])
+
     def test_delay(self):
         eff = {"steps": [{"op": "delay", "target": "self"}]}
         effects.apply_effect(self.game, eff, {"player_id": 1})
@@ -280,6 +291,82 @@ class MonsterTests(EffectsTestBase):
         self.assertEqual(m["name"], "Орда зомби")
         self.assertEqual(m["toughness"], 7)
         self.assertTrue(m["epic"])
+
+    def _spawn_world(self):
+        """Мир для `each_location`: 2 именных города + 2 «клетки»."""
+        self.game.state["world"] = {
+            "arkham": {"id": "arkham", "name": "Аркхэм", "kind": "city",
+                       "type": "city"},
+            "london": {"id": "london", "name": "Лондон", "kind": "city",
+                       "type": "city"},
+            "space-5": {"id": "space-5", "name": "Клетка 5", "kind": "space",
+                        "type": "city"},
+            "space-9": {"id": "space-9", "name": "Клетка 9", "kind": "space",
+                        "type": "wild"},
+        }
+        self.game.state["monster_deck"] = {"cards": [], "discard": []}
+        self.game.save(update_fields=["state"])
+
+    def test_spawn_monster_each_named_city(self):
+        self._spawn_world()
+        eff = {"steps": [{
+            "op": "spawn_monster", "each_location": "named_city",
+            "name": "Прислужник", "toughness": 2}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        monsters = self.game.state["monsters"]
+        # Только именные города (kind=city): «Клетка 5» (type=city) — нет
+        self.assertEqual(
+            sorted(m["location_id"] for m in monsters),
+            ["arkham", "london"])
+        self.assertTrue(all(m["name"] == "Прислужник" for m in monsters))
+        self.assertTrue(all(m["toughness"] == 2 for m in monsters))
+        self.assertEqual(res["log"][0].locations, ["arkham", "london"])
+
+    def test_spawn_monster_each_city_type_includes_cells(self):
+        self._spawn_world()
+        eff = {"steps": [{
+            "op": "spawn_monster", "each_location": "city",
+            "name": "Тень"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(
+            sorted(m["location_id"] for m in self.game.state["monsters"]),
+            ["arkham", "london", "space-5"])
+
+    def test_spawn_monster_each_gate_location(self):
+        self._spawn_world()
+        self.game.state["gates"] = [
+            {"location_id": "arkham", "symbol": "синий"},
+            {"location_id": "london", "symbol": "синий"},
+        ]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{
+            "op": "spawn_monster", "each_location": "gate",
+            "name": "Культист"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(
+            sorted(m["location_id"] for m in self.game.state["monsters"]),
+            ["arkham", "london"])
+
+    def test_spawn_monster_without_card_draws_from_deck(self):
+        from apps.game.models import Card
+        card = Card.objects.create(
+            external_id=99002, name="Гуль", card_type="Монстр",
+            data={"meta": {"Стойкость": "3"}}, effect={},
+        )
+        self._spawn_world()
+        self.game.state["world"] = {
+            "arkham": {"id": "arkham", "name": "Аркхэм", "kind": "city",
+                       "type": "city"},
+        }
+        self.game.state["monster_deck"] = {
+            "cards": [card.id], "discard": []}
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "spawn_monster", "location": "arkham"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        m = self.game.state["monsters"][0]
+        self.assertEqual(m["card_id"], card.id)
+        self.assertEqual(m["name"], "Гуль")
+        self.assertEqual(m["toughness"], 3)
 
 
 class DoomClueTests(EffectsTestBase):
@@ -849,6 +936,18 @@ class ValidateTests(EffectsTestBase):
         eff = {"steps": [{"op": "restore", "health": "много"}]}
         with self.assertRaises(effects.EffectError):
             effects.apply_effect(self.game, eff, {"player_id": 1})
+
+    def test_move_needs_target_or_random(self):
+        """`move` требует `to_location` или `random_location`."""
+        errors = effects.validate_effect({"steps": [{"op": "move",
+                                                     "target": "self"}]})
+        self.assertTrue(any("move" in e for e in errors))
+
+    def test_spawn_monster_bad_location_filter(self):
+        """`each_location` — только известные фильтры локаций."""
+        errors = effects.validate_effect({"steps": [{
+            "op": "spawn_monster", "each_location": "nowhere"}]})
+        self.assertTrue(any("each_location" in e for e in errors))
 
 
 class BlessingCurseTests(EffectsTestBase):

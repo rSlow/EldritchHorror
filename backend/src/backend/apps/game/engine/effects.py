@@ -1881,11 +1881,34 @@ def _op_discard_condition(game, step: effect_models.DiscardConditionStep, ctx: E
 
 
 def _op_move(game, step: effect_models.MoveStep, ctx: EffectContext):
+    """Перемещает сыщика (op=move): в `to_location` или случайную локацию.
+
+    `random_location` — локация по правилу «Случайные локации»
+    (`mythos.random_location`: верхний жетон банка улик). Если банк и
+    сброс улик пусты — локацию выбирает ведущий (pending `kind="location"`
+    с шагом перемещения).
+    """
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    to_location = resolve_location_id(
-        _state(game).world, _resolve(step.to_location, ctx)
-    )
+    if step.random_location:
+        from apps.game.engine import mythos
+
+        to_location = mythos.random_location(game, rng=ctx.rng) or ""
+        if not to_location:
+            mythos.lead_location_pending(
+                game,
+                prompt="Выберите локацию для перемещения",
+                steps=[bind_ctx(
+                    {"op": "move", "target": "$ctx.player_id",
+                     "to_location": "$choice.location"}, ctx)],
+            )
+            return log_models.MoveLog(
+                player_id=pid, from_location=inv.location_id,
+                to_location=inv.location_id)
+    else:
+        to_location = resolve_location_id(
+            _state(game).world, _resolve(step.to_location, ctx)
+        )
     if not to_location:
         raise EffectError("Не указана целевая локация для перемещения")
     old = inv.location_id
@@ -2148,82 +2171,135 @@ def _op_remove_monsters_in_location(
         location=location, removed=removed, skipped=skipped)
 
 
+def _spawn_locations(state, filt: str) -> list[str]:
+    """Локации поля по фильтру `spawn_monster.each_location`.
+
+    `named_city` — именные города (`world.named_cities`: Аркхэм, Лондон, …;
+    «Клетка N» — нет); `city`/`wild`/`sea` — по типу локации
+    (`WorldLocation.type`); `gate` — локации с открытыми вратами.
+    Возвращает отсортированный список id локаций (пусто — подходящих нет).
+    """
+    from apps.game.engine import world as world_mod
+
+    if filt == "named_city":
+        return world_mod.named_cities(state.world)
+    if filt == "gate":
+        return sorted({gate.location_id for gate in state.gates})
+    return sorted(
+        loc_id for loc_id, place in state.world.items()
+        if place.type == filt)
+
+
 def _op_spawn_monster(
     game, step: effect_models.SpawnMonsterStep, ctx: EffectContext
 ):
-    """Выкладывает монстра(ов) на поле.
+    """Выкладывает монстров на поле (op=spawn_monster).
 
-    Если задан `card_id` — берёт имя/стойкость/тип из карты монстра
-    (так появляются эпические монстры по указанию слуха/тайны/расплаты).
-    Иначе — использует явные параметры шага (name/toughness/epic).
+    Одна локация (`location`, по умолчанию ctx.location; спец-значения
+    `expedition`/`ruins`/`gate`/`gate:<знак>`) или КАЖДАЯ подходящая
+    локация (`each_location`: `named_city` — именные города, `city`/
+    `wild`/`sea` — по типу локации, `gate` — локации с открытыми
+    вратами: 1231 «Знамения Каркозы»). В каждую локацию выкладывается
+    `count` монстров: по карте (`card_id`/`card_external_id`, так
+    появляются эпические монстры по указанию слуха/тайны/расплаты), по
+    имени `name` (параметры `toughness`/`epic`) или вслепую из колоды
+    обычных монстров. Для каждого выложенного разыгрывается `on_spawn`.
     """
-    location = _board_location(
-        _state(game), _resolve(step.location, ctx), ctx.location)
+    from apps.game.engine import effect_hooks
+
+    state = _state(game)
     count = max(0, _amount(step.count, ctx, 1) or 1)
-    card_id = _resolve(step.card_id, ctx)
+    if step.each_location:
+        locations = _spawn_locations(state, step.each_location)
+    else:
+        locations = [_board_location(
+            state, _resolve(step.location, ctx), ctx.location)]
     card = None
+    card_id = _resolve(step.card_id, ctx)
     if card_id is not None:
         card = Card.objects.filter(id=card_id).first()
     elif step.card_external_id is not None:
         card = Card.objects.filter(external_id=step.card_external_id).first()
 
-    if card is not None:
-        meta = (card.data or {}).get("meta", {}) or {}
-        from apps.game.engine.state import monster_checks, parse_toughness
-        card_toughness = parse_toughness(meta.get("Стойкость", "1"), game)
-        card_horror, card_damage = monster_checks(card)
-        base_name = card.name
-        base_toughness = card_toughness
-        base_epic = card.card_type == Card.CardType.EPIC_MONSTER
-    else:
-        base_name = step.name or Card.CardType.MONSTER
-        base_toughness = step.toughness or 1
-        base_epic = step.epic
-        card_horror, card_damage = None, None
+    spawned: list[int] = []
+    spawn_log: list = []
+    for location in locations:
+        if not location:
+            continue
+        for _ in range(count):
+            monster = _spawn_single_monster(
+                game, location, ctx=ctx, card=card, name=step.name,
+                toughness=step.toughness or 1, epic=step.epic,
+                horror=step.horror, damage=step.damage)
+            spawned.append(monster.token_id)
+            res = effect_hooks.apply_monster_spawn(
+                game, monster, rng=ctx.rng)
+            spawn_log.extend(res.log)
+    return log_models.SpawnMonsterLog(
+        location=locations[0] if len(locations) == 1 else "",
+        locations=locations if len(locations) > 1 else [],
+        spawned=spawned, log=spawn_log)
+
+
+def _spawn_single_monster(
+    game, location, *, ctx, card=None, name="", toughness=1, epic=False,
+    horror=None, damage=None,
+):
+    """Создаёт и кладёт на поле одного монстра (без `on_spawn`).
+
+    `card` — карта монстра из БД (имя/стойкость/проверки/эпичность — с
+    неё; `horror`/`damage` шага перекрывают проверки карты); иначе при
+    `name` — монстр с этим именем и параметрами шага (`toughness`/`epic`);
+    иначе — вслепую из колоды обычных монстров (`mythos._make_monster`; при
+    пустой колоде — заглушка «Монстр» с параметрами шага).
+    Возвращает модель `Monster`.
+    """
+    from apps.game.engine import ancients, mythos
+    from apps.game.engine.state import (
+        apply_monster_resistances,
+        monster_checks,
+        parse_toughness,
+    )
 
     state = _state(game)
-    monsters = list(state.monsters)
-    next_id = max([m.token_id for m in monsters], default=0) + 1
-    spawned = []
-    for _ in range(count):
+    token_id = max([m.token_id for m in state.monsters], default=0) + 1
+    if card is not None:
+        meta = (card.data or {}).get("meta", {}) or {}
+        card_horror, card_damage = monster_checks(card)
         monster = Monster(
-            token_id=next_id,
-            card_id=card.id if card is not None else None,
-            name=base_name,
+            token_id=token_id,
+            card_id=card.id,
+            name=card.name,
             location_id=location,
-            toughness=base_toughness,
+            toughness=parse_toughness(meta.get("Стойкость", "1"), game),
             current_health=0,
-            horror=step.horror if step.horror is not None else card_horror,
-            damage=step.damage if step.damage is not None else card_damage,
-            epic=base_epic,
-            abilities=[],
+            horror=horror if horror is not None else card_horror,
+            damage=damage if damage is not None else card_damage,
+            epic=card.card_type == Card.CardType.EPIC_MONSTER,
         )
-        # Устойчивость монстра (текст оборота карты)
-        if card is not None:
-            from apps.game.engine.state import apply_monster_resistances
-
-            apply_monster_resistances(monster, card)
-        # Культист использует статы из панели «Культисты» листа Древнего.
-        from apps.game.engine import ancients
-
-        monster = ancients.apply_cultist_panel(monster, game)
-        monsters.append(monster)
-        spawned.append(next_id)
-        next_id += 1
+        apply_monster_resistances(monster, card)
+    elif name:
+        monster = Monster(
+            token_id=token_id, name=name, location_id=location,
+            toughness=toughness, current_health=0,
+            horror=horror, damage=damage, epic=epic)
+    else:
+        monster = mythos._make_monster(
+            game, token_id, location, rng=ctx.rng)
+        if monster.card_id is None:
+            # Пустая колода монстров — заглушка с параметрами шага
+            monster.toughness = toughness or 1
+            monster.horror = horror
+            monster.damage = damage
+            monster.epic = epic
+    monster = ancients.apply_cultist_panel(monster, game)
+    # Перечитываем state: `_make_monster` мог сдвинуть колоду монстров
+    state = _state(game)
+    monsters = list(state.monsters)
+    monsters.append(monster)
     state.monsters = monsters
     _save_state(game, state)
-
-    # «Когда этот монстр выкладывается на поле…» (on_spawn) — при реальной
-    # выкладке (не при засаде).
-    from apps.game.engine import effect_hooks
-
-    spawn_log: list = []
-    for monster in monsters[-count:]:
-        res = effect_hooks.apply_monster_spawn(game, monster, rng=ctx.rng)
-        spawn_log.extend(res.log)
-
-    return log_models.SpawnMonsterLog(
-        location=location, spawned=spawned, log=spawn_log)
+    return monster
 
 
 def _op_heal_monster(
@@ -4519,6 +4595,9 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
             return _skip_with_else("недостаточно clues")
         if cost.focus is not None and inv.inventory.focus_count() < cost.focus:
             return _skip_with_else("недостаточно focus")
+        if (cost.resources is not None
+                and inv.inventory.resource_count() < cost.resources):
+            return _skip_with_else("недостаточно resources")
         if cost.item_type is not None:
             bucket = _item_bucket(cost.item_type)
             items = getattr(inv.inventory, bucket)

@@ -386,10 +386,16 @@ class RemoveMonsterLog(LogEntryBase):
 
 
 class SpawnMonsterLog(LogEntryBase):
-    """op=spawn_monster: выставление монстров (+ их on_spawn)."""
+    """op=spawn_monster: выставление монстров (+ их on_spawn).
+
+    `location` — одна локация; `locations` — список локаций при выкладке
+    по фильтру `each_location` (пишется, только если локаций несколько).
+    """
 
     op: Literal["spawn_monster"] = "spawn_monster"
     location: str = ""
+    locations: list[str] = Field(
+        default_factory=list, exclude_if=lambda v: not v)
     spawned: list[int] = Field(default_factory=list)
     log: list["EffectLogEntry"] = Field(default_factory=list)
 

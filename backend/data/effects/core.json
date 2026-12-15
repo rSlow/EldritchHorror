@@ -322,6 +322,177 @@
     ],
     "trigger": "on_encounter"
   },
+  "1204": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "code": "paranoia",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "clues": 1,
+                    "op": "gain",
+                    "target": "self"
+                  },
+                  {
+                    "item_type": "asset",
+                    "op": "gain_item",
+                    "subtype": "Союзник",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "health": 1,
+                    "op": "lose",
+                    "target": "self"
+                  },
+                  {
+                    "code": "leg_injury",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "op": "choose_location",
+                    "prompt": "В какую соседнюю локацию перейти?",
+                    "steps": [
+                      {
+                        "op": "move",
+                        "target": "self",
+                        "to_location": "$choice.location"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "leg_injury",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": []
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1205": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "op": "optional",
+                "prompt": "Задержаться, чтобы взять 1 артефакт?",
+                "steps": [
+                  {
+                    "op": "delay",
+                    "target": "self"
+                  },
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "cost": {
+                  "clues": 1
+                },
+                "op": "optional",
+                "prompt": "Потратить 1 улику, чтобы взять 1 артефакт?",
+                "steps": [
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "imprisonment",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "item_type": "asset",
+                "op": "gain_item",
+                "subtype": "оружие",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
   "1206": {
     "steps": [
       {
@@ -668,6 +839,361 @@
                 "item_type": "asset",
                 "op": "gain_item",
                 "subtype": "Союзник",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1210": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "delay",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": []
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "code": "hallucinations",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": []
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "op": "lose",
+                "sanity": 2,
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Воля",
+            "then": [
+              {
+                "count": 1,
+                "op": "place_clue"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1211": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "code": "curse",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "item_type": "spell",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "op": "optional",
+                "prompt": "Задержаться, чтобы восстановить 3 рассудка или сбросить безумие?",
+                "steps": [
+                  {
+                    "op": "delay",
+                    "target": "self"
+                  },
+                  {
+                    "op": "choose_effect",
+                    "variants": [
+                      {
+                        "label": "Восстановить 3 рассудка",
+                        "steps": [
+                          {
+                            "op": "restore",
+                            "sanity": 3,
+                            "target": "self"
+                          }
+                        ]
+                      },
+                      {
+                        "label": "Сбросить безумие",
+                        "steps": [
+                          {
+                            "op": "discard_condition",
+                            "subtype": "Безумие",
+                            "target": "self"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "paranoia",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Воля",
+            "then": [
+              {
+                "op": "restore",
+                "sanity": 2,
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1212": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "item_type": "asset",
+                    "op": "discard_item",
+                    "subtype": "Вещь",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Воля",
+                "then": []
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 2,
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Воля",
+                "then": [
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "op": "choose_effect",
+                "variants": [
+                  {
+                    "label": "Взять услугу из резерва",
+                    "steps": [
+                      {
+                        "from_reserve": true,
+                        "item_type": "asset",
+                        "op": "gain_item",
+                        "subtype": "Услуга",
+                        "target": "self"
+                      }
+                    ]
+                  },
+                  {
+                    "label": "Взять случайную услугу из колоды активов",
+                    "steps": [
+                      {
+                        "item_type": "asset",
+                        "op": "gain_item",
+                        "subtype": "Услуга",
+                        "target": "self"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1213": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "health": 2,
+                    "op": "lose",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "item_type": "asset",
+                    "op": "gain_item",
+                    "subtype": "Вещь",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "code": "back_injury",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "code": "blessing",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "health": 1,
+                "op": "lose",
+                "target": "self"
+              },
+              {
+                "code": "leg_injury",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "item_type": "asset",
+                "op": "gain_item",
+                "subtype": "оружие",
                 "target": "self"
               }
             ]
@@ -1153,6 +1679,91 @@
     ],
     "trigger": "on_encounter"
   },
+  "1219": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 2,
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Воля",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "name": "Старый дневник",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "health": 1,
+                    "op": "lose",
+                    "target": "self"
+                  },
+                  {
+                    "code": "hypothermia",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": []
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "op": "move",
+                "random_location": true,
+                "target": "self"
+              }
+            ],
+            "modifier": -1,
+            "op": "check",
+            "skill": "Знания",
+            "then": [
+              {
+                "item_type": "asset",
+                "op": "gain_item",
+                "subtype": "волшебный",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
   "1220": {
     "steps": [
       {
@@ -1262,6 +1873,642 @@
     ],
     "trigger": "on_encounter"
   },
+  "1221": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "from": "$ctx.location",
+                    "op": "nearest_location",
+                    "store_as": "target_location",
+                    "store_ties_as": "target_options",
+                    "target_kind": "city"
+                  },
+                  {
+                    "locations": "$ctx.target_options",
+                    "op": "choose_location",
+                    "prompt": "Выберите ближайший город",
+                    "steps": [
+                      {
+                        "op": "move",
+                        "target": "self",
+                        "to_location": "$choice.location"
+                      },
+                      {
+                        "code": "imprisonment",
+                        "op": "gain_condition",
+                        "target": "self"
+                      }
+                    ]
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "op": "gain_item",
+                    "subtype": "реликвия",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "code": "paranoia",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Общение",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "op": "gain_item",
+                    "subtype": "персонаж",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "op": "optional",
+            "prompt": "Взять состояние «Договор», чтобы взять состояние-дар?",
+            "steps": [
+              {
+                "code": "pact",
+                "op": "gain_condition",
+                "target": "self"
+              },
+              {
+                "op": "gain_condition",
+                "subtype": "Дар",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1222": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "code": "head_injury",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Общение",
+                "then": [
+                  {
+                    "op": "choose_effect",
+                    "variants": [
+                      {
+                        "label": "Получить 1 улику",
+                        "steps": [
+                          {
+                            "clues": 1,
+                            "op": "gain",
+                            "target": "self"
+                          }
+                        ]
+                      },
+                      {
+                        "label": "Улучшить Силу",
+                        "steps": [
+                          {
+                            "op": "improve_skill",
+                            "skill": "Сила",
+                            "target": "self"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "op": "ambush"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": []
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "item_type": "spell",
+            "op": "gain_item",
+            "spell_kind": "Ореол",
+            "target": "self"
+          },
+          {
+            "else": [
+              {
+                "code": "paranoia",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "modifier": -1,
+            "op": "check",
+            "skill": "Воля",
+            "then": [
+              {
+                "op": "restore",
+                "sanity": 2,
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1223": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 1,
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Воля",
+                "then": [
+                  {
+                    "item_type": "spell",
+                    "op": "gain_item",
+                    "spell_kind": "Ореол",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "code": "head_injury",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "op": "gain_item",
+                    "subtype": "реликвия",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "imprisonment",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "modifier": -1,
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "item_type": "unique",
+                "name": "Этьен-Лоран",
+                "op": "gain_item",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1224": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "op": "optional",
+                "prompt": "Взять состояние «Договор», чтобы взять 1 артефакт?",
+                "steps": [
+                  {
+                    "code": "pact",
+                    "op": "gain_condition",
+                    "target": "self"
+                  },
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "code": "hallucinations",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "item_type": "spell",
+                    "op": "gain_item",
+                    "spell_kind": "Ореол",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "head_injury",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "item_type": "unique",
+                "op": "gain_item",
+                "subtype": "Задача",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1225": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "code": "despair",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "op": "gain_item",
+                    "subtype": "книга",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "code": "obsession_utp",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "subtype": "реликвия",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "op": "gain_condition",
+                "subtype": "Травма",
+                "target": "self"
+              },
+              {
+                "amount": -1,
+                "op": "modify_skill",
+                "skill": "Сила",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": []
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1226": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "amount": -1,
+                    "op": "modify_skill",
+                    "skill": "Воля",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "subtype": "реликвия",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "else": [
+                      {
+                        "op": "gain_condition",
+                        "subtype": "Травма",
+                        "target": "self"
+                      }
+                    ],
+                    "op": "optional",
+                    "prompt": "Ухудшить [Сила], чтобы не брать состояние-травму?",
+                    "steps": [
+                      {
+                        "amount": -1,
+                        "op": "modify_skill",
+                        "skill": "Сила",
+                        "target": "self"
+                      }
+                    ]
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": []
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "amount": -1,
+                "op": "modify_skill",
+                "skill": "Общение",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "op": "improve_skill",
+                "skill": "Внимание",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1227": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "code": "illness",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": []
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "code": "despair",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "name": "Холпин Чалмерс",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "amount": -1,
+                "op": "modify_skill",
+                "skill": "Общение",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "item_type": "unique",
+                "name": "Карта сокровищ",
+                "op": "gain_item",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
   "1228": {
     "steps": [
       {
@@ -1334,6 +2581,573 @@
                 "op": "gain_item",
                 "subtype": "книга",
                 "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1229": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "op": "gain_condition",
+                "subtype": "Талант",
+                "target": "self"
+              },
+              {
+                "else": [
+                  {
+                    "amount": -1,
+                    "op": "modify_skill",
+                    "skill": "Знания",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "clues": 1,
+                    "op": "gain",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "amount": -1,
+                    "op": "modify_skill",
+                    "skill": "Сила",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "op": "optional",
+            "prompt": "Взять состояние «Тёмная сделка», чтобы взять состояние «Обещание могущества»?",
+            "steps": [
+              {
+                "code": "dark_pact",
+                "op": "gain_condition",
+                "target": "self"
+              },
+              {
+                "code": "promise_of_power",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1230": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "gain_condition",
+                    "subtype": "Напасть",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "subtype": "волшебный",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "amount": -1,
+                    "op": "modify_skill",
+                    "skill": "Воля",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "item_type": "asset",
+                    "op": "gain_item",
+                    "subtype": "Вещь",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "health": 1,
+            "op": "restore",
+            "target": "self"
+          },
+          {
+            "op": "restore",
+            "sanity": 1,
+            "target": "self"
+          },
+          {
+            "else": [
+              {
+                "code": "amnesia",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Воля",
+            "then": [
+              {
+                "op": "optional",
+                "prompt": "Сбросить состояние-безумие?",
+                "steps": [
+                  {
+                    "op": "discard_condition",
+                    "subtype": "Безумие",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1231": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "code": "wanted",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Воля",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "op": "gain_item",
+                    "subtype": "персонаж",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "op": "optional",
+                "prompt": "Взять состояние «Обещание могущества» и выложить по 1 монстру в каждую именную городскую локацию?",
+                "steps": [
+                  {
+                    "code": "promise_of_power",
+                    "op": "gain_condition",
+                    "target": "self"
+                  },
+                  {
+                    "each_location": "named_city",
+                    "op": "spawn_monster"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "amount": -1,
+                "op": "modify_skill",
+                "skill": "Воля",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Знания",
+            "then": [
+              {
+                "op": "gain_condition",
+                "subtype": "Талант",
+                "target": "self"
+              },
+              {
+                "clues": 1,
+                "op": "gain",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1232": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "op": "optional",
+                "prompt": "Открыть 1 врата, чтобы взять состояние «Обещание могущества»?",
+                "steps": [
+                  {
+                    "op": "open_gate"
+                  },
+                  {
+                    "code": "promise_of_power",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "amount": -1,
+                    "op": "modify_skill",
+                    "skill": "Сила",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Воля",
+                "then": [
+                  {
+                    "op": "gain_condition",
+                    "subtype": "Талант",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "op": "gain_ticket",
+            "target": "self",
+            "transport": "ship"
+          },
+          {
+            "op": "gain_ticket",
+            "target": "self",
+            "transport": "train"
+          },
+          {
+            "else": [
+              {
+                "code": "wanted",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "item_type": "asset",
+                "op": "gain_item",
+                "subtype": "Услуга",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1233": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "op": "gain_condition",
+                "subtype": "Талант",
+                "target": "self"
+              },
+              {
+                "cost": {
+                  "focus": 1
+                },
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 2,
+                    "target": "self"
+                  }
+                ],
+                "op": "optional",
+                "prompt": "Сбросить 1 собранность, чтобы не потерять 2 рассудка?",
+                "steps": []
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "code": "curse",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "health": 1,
+                "op": "lose",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Сила",
+            "then": [
+              {
+                "op": "gain_condition",
+                "subtype": "Талант",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1234": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "from": "$ctx.location",
+                    "op": "nearest_location",
+                    "store_as": "target_location",
+                    "store_ties_as": "target_options",
+                    "target_kind": "city"
+                  },
+                  {
+                    "locations": "$ctx.target_options",
+                    "op": "choose_location",
+                    "prompt": "Выберите ближайший город",
+                    "steps": [
+                      {
+                        "op": "move",
+                        "target": "self",
+                        "to_location": "$choice.location"
+                      },
+                      {
+                        "op": "discard_tickets",
+                        "target": "self",
+                        "transport": "ship"
+                      }
+                    ]
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Общение",
+                "then": [
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "op": "delay",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "item_type": "asset",
+                    "op": "gain_item",
+                    "subtype": "волшебный",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "imprisonment",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "op": "choose_gate",
+                "prompt": "В какую локацию с вратами переместиться?",
+                "steps": [
+                  {
+                    "op": "move",
+                    "target": "self",
+                    "to_location": "$choice.location"
+                  }
+                ]
               }
             ]
           }
@@ -1434,6 +3248,183 @@
               {
                 "op": "gain_condition",
                 "subtype": "Талант",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1236": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "health": 1,
+                    "op": "lose",
+                    "target": "self"
+                  },
+                  {
+                    "op": "gain_condition",
+                    "subtype": "Травма",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "op": "gain_item",
+                    "subtype": "персонаж",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 1,
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Воля",
+                "then": [
+                  {
+                    "op": "gain_condition",
+                    "subtype": "Талант",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "op": "optional",
+            "prompt": "Передвинуть жетон знамения вперёд на 1 деление, чтобы взять Луну XVIII?",
+            "steps": [
+              {
+                "op": "advance_omen",
+                "steps": 1
+              },
+              {
+                "item_type": "unique",
+                "name": "Луна XVIII",
+                "op": "gain_item",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1237": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "gain_condition",
+                    "subtype": "Безумие",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "op": "gain_item",
+                    "subtype": "Задача",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 1,
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "clues": 1,
+                    "op": "gain",
+                    "target": "self"
+                  },
+                  {
+                    "count": 1,
+                    "op": "place_clue"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "imprisonment",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Внимание",
+            "then": [
+              {
+                "item_type": "asset",
+                "op": "gain_item",
+                "subtype": "Вещь",
                 "target": "self"
               }
             ]
@@ -1613,6 +3604,114 @@
     ],
     "trigger": "on_encounter"
   },
+  "1240": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "from": "$ctx.location",
+                    "op": "nearest_location",
+                    "store_as": "target_location",
+                    "store_ties_as": "target_options",
+                    "target_kind": "city"
+                  },
+                  {
+                    "locations": "$ctx.target_options",
+                    "op": "choose_location",
+                    "prompt": "Выберите ближайший город",
+                    "steps": [
+                      {
+                        "op": "move",
+                        "target": "self",
+                        "to_location": "$choice.location"
+                      },
+                      {
+                        "code": "imprisonment",
+                        "op": "gain_condition",
+                        "target": "self"
+                      }
+                    ]
+                  }
+                ],
+                "op": "check",
+                "skill": "Общение",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "name": "Секреты Агентства",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "health": 2,
+                    "op": "lose",
+                    "target": "self"
+                  },
+                  {
+                    "op": "gain_condition",
+                    "subtype": "Травма",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "op": "lose",
+                "sanity": 1,
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "op": "gain_condition",
+                "subtype": "Талант",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
   "1241": {
     "steps": [
       {
@@ -1694,6 +3793,85 @@
                 "item_type": "asset",
                 "op": "gain_item",
                 "subtype": "волшебный",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1242": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "cost": {
+                  "resources": 1
+                },
+                "op": "optional",
+                "prompt": "Потратить 1 ресурс, чтобы получить 1 улику?",
+                "steps": [
+                  {
+                    "clues": 1,
+                    "op": "gain",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "code": "possession",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "op": "ambush"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "item_type": "asset",
+                "op": "gain_item",
+                "subtype": "Союзник",
                 "target": "self"
               }
             ]
@@ -1796,6 +3974,185 @@
             "then": [
               {
                 "op": "improve_skill",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1244": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "code": "possession",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Общение",
+                "then": [
+                  {
+                    "clues": 1,
+                    "op": "gain",
+                    "target": "self"
+                  },
+                  {
+                    "op": "gain",
+                    "resources": 1,
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "op": "delay",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "op": "gain_item",
+                    "subtype": "реликвия",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "op": "gain",
+            "resources": 1,
+            "target": "self"
+          },
+          {
+            "else": [
+              {
+                "code": "imprisonment",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "item_type": "asset",
+                "op": "gain_item",
+                "subtype": "Вещь",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1245": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "gain_condition",
+                    "subtype": "Травма",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "op": "gain_item",
+                    "subtype": "реликвия",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "health": 1,
+                    "op": "lose",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "item_type": "asset",
+                    "op": "gain_item",
+                    "subtype": "Вещь",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "imprisonment",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "op": "gain_condition",
+                "subtype": "Талант",
                 "target": "self"
               }
             ]
@@ -1908,6 +4265,172 @@
               {
                 "op": "gain",
                 "resources": 1,
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1247": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 2,
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "item_type": "asset",
+                    "op": "gain_item",
+                    "subtype": "Союзник",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 1,
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Воля",
+                "then": [
+                  {
+                    "op": "improve_skill",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "debt",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "modifier": -1,
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "item_type": "unique",
+                "op": "gain_item",
+                "subtype": "персонаж",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1248": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 1,
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "op": "gain_item",
+                    "subtype": "реликвия",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "cost": {
+                  "resources": 1
+                },
+                "op": "optional",
+                "prompt": "Потратить 1 ресурс, чтобы взять 1 артефакт?",
+                "steps": [
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "op": "lose",
+                "sanity": 1,
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Внимание",
+            "then": [
+              {
+                "item_type": "asset",
+                "op": "gain_item",
+                "subtype": "Союзник",
                 "target": "self"
               }
             ]

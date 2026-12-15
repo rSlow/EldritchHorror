@@ -416,20 +416,21 @@
 
 ```jsonc
 {"op": "optional",
- "cost": {"clues": 1},           // цена: clues/focus/item_type (проверяется)
+ "cost": {"clues": 1},           // цена: clues/focus/resources/item_type (проверяется)
  "prompt": "Потратить улику?",
  "steps": [{"op": "restore", "target": "self", "sanity": 1}],
  "else": [{"op": "discard_clue"}]}  // «В противном случае …»
 ```
 
-- Цена: `clues`, `focus` или `item_type` (сбросить 1 предмет, напр.
-  `spell`). `subtype` уточняет признак предмета («Союзник», «оружие»,
-  «Ореол»; нормализацию делает `traits.parse_traits`). Какой именно
-  предмет — `choice.card_id` из `/reaction`, иначе берётся последний
-  подходящий в корзине.
+- Цена: `clues`, `focus`, `resources` (жетоны ресурсов — «можете
+  потратить 1 ресурс, чтобы …», 1242/1248) или `item_type` (сбросить
+  1 предмет, напр. `spell`). `subtype` уточняет признак предмета
+  («Союзник», «оружие», «Ореол»; нормализацию делает
+  `traits.parse_traits`). Какой именно предмет — `choice.card_id` из
+  `/reaction`, иначе берётся последний подходящий в корзине.
 - **При отказе** применяются `else`-шаги; если цены физически не хватает
-  (нет заклинания/улик/предмета нужного подтипа) — «В противном случае …»
-  срабатывает сразу.
+  (нет заклинания/улик/собранности/ресурсов/предмета нужного подтипа) —
+  «В противном случае …» срабатывает сразу.
 - Если pending уже стоит — не перезаписывается. Исключение — боевой
   `pending(kind="combat")`: его можно заменить (способность приостанавливает
   бой, послебоевые шаги засады при этом сохраняются).
@@ -625,7 +626,7 @@ class EffectContext(BaseModel):
 | `discard_condition` | `target`, `name?`, `subtype?`             | Сбросить состояние по имени или категории |
 | `discard_defeated` | `remove?`                                  | Сбросить всё имущество побеждённых сыщиков (активы/уникальные/заклинания/артефакты/состояния — в колоды/сброс по правилам; билеты/улики/собранность/ресурсы — в коробку/банк); `remove: true` — убрать и самих побеждённых сыщиков из `state.investigators` («фишки и листы в коробку») |
 | `discard_tickets` | `transport?`, `target?` (`all` по умолчанию) | Убрать билеты (все или только указанного транспорта) у всех сыщиков или у цели шага (`self`/`other`/`active`/player_id) |
-| `move`            | `target`, `to_location`                     | Переместить сыщика                  |
+| `move`            | `target`, `to_location?`, `random_location?` | Переместить сыщика; `random_location: true` — в случайную локацию (верхний жетон банка улик; пустой банк — выбор ведущего) (1219) |
 | `delay`           | `target`                                    | Задержать (пропуск хода)            |
 
 **Динамические количества.** Числовые поля разметки (`health`/`sanity` в
@@ -713,7 +714,7 @@ combat, monster_token_id, use_options, rng)`. Количество кубико�
 | `damage_monster`  | `token_id?` (или из ctx), `amount`          | Урон монстру (работает и для эпических) |
 | `remove_monster`  | `token_id?`                                 | Убрать монстра эффектом (эпического нельзя) |
 | `remove_monsters_in_location` | `location?`                     | Сбросить ВСЕХ монстров локации (по умолчанию ctx.location); эпические пропускаются (`skipped`) |
-| `spawn_monster`   | `location`, `card_external_id?`/`card_id?`, `name?`, `count?` | Выложить монстра(ов); карта по `external_id` — версионируемая разметка |
+| `spawn_monster`   | `location?`, `each_location?`, `card_external_id?`/`card_id?`, `name?`, `count?`, `toughness?`, `epic?`, `horror?`, `damage?` | Выложить монстра(ов); карта по `external_id` — версионируемая разметка; без карты/имени — вслепую из колоды обычных монстров; `each_location` — фильтр локаций (`named_city` — именные города, `city`/`wild`/`sea` — по типу, `gate` — с вратами): по `count` монстров в КАЖДУЮ (1231); у каждого `on_spawn` |
 | `heal_monster`    | `token_id?`, `amount?`, `full?`             | Восстановить здоровье монстра (снять раны; `full` — полностью) |
 | `move_monster`    | `token_id?`, `to_location`                  | Переместить монстра                 |
 | `move_toward`     | `target_kind`, `player_id?`/`token_id?`, `toward_player_id?`/`toward_token_id?`/`toward_location?`, `distance?` | Двинуть сыщика/монстра на N локаций к цели по кратчайшему пути (BFS) |
@@ -911,7 +912,7 @@ kind="elder"`); условия `ongoing_at_least`, `card_tokens_at_least`
 | `reroll_dice`     | `amount?` (int / `"any"` / `"match"`), `skill?`, `scope?` (any/combat), `once_per_round?`, `cost?`, `discard_self?` | Пассивка имущества «можете перебросить …» (955 «Видения»; 268 «Счастливые кубики»): строгий optional ПОСЛЕ броска — опция в `pending check_reroll` (`check`), игрок выбирает сам; `amount`: N худших промахов / `any` — все промахи / `match` — 2 промаха с одинаковым значением (только если пара есть); `once_per_round` — раз в раунд на карту (`passive_uses`), `cost`/`discard_self` — цена переброса (в `description` опции, списывается при согласии) |
 | `reveal_other_condition` | — | Пассивка 955 «Видения»: когда ДРУГОЙ сыщик берёт состояние (кроме обычных), ставится `pending optional` (`passive_op`, `reveal_card_id`, `source_card_id`); при согласии — `flip_self(apply_back=true)` карты-источника (оборот — `look_gate_tokens`); лог `GainConditionLog.reveal_offers` |
 | `roll_die`        | `branches`                                  | Простой бросок d6 (НЕ проверка): ветвление по результату (`min`/`max`; границы могут быть `"half_investigators"` / `"investigators"`) |
-| `optional`        | `cost?`, `steps`, `else?`, `prompt?`        | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional); цена — улики/собранность/предмет (`item_type`+`subtype`); `else` — «В противном случае» |
+| `optional`        | `cost?`, `steps`, `else?`, `prompt?`        | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional); цена — улики/собранность/ресурсы/предмет (`item_type`+`subtype`); `else` — «В противном случае» |
 | `choose_location` | `from?`, `adjacent?`, `path_type?`, `any_location?`, `max_distance?`, `locations?`, `player_id?`, `steps`, `prompt?` | Выбор локации игроком: `pending_choice` (kind=location), шаги с `$choice.location`; `path_type` — соседи только этого типа пути, `any_location` — любая другая локация карты мира, `max_distance` — локации не дальше N шагов от `from` (BFS по графу путей; Бьякхи) |
 | `choose_monster`  | `location?`, `name?`, `gate_location?`, `any_location?`, `epic?`, `player_id?`, `steps`, `prompt?` | Выбор монстра игроком: `pending_choice` (kind=monster), шаги с `$choice.monster_token_id`; `any_location: true` — искать монстров в любой локации поля (Козлиное отродье); нет монстров — skipped, один — сразу |
 | `forbid_encounter` | `player_id?` (по умолчанию ctx.player_id) | Запретить сыщику контакты в этой фазе контактов (`encounters_locked`; Гуг: «вы не можете вступить в другой контакт»); сбрасывается при входе в фазу контактов/новый раунд |

@@ -628,10 +628,24 @@ class DiscardConditionStep(TargetedStep):
 
 
 class MoveStep(TargetedStep):
-    """Переместить сыщика (op=move)."""
+    """Переместить сыщика (op=move).
+
+    `to_location` — целевая локация (id/имя или ссылка `$choice.x`).
+    `random_location: true` — вместо `to_location` случайная локация по
+    правилу «Случайные локации» (`mythos.random_location`: верхний жетон
+    банка улик; 1219 «Общий контакт #19»).
+    """
 
     op: Literal["move"] = "move"
-    to_location: str
+    to_location: str = ""
+    random_location: bool = False
+
+    @model_validator(mode="after")
+    def _check_target(self) -> "MoveStep":
+        """Нужна цель перемещения: `to_location` или `random_location`."""
+        if not self.to_location and not self.random_location:
+            raise ValueError("move: нужна to_location или random_location")
+        return self
 
 
 class DelayStep(TargetedStep):
@@ -728,11 +742,32 @@ class RemoveMonstersInLocationStep(StepBase):
     location: str | None = None
 
 
+# Фильтры локаций для `spawn_monster.each_location` («в каждую такую
+# локацию поля»): именные города, тип локации, локации с вратами.
+SpawnLocationFilter = Literal[
+    "named_city",  # именные города (kind=city): Аркхэм, Лондон, …
+    "city",        # все локации типа «город» (включая «Клетка N»)
+    "wild",        # все локации типа «глушь»
+    "sea",         # все локации типа «море»
+    "gate",        # локации с открытыми вратами
+]
+
+
 class SpawnMonsterStep(StepBase):
-    """Выложить монстра(ов) на поле (op=spawn_monster)."""
+    """Выложить монстра(ов) на поле (op=spawn_monster).
+
+    `location` — одна локация (id/имя, спец-значения `expedition`/`ruins`/
+    `gate`). `each_location` — фильтр локаций: выложить по `count`
+    монстров в КАЖДУЮ подходящую локацию поля (`named_city` — именные
+    города: 1231 «Знамения Каркозы»; `city`/`wild`/`sea` — по типу
+    локации; `gate` — локации с открытыми вратами). Монстр берётся: по
+    карте (`card_id`/`card_external_id`), по имени `name` (параметры
+    `toughness`/`epic`) или вслепую из колоды обычных монстров.
+    """
 
     op: Literal["spawn_monster"] = "spawn_monster"
     location: str | None = None
+    each_location: SpawnLocationFilter | None = None
     count: int | Ref = 1
     card_id: int | None = None
     # Версионируемая разметка ссылается на карту по `external_id`

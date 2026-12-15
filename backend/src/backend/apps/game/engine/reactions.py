@@ -1037,6 +1037,11 @@ def _resolve_optional(
             if inv.inventory.focus_count() < amount:
                 raise ReactionError("Недостаточно собранности для оплаты")
             inv.inventory.spend_focus(amount)
+        if cost is not None and cost.resources is not None:
+            amount = cost.resources
+            if inv.inventory.resource_count() < amount:
+                raise ReactionError("Недостаточно ресурсов для оплаты")
+            inv.inventory.spend_resources(amount)
         if cost is not None and cost.item_type is not None:
             bucket = effects._item_bucket(cost.item_type)
             items = getattr(inv.inventory, bucket)
@@ -1057,6 +1062,7 @@ def _resolve_optional(
         paid = bool(
             cost is not None
             and (cost.clues is not None or cost.focus is not None
+                 or cost.resources is not None
                  or cost.item_type is not None)
         )
         save_investigator(game, player_id, inv)

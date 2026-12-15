@@ -1,10 +1,12 @@
-"""Тесты разметки общих контактов (core.json, пилот: 1201–1246).
+"""Тесты разметки общих контактов (core.json: 1201–1248).
 
-Пилот разметки общего контакта: 19 карт (1218 — в бэклоге). Проверяется,
-что размеченные эффекты реально применяются через движок: проверки,
-выбор ветки (`choose_effect`), взят из резерва/колоды, перемещение по
-ближайшему (город/врата), задержание, состояния по коду/категории,
-optional и засада.
+Пилот (19 карт) + оставшиеся 28 карт «Общий контакт» (1218 — отдельно,
+через `lose_improvement`). Проверяется, что размеченные эффекты реально
+применяются через движок: проверки, выбор ветки (`choose_effect`), взят
+из резерва/колоды, перемещение по ближайшему (город/врата), задержание,
+состояния по коду/категории, optional (в т.ч. цена уликами/собранностью/
+ресурсами), случайная локация, монстры в именных городах, засада.
+Простые карты дополнительно покрыты авто-smoke (`test_markup_smoke.py`).
 """
 
 from __future__ import annotations
@@ -85,10 +87,14 @@ class GeneralContactsMarkupTests(EffectsTestBase):
 
     def _set_world(self):
         self.game.state["world"] = {
-            "arkham": {"id": "arkham", "name": "Аркхэм", "type": "city"},
-            "london": {"id": "london", "name": "Лондон", "type": "city"},
-            "space-8": {"id": "space-8", "name": "Клетка 8", "type": "sea"},
-            "space-9": {"id": "space-9", "name": "Клетка 9", "type": "wild"},
+            "arkham": {"id": "arkham", "name": "Аркхэм", "kind": "city",
+                       "type": "city"},
+            "london": {"id": "london", "name": "Лондон", "kind": "city",
+                       "type": "city"},
+            "space-8": {"id": "space-8", "name": "Клетка 8", "kind": "space",
+                        "type": "sea"},
+            "space-9": {"id": "space-9", "name": "Клетка 9", "kind": "space",
+                        "type": "wild"},
         }
         self.game.save(update_fields=["state"])
 
@@ -345,3 +351,224 @@ class GeneralContactsMarkupTests(EffectsTestBase):
         self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
         uniques = self.inv(1)["inventory"]["uniques"]
         self.assertEqual(uniques[0]["card_id"], card.id)
+
+    # --- 1211: задержаться -> восстановить рассудок или сбросить безумие ---
+
+    def test_1211_wild_optional_restore_sanity(self):
+        self.inv(1)["sanity"] = 1
+        self.game.save(update_fields=["state"])
+        self._run(1211, "Глушь")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=True)
+        self.assertTrue(self.inv(1)["delayed"])
+        choose = reactions.get_pending(self.game)
+        self.assertEqual(choose.kind, "choose_effect")
+        reactions.resolve(self.game, 1, choose.id, apply=True,
+                          choice={"variant": 0})
+        self.assertEqual(self.inv(1)["sanity"], 4)
+
+    def test_1211_wild_optional_discard_madness(self):
+        cond = self._cond("paranoia", "Паранойя", "Безумие")
+        self.inv(1)["inventory"]["conditions"].append({
+            "card_id": cond.id, "name": cond.name, "side": 0,
+            "subtype": cond.subtype, "code": "paranoia"})
+        self.game.save(update_fields=["state"])
+        self._run(1211, "Глушь")
+        pending = reactions.get_pending(self.game)
+        reactions.resolve(self.game, 1, pending.id, apply=True)
+        choose = reactions.get_pending(self.game)
+        reactions.resolve(self.game, 1, choose.id, apply=True,
+                          choice={"variant": 1})
+        self.assertEqual(self.inv(1)["inventory"]["conditions"], [])
+
+    # --- 1212: услуга из резерва или из колоды активов ---
+
+    def test_1212_city_choose_service_from_reserve(self):
+        card = self._reserve_card("Наёмник", subtype="Услуга")
+        self._run(1212, "Город", rng_value=6)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "choose_effect")
+        reactions.resolve(self.game, 1, pending.id, apply=True,
+                          choice={"variant": 0})
+        self.assertEqual(
+            [a["card_id"] for a in self.inv(1)["inventory"]["assets"]],
+            [card.id])
+
+    def test_1212_city_choose_service_from_deck(self):
+        card = self._deck_card("Актив", "Переводчик", "Услуга")
+        self._run(1212, "Город", rng_value=6)
+        pending = reactions.get_pending(self.game)
+        reactions.resolve(self.game, 1, pending.id, apply=True,
+                          choice={"variant": 1})
+        self.assertEqual(
+            [a["card_id"] for a in self.inv(1)["inventory"]["assets"]],
+            [card.id])
+
+    # --- 1219: случайная локация (по жетону банка улик) ---
+
+    def test_1219_city_fail_moves_to_random_location(self):
+        self._clue_deck(("london", "rome"))
+        self._run(1219, "Город", rng_value=1)
+        self.assertEqual(self.inv(1)["location_id"], "london")
+
+    # --- 1226: травма или ухудшение Силы ---
+
+    def test_1226_wild_fail_optional_worsen_strength(self):
+        self._run(1226, "Глушь", rng_value=1)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=True)
+        self.assertEqual(self.inv(1)["skill_modifiers"]["Сила"], -1)
+        self.assertEqual(self.inv(1)["inventory"]["conditions"], [])
+
+    def test_1226_wild_fail_decline_takes_trauma(self):
+        self._cond("back_injury", "Травма спины", "Травма")
+        self._run(1226, "Глушь", rng_value=1)
+        pending = reactions.get_pending(self.game)
+        reactions.resolve(self.game, 1, pending.id, apply=False)
+        conds = self.inv(1)["inventory"]["conditions"]
+        self.assertEqual([c["code"] for c in conds], ["back_injury"])
+
+    # --- 1232: открыть врата за «Обещание могущества» ---
+
+    def test_1232_sea_optional_opens_gate_for_promise(self):
+        self.game.state["gate_deck"] = {
+            "cards": [{"location_id": "arkham", "symbol": "синий"}],
+            "discard": [],
+        }
+        self.game.save(update_fields=["state"])
+        self._cond("promise_of_power", "Обещание могущества", "Сделка")
+        self._run(1232, "Море")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=True)
+        gates = self.game.state.get("gates", [])
+        self.assertEqual([g["location_id"] for g in gates], ["arkham"])
+        conds = self.inv(1)["inventory"]["conditions"]
+        self.assertEqual([c["code"] for c in conds], ["promise_of_power"])
+
+    # --- 1233: собранность вместо потери рассудка ---
+
+    def test_1233_sea_optional_focus_avoids_sanity_loss(self):
+        self._cond("composure", "Хладнокровие", "Талант")
+        self.inv(1)["inventory"]["focus"] = [{}]
+        self.game.save(update_fields=["state"])
+        self._run(1233, "Море")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=True)
+        self.assertEqual(self.inv(1)["sanity"], 3)
+        self.assertEqual(self.inv(1)["inventory"]["focus"], [])
+
+    def test_1233_sea_no_focus_loses_sanity_at_once(self):
+        self._cond("composure", "Хладнокровие", "Талант")
+        self._run(1233, "Море")
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(self.inv(1)["sanity"], 1)
+
+    # --- 1231: монстры в каждую именную городскую локацию ---
+
+    def test_1231_wild_optional_spawns_monsters_in_named_cities(self):
+        self._set_world()
+        self._cond("promise_of_power", "Обещание могущества", "Сделка")
+        self._run(1231, "Глушь")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=True)
+        monsters = self.game.state["monsters"]
+        # «Клетки» (kind=space) — не именные города
+        self.assertEqual(
+            sorted(m["location_id"] for m in monsters),
+            ["arkham", "london"])
+        conds = self.inv(1)["inventory"]["conditions"]
+        self.assertEqual([c["code"] for c in conds], ["promise_of_power"])
+
+    def test_1231_wild_optional_decline_spawns_nothing(self):
+        self._set_world()
+        self._cond("promise_of_power", "Обещание могущества", "Сделка")
+        self._run(1231, "Глушь")
+        pending = reactions.get_pending(self.game)
+        reactions.resolve(self.game, 1, pending.id, apply=False)
+        self.assertEqual(self.game.state["monsters"], [])
+        self.assertEqual(self.inv(1)["inventory"]["conditions"], [])
+
+    # --- 1234: перемещение к вратам / ближайший город и билеты ---
+
+    def test_1234_city_choose_gate_moves_to_gate(self):
+        self._set_world()
+        self.game.state["gates"] = [
+            {"location_id": "arkham", "symbol": "синий"},
+            {"location_id": "london", "symbol": "красный"},
+        ]
+        self.game.save(update_fields=["state"])
+        self._run(1234, "Город", rng_value=6)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "gate")
+        reactions.resolve(self.game, 1, pending.id, apply=True,
+                          choice={"location": "london"})
+        self.assertEqual(self.inv(1)["location_id"], "london")
+
+    def test_1234_sea_fail_nearest_city_and_discard_ship_tickets(self):
+        self._set_world()
+        self.inv(1)["location_id"] = "space-9"  # не город
+        self.inv(1)["inventory"]["tickets"] = [
+            {"transport": "ship"}, {"transport": "train"}]
+        self.game.save(update_fields=["state"])
+        self._run(1234, "Море", rng_value=1)
+        self.assertEqual(self.inv(1)["location_id"], "arkham")
+        tickets = self.inv(1)["inventory"]["tickets"]
+        self.assertEqual([t["transport"] for t in tickets], ["train"])
+
+    # --- 1236: знамение за «Луну XVIII» ---
+
+    def test_1236_city_optional_advances_omen_for_moon(self):
+        card = self._deck_card(
+            "Уникальный актив", "Луна XVIII", "Безделушка — Таро")
+        self._run(1236, "Город")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=True)
+        self.assertEqual(self.game.state.get("omen", 0), 1)
+        uniques = self.inv(1)["inventory"]["uniques"]
+        self.assertEqual(uniques[0]["card_id"], card.id)
+
+    # --- 1242 / 1248: цена-ресурс в optional ---
+
+    def test_1242_sea_optional_spends_resource_for_clue(self):
+        self.inv(1)["inventory"]["resources"] = [{}]
+        self.game.save(update_fields=["state"])
+        self._run(1242, "Море")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=True)
+        self.assertEqual(self.inv(1)["inventory"]["resources"], [])
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
+
+    def test_1242_sea_optional_decline_keeps_resource(self):
+        self.inv(1)["inventory"]["resources"] = [{}]
+        self.game.save(update_fields=["state"])
+        self._run(1242, "Море")
+        pending = reactions.get_pending(self.game)
+        reactions.resolve(self.game, 1, pending.id, apply=False)
+        self.assertEqual(len(self.inv(1)["inventory"]["resources"]), 1)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
+
+    def test_1242_sea_no_resource_skips_optional(self):
+        self.inv(1)["inventory"]["resources"] = []
+        self.game.save(update_fields=["state"])
+        self._run(1242, "Море")
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
+
+    def test_1248_wild_optional_spends_resource_for_artifact(self):
+        card = self._deck_card("Артефакт", "Странный предмет", "Вещь")
+        self.inv(1)["inventory"]["resources"] = [{}]
+        self.game.save(update_fields=["state"])
+        self._run(1248, "Глушь")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=True)
+        self.assertEqual(self.inv(1)["inventory"]["resources"], [])
+        artifacts = self.inv(1)["inventory"]["artifacts"]
+        self.assertEqual(artifacts[0]["card_id"], card.id)
