@@ -1,0 +1,36 @@
+{
+  "3158": {
+    "steps": [
+      {
+        "count": 1,
+        "op": "reveal_gate_tokens",
+        "shuffle": true
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3161": {
+    "steps": [
+      {
+        "count": 3,
+        "op": "reveal_gate_tokens"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "328": {
+    "front": {
+      "steps": [
+        {
+          "count": 3,
+          "op": "look_gate_tokens",
+          "prompt": "Положите любые из них под низ стопки врат, остальные верните наверх в любом порядке"
+        },
+        {
+          "op": "discard_self"
+        }
+      ],
+      "trigger": "on_acquire"
+    }
+  }
+}

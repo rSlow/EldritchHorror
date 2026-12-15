@@ -356,3 +356,97 @@ class RevealGateTokensOpTests(GateRevealBase):
         self.assertTrue(entry.skipped)
         self.assertEqual(entry.tokens, [])
         self.assertEqual(self._gate_cards(), [])
+
+
+class DreamlandsMarkupTests(GateRevealBase):
+    """Разметка карт Мира грёз (`data/effects/dl.json`): 328, 3158, 3161.
+
+    - 328 «Предсказание будущего» — актив-услуга: `on_acquire`,
+      `look_gate_tokens` (3 жетона) + `discard_self`;
+    - 3158 «Предвестие катастрофы» — карта Мифа: `on_mythos`,
+      `reveal_gate_tokens` (перемешать стопку + перевернуть верхний);
+    - 3161 «Миг просветления» — карта Мифа: `on_mythos`,
+      `reveal_gate_tokens` (3 верхних жетона).
+    """
+
+    EXT_IDS = (328, 3158, 3161)
+
+    def _load_effect(self, ext_id: int):
+        import io as _io
+        import json as _json
+
+        data = _json.load(
+            _io.open("data/effects/dl.json", encoding="utf-8"))
+        return data[str(ext_id)]
+
+    def _apply_card(self, ext_id: int, name: str, card_type: str,
+                    trigger_name: str):
+        from apps.game.engine import effect_hooks
+        from apps.game.engine.effects import EffectContext
+        from apps.game.engine.triggers import EffectTrigger
+        from apps.game.models import Card
+
+        card = Card.objects.create(
+            external_id=ext_id, name=name, card_type=card_type, cost=1,
+            data={"meta": {"Признак": "Событие"}, "symbols": []},
+            effect=self._load_effect(ext_id),
+        )
+        return effect_hooks.apply_card_effect(
+            self.game, card, player_id=self.players[0].id,
+            trigger=getattr(EffectTrigger, trigger_name), side=0,
+            ctx=EffectContext(location="arkham"),
+        )
+
+    def test_markup_valid(self):
+        for ext_id in self.EXT_IDS:
+            self.assertEqual(
+                effects.validate_effect(self._load_effect(ext_id)), [],
+                ext_id)
+
+    def test_328_acquire_looks_three_tokens_and_discards_self(self):
+        self._set_gate_deck([
+            ("london", "синий"), ("arkham", "красный"),
+            ("amazon", "зелёный"), ("moon", "жёлтый")])
+        res = self._apply_card(
+            328, "Предсказание будущего", "Актив", "ON_ACQUIRE")
+        ops = [entry.op for entry in res.log]
+        self.assertIn("look_gate_tokens", ops)
+        self.assertIn("discard_self", ops)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "gate_tokens")
+        self.assertEqual(pending.options, ["0", "1", "2"])
+
+    def test_3161_reveals_three_top_tokens(self):
+        self._set_gate_deck([
+            ("london", "синий"), ("arkham", "красный"),
+            ("amazon", "зелёный"), ("moon", "жёлтый")])
+        res = self._apply_card(
+            3161, "Миг просветления", "Карта Мифа", "ON_MYTHOS")
+        entry = res.log[0]
+        self.assertEqual(entry.op, "reveal_gate_tokens")
+        self.assertFalse(entry.shuffled)
+        self.assertEqual(
+            [t.location_id for t in entry.tokens],
+            ["london", "arkham", "amazon"])
+        cards = self._gate_cards()
+        self.assertEqual(
+            [bool(c.get("face_up")) for c in cards],
+            [True, True, True, False])
+
+    def test_3158_shuffles_stack_and_reveals_top_token(self):
+        self._set_gate_deck([
+            ("london", "синий"), ("arkham", "красный"),
+            ("amazon", "зелёный")])
+        res = self._apply_card(
+            3158, "Предвестие катастрофы", "Карта Мифа", "ON_MYTHOS")
+        entry = res.log[0]
+        self.assertEqual(entry.op, "reveal_gate_tokens")
+        self.assertTrue(entry.shuffled)
+        self.assertEqual(len(entry.tokens), 1)
+        cards = self._gate_cards()
+        # Стопка перемешана (все жетоны на месте), лицом вверх — только верхний
+        self.assertEqual(
+            sorted(c["location_id"] for c in cards),
+            ["amazon", "arkham", "london"])
+        self.assertEqual(
+            [bool(c.get("face_up")) for c in cards], [True, False, False])
