@@ -786,9 +786,6 @@ class CombatResume(BaseModel):
     loss: int = 0
     # Способность монстра запретила проверку ущерба (например, 3628)
     skip_damage: bool = False
-    # Сколько улик игрок готов потратить на перебросы в оставшихся проверках
-    # боя (переносится из объявления игрока в `clue_rerolls`).
-    clue_rerolls: int = 0
 
 
 class EffectLossResume(BaseModel):
@@ -804,9 +801,98 @@ class EffectLossResume(BaseModel):
     event: str
 
 
+# Данные продолжения — union по полю kind (см. ниже после моделей).
+class CheckOffer(BaseModel):
+    """Вариант переброса кубиков в приостановленной проверке.
+
+    Собирается из карт инвентаря (`op=reroll_dice`) и правила улик.
+    `kind`: `"card"` — способность карты (одноразовая в рамках проверки),
+    `"clue"` — потратить улику. `mode`: `"one"` (N худших промахов),
+    `"any"` (все промахи), `"match"` (пара промахов с одинаковым
+    значением). `cost`/`discard_self` — цена, показывается игроку и
+    списывается при согласии.
+    """
+
+    model_config = ConfigDict(extra="allow", use_enum_values=True)
+
+    id: str
+    label: str = ""
+    description: str = ""
+    kind: Literal["card", "clue"] = "card"
+    card_id: int | None = None
+    amount: int = 1
+    mode: Literal["one", "any", "match"] = "one"
+    cost: OptionalCost | None = None
+    discard_self: bool = False
+    once_per_round: bool = False
+
+
+class PendingCheck(BaseModel):
+    """Состояние проверки, приостановленной ради выбора перебросов.
+
+    Хранится в `PendingChoice.check` (`kind="check_reroll"`): кубики,
+    порог успеха, доступные варианты перебросов и лог. `used` —
+    использованные опции карт (в рамках одной проверки), `combat` —
+    проверка идёт в бою (для сбора опций).
+    """
+
+    model_config = ConfigDict(extra="allow", use_enum_values=True)
+
+    player_id: int
+    skill: str = ""
+    dice: list[int] = Field(default_factory=list)
+    dice_count: int = 0
+    success_min: int = 5
+    dice_per_clue: int = 1
+    rerolls_used: int = 0
+    clues_spent: int = 0
+    reroll_log: list[tuple[int, int, int]] = Field(default_factory=list)
+    offers: list[CheckOffer] = Field(default_factory=list)
+    used: list[str] = Field(default_factory=list)
+    combat: bool = False
+    use_options: list[str] = Field(default_factory=list)
+
+
+class CheckActionResume(BaseModel):
+    """Продолжение действия после проверки (`PendingChoice.resume`).
+
+    `action` — "rest"/"acquire"; `payload` — аргументы действия;
+    `use_options` — выбранные pre-flight опции. После завершения
+    проверки сервис повторно вызывает действие с готовым результатом.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    kind: Literal["check_action"] = "check_action"
+    action: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    use_options: list[str] = Field(default_factory=list)
+
+
+class CheckCombatResume(BaseModel):
+    """Продолжение боя после проверки (`PendingChoice.resume`).
+
+    `stage` — где остановились (ужас/ущерб); `token_id` — монстр;
+    `amount` — порог потери проверки (ужас/ущерб монстра);
+    `from_damage_phase` — проверка ущерба идёт из продолжения после
+    реакции на ужас (`_continue_damage_phase`).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    kind: Literal["check_combat"] = "check_combat"
+    stage: Literal["horror", "damage"]
+    token_id: int
+    amount: int = 0
+    use_options: list[str] = Field(default_factory=list)
+    from_damage_phase: bool = False
+
+
 # Данные продолжения — union по полю kind.
 PendingResume = Annotated[
-    Union[CombatResume, EffectLossResume],
+    Union[
+        CombatResume, EffectLossResume, CheckActionResume, CheckCombatResume,
+    ],
     Field(discriminator="kind"),
 ]
 
@@ -846,9 +932,6 @@ class PendingIntent(BaseModel):
     # kind="action"
     action: str | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
-    # Сколько улик игрок готов потратить на перебросы кубиков в проверках
-    # намерения (бой/контакт; для действия — внутри payload).
-    clue_rerolls: int = 0
     # kind="fight"
     token_id: int | None = None
     # Сохранённый боевой pending (засада): переносится в намерение, чтобы
@@ -861,6 +944,22 @@ class PendingIntent(BaseModel):
     # Собранные ответы
     selected: list[str] = Field(default_factory=list)
     pending_ids: list[str] = Field(default_factory=list)
+
+
+class PendingVariant(BaseModel):
+    """Вариант выбора ветки эффектов (`pending kind="choose_effect"`).
+
+    `id` — стабильный ключ варианта (`"0"`, `"1"`, …); `label` — что
+    увидит игрок; `steps` — сырой DSL-payload шагов варианта (валидируется
+    движком эффектов при применении). Ответ — `/reaction` с
+    `choice={"variant": N}`.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    label: str = ""
+    steps: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class PendingChoice(BaseModel):
@@ -905,6 +1004,19 @@ class PendingChoice(BaseModel):
       строками), `choices` (`PendingOption` с названием/ценой), `steps`
       (что применить с `$choice.card_id`), `prompt`. Ответ — `/reaction`
       с `choice={"card_id": N}`.
+    - `kind="choose_effect"` — выбор ветки эффектов («Разыграйте 1 эффект
+      на свой выбор», `op=choose_effect`): `options` (индексы вариантов
+      строками), `choices` (`PendingOption` с подписью), `variants`
+      (`PendingVariant` — шаги каждого варианта). Ответ — `/reaction` с
+      `choice={"variant": N}`.
+    - `kind="gate"` — выбор одних открытых врат на поле (`op=choose_gate`):
+      `options` (id локаций врат), `choices` (`PendingOption` с названием
+      локации и знаком), `steps` (что применить с `$choice.location`).
+      Ответ — `/reaction` с `choice={"location": "<id локации>"}`.
+
+    `source_card_id`/`ongoing_card_id`/`adventure_card_id` — карта-источник
+    отложенных шагов (нужна `flip_self`/`discard_self` и `$ctx.*`-ссылкам):
+    восстанавливаются в `EffectContext` при ответе игрока.
 
     `resume` — данные продолжения после ответа:
     - бой: `{"stage": "horror"|"damage", "token_id": ..., "loss": ...}`;
@@ -920,6 +1032,7 @@ class PendingChoice(BaseModel):
     kind: Literal[
         "reaction", "optional", "grant", "combat", "location", "skill",
         "player", "monster", "confirm", "gate_token", "gate_tokens", "item",
+        "choose_effect", "gate", "check_reroll",
     ] = "reaction"
     player_id: int
     card_id: int | None = None
@@ -948,6 +1061,16 @@ class PendingChoice(BaseModel):
     reveal_card_id: int | None = None
     # kind="confirm": предложенные опции «можете» (id в `options` тоже).
     choices: list[PendingOption] = Field(default_factory=list)
+    # kind="choose_effect": варианты ветки эффектов (`PendingVariant`).
+    variants: list[PendingVariant] = Field(default_factory=list)
+    # kind="check_reroll": состояние приостановленной проверки (кубики,
+    # доступные варианты перебросов).
+    check: PendingCheck | None = None
+    # Карта-источник отложенных шагов (для flip_self/discard_self и
+    # `$ctx.*`-ссылок) — восстанавливается в EffectContext при ответе.
+    source_card_id: int | None = None
+    ongoing_card_id: int | None = None
+    adventure_card_id: int | None = None
     # Выбранные pre-flight опции (для kind="optional": что разрешено в
     # отложенных шагах/оплате — например, замена улики рассудком).
     use_options: list[str] = Field(default_factory=list)
@@ -1164,6 +1287,10 @@ class GameState(BaseModel):
     # Ход
     turn: TurnState | None = None
     special_actions_used: list[int] = Field(default_factory=list)
+    # Активированные в этом раунде активные способности имущества
+    # (`trigger="on_activate"`, «Раз в раунд в фазу Действий …»):
+    # card_id карт. Сбрасывается в phases._reset_round_flags.
+    activated_cards: list[int] = Field(default_factory=list)
     # Использованные «раз в раунд» пассивки: ключи "player_id:op"
     # (сбрасываются в phases._reset_round_flags).
     passive_uses: list[str] = Field(default_factory=list)

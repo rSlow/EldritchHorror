@@ -342,6 +342,8 @@ def _reset_round_flags(game: Game) -> None:
     - encounters_locked (у сыщиков) — запрет контактов в фазе контактов;
     - special_actions_used (глобально) — особые действия компонентов
       (ограничение «раз в раунд на компонент», а не на сыщика);
+    - activated_cards (глобально) — активные способности имущества
+      (`trigger="on_activate"`), использованные в этом раунде;
     - passive_uses (глобально) — использованные пассивки «раз в раунд»
       (ключи `<player_id>:<op>`).
 
@@ -356,6 +358,7 @@ def _reset_round_flags(game: Game) -> None:
         inv.local_paths_used = False
         inv.encounters_locked = False
     state.special_actions_used = []
+    state.activated_cards = []
     state.passive_uses = []
     if state.turn is not None:
         state.turn.granted_actions = {}

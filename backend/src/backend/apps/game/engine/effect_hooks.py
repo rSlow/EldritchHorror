@@ -91,7 +91,6 @@ def apply_monster_trigger(
     player_id: int,
     rng: Any = None,
     resume: Any = None,
-    clue_rerolls: int = 0,
 ) -> CardEffectRun:
     """Применяет триггер карты монстра (текст на обороте, side=1).
 
@@ -102,8 +101,6 @@ def apply_monster_trigger(
     `resume` — данные продолжения боя (dict `CombatResume`): передаются в
     контекст, чтобы шаг `optional` («сбросьте актива-союзника вместо
     потери здоровья») мог приостановить бой и затем его продолжить.
-    `clue_rerolls` — сколько улик можно потратить на перебросы в проверках
-    способности (пробрасывается в контекст эффекта).
     """
     from apps.game.engine import ancients as ancients_mod
 
@@ -130,7 +127,6 @@ def apply_monster_trigger(
         location=monster.location_id,
         rng=rng,
         resume=resume,
-        clue_rerolls=int(clue_rerolls or 0),
     )
     return apply_card_effect(
         game, card, player_id=player_id, trigger=trigger,
@@ -534,6 +530,200 @@ def _collect_bonus_dice(
                 ok = False
             branch = step.then if ok else step.else_steps
             _collect_bonus_dice(game, branch, ctx, skill=skill, out=out)
+
+
+def _inventory_trigger_steps(game, player_id: int, triggers):
+    """Шаги карт инвентаря сыщика с указанными триггерами.
+
+    Обходит инвентарь (текущая сторона каждой карты, `item.side`),
+    разбирает `Card.effect` и отдаёт `(bucket, card, steps)` для карт,
+    у которых основная сторона или `extra` имеет один из `triggers`
+    (значения `EffectTrigger`). Битые/неразмеченные карты пропускаются.
+    """
+    from apps.game.engine import effect_models
+    from apps.game.engine.state import load_game_state
+    from apps.game.engine.state_models import INVENTORY_BUCKETS
+
+    state = load_game_state(game)
+    inv = state.investigators.get(int(player_id))
+    if inv is None:
+        return
+    wanted = {str(getattr(t, "value", t)) for t in triggers}
+    for bucket in INVENTORY_BUCKETS:
+        for item in list(getattr(inv.inventory, bucket)):
+            card_id = getattr(item, "card_id", None)
+            if card_id is None:
+                continue
+            card = Card.objects.filter(id=card_id).first()
+            if card is None or not card.effect:
+                continue
+            try:
+                parsed = effect_models.parse_effect(card.effect)
+            except Exception:  # noqa: BLE001 — кривая разметка пропускается
+                continue
+            side = int(getattr(item, "side", 0) or 0)
+            side_model = parsed.back if side == 1 else parsed.front
+            if side_model is None:
+                continue
+            steps: list = []
+            if str(side_model.trigger or "") in wanted:
+                steps.extend(side_model.steps)
+            for extra in side_model.extra or []:
+                if str(extra.trigger or "") in wanted:
+                    steps.extend(extra.steps)
+            if steps:
+                yield bucket, card, steps
+
+
+def _iter_op_steps(game, steps, op: str, ctx):
+    """Рекурсивно отдаёт шаги с данным `op` (раскрывая ветвления `if`)."""
+    for step in steps or ():
+        if getattr(step, "op", "") == op:
+            yield step
+        elif getattr(step, "op", "") == "if":
+            try:
+                ok = effects.evaluate_condition(game, step.condition, ctx)
+            except Exception:  # noqa: BLE001
+                ok = False
+            branch = step.then if ok else step.else_steps
+            yield from _iter_op_steps(game, branch, op, ctx)
+
+
+def inventory_check_bonus(
+    game, player_id: int, skill: str, *, use_options=(),
+) -> int:
+    """Суммарный бонус кубиков к НЕ-боевой проверке от имущества.
+
+    Читает карты инвентаря с триггером `on_check`: шаги `bonus_dice`
+    (с учётом навыка; `scope="combat"` в не-боевой проверке не
+    учитывается; ветвления `if` раскрываются). В не-боевых проверках
+    бонусы разных карт СУММИРУЮТСЯ (в бою — см. `inventory_combat_bonus`:
+    один наибольший + устойчивость). `once_per_round`-шаги учитываются
+    только при выбранной опции `passive:<player_id>:bonus_dice` и
+    расходуют отметку в `GameState.passive_uses`.
+    """
+    from apps.game.engine.options import option_id
+    from apps.game.engine.state import load_game_state, save_game_state
+
+    state = load_game_state(game)
+    inv = state.investigators.get(int(player_id))
+    if inv is None:
+        return 0
+    ctx = effects.EffectContext(
+        player_id=int(player_id), location=inv.location_id,
+        use_options=list(use_options or ()),
+    )
+    selected = set(use_options or ())
+    used = set(state.passive_uses)
+    once_keys: list[str] = []
+    total = 0
+    for _bucket, _card, steps in _inventory_trigger_steps(
+            game, player_id, (EffectTrigger.ON_CHECK,)):
+        for step in _iter_op_steps(game, steps, "bonus_dice", ctx):
+            step_skill = getattr(step, "skill", None)
+            if step_skill and step_skill != skill:
+                continue
+            if getattr(step, "scope", "any") == "combat":
+                continue
+            if getattr(step, "once_per_round", False):
+                if option_id(player_id, "bonus_dice") not in selected:
+                    continue
+                key = f"{int(player_id)}:bonus_dice"
+                if key in used or key in once_keys:
+                    continue
+                once_keys.append(key)
+            total += int(getattr(step, "amount", 0) or 0)
+    if once_keys:
+        state = load_game_state(game)
+        state.passive_uses = list(
+            dict.fromkeys(list(state.passive_uses) + once_keys))
+        save_game_state(game, state)
+    return total
+
+
+def inventory_reroll_entries(
+    game, player_id: int, skill: str, *, combat: bool = False,
+    used=(),
+) -> list[tuple[str, int, Any]]:
+    """Шаги `reroll_dice` имущества, применимые к проверке.
+
+    Возвращает список `(offer_id, card_id, step)` в детерминированном
+    порядке (по корзинам инвентаря и картам). `offer_id` стабилен между
+    вызовами (`card:<card_id>:<n>`), поэтому подходит для списка
+    использованных опций проверки. Учитываются триггеры `on_check`
+    (в бою также `on_combat`), фильтры `skill`/`scope` и `once_per_round`
+    (если способность уже использована в этом раунде — пропускается).
+    `used` — id опций, уже использованных в этой проверке (пропускаются).
+    """
+    from apps.game.engine.state import load_game_state
+
+    state = load_game_state(game)
+    inv = state.investigators.get(int(player_id))
+    if inv is None:
+        return []
+    ctx = effects.EffectContext(
+        player_id=int(player_id), location=inv.location_id)
+    triggers = (
+        (EffectTrigger.ON_CHECK, EffectTrigger.ON_COMBAT) if combat
+        else (EffectTrigger.ON_CHECK,)
+    )
+    used_set = set(used or ())
+    out: list[tuple[str, int, Any]] = []
+    index = 0
+    for _bucket, card, steps in _inventory_trigger_steps(
+            game, player_id, triggers):
+        for step in _iter_op_steps(game, steps, "reroll_dice", ctx):
+            index += 1
+            offer_id = f"card:{card.id}:{index}"
+            if offer_id in used_set:
+                continue
+            step_skill = getattr(step, "skill", None)
+            if step_skill and step_skill != skill:
+                continue
+            if getattr(step, "scope", "any") == "combat" and not combat:
+                continue
+            if getattr(step, "once_per_round", False):
+                key = f"{int(player_id)}:reroll_dice:{card.id}"
+                if key in state.passive_uses:
+                    continue
+            out.append((offer_id, card.id, step))
+    return out
+
+
+def _iter_ops(steps) -> set[str]:
+    """Все `op` шагов списка (рекурсивно по вложенным спискам шагов)."""
+    out: set[str] = set()
+    for step in steps or ():
+        op = getattr(step, "op", "")
+        if op:
+            out.add(op)
+        for name in type(step).model_fields:
+            sub = getattr(step, name, None)
+            if isinstance(sub, list) and sub and hasattr(sub[0], "op"):
+                out.update(_iter_ops(sub))
+    return out
+
+
+def inventory_passive_ops(game, player_id: int) -> set[str]:
+    """Множество `op` пассивных шагов карт инвентаря сыщика."""
+    ops: set[str] = set()
+    for _bucket, _card, steps in _inventory_trigger_steps(
+            game, player_id, (EffectTrigger.PASSIVE,)):
+        ops.update(_iter_ops(steps))
+    return ops
+
+
+def inventory_passive_steps(
+    game, player_id: int, op: str
+) -> list[tuple[int, Any]]:
+    """Пассивные шаги `op` карт инвентаря сыщика: список (card_id, step)."""
+    ctx = effects.EffectContext(player_id=int(player_id))
+    out: list[tuple[int, Any]] = []
+    for _bucket, card, steps in _inventory_trigger_steps(
+            game, player_id, (EffectTrigger.PASSIVE,)):
+        for step in _iter_op_steps(game, steps, op, ctx):
+            out.append((card.id, step))
+    return out
 
 
 def inventory_combat_bonus(

@@ -482,12 +482,10 @@ class MitigationChoiceTests(CombatTestBase):
         card = self._monster_card(3613, "Маньяк")
         self._add_monster_with_card(7, card)
         self.game.save(update_fields=["state"])
-        # Сервис не принимает rng — подавляем бросок, чтобы провал был
+        # Сервис не принимает rng — подменяем бросок, чтобы провал был
         # детерминированным (успех не включил бы on_damage_fail).
-        fail = dice.CheckResult(
-            skill="Сила", dice_count=3, rolls=[1, 1, 1], successes=0)
         with mock.patch(
-                "apps.game.engine.checks.roll_check", return_value=fail):
+                "apps.game.engine.dice.roll_dice", return_value=[1, 1, 1]):
             services.fight(self.players[0].user, self.game, 7)
         pending = reactions.get_pending(self.game)
         self.assertEqual(pending.kind, "optional")

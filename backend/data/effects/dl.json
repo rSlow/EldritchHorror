@@ -32,5 +32,220 @@
       ],
       "trigger": "on_acquire"
     }
+  },
+  "4528": {
+    "back": {
+      "steps": [
+        {
+          "op": "choose_effect",
+          "prompt": "Разыграйте 1 эффект на свой выбор",
+          "variants": [
+            {
+              "label": "Переверните 2 верхних жетона врат в стопке. Вы можете переложить одни или двое врат под низ стопки. Затем переверните эту карту.",
+              "steps": [
+                {
+                  "count": 2,
+                  "op": "reveal_gate_tokens"
+                },
+                {
+                  "count": 2,
+                  "op": "look_gate_tokens",
+                  "prompt": "Положите любые из них под низ стопки врат, остальные верните наверх в любом порядке",
+                  "steps": [
+                    {
+                      "op": "flip_self"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "label": "Переверните верхний жетон врат в стопке и сбросьте 1 врата на свой выбор с таким же символом. Затем сбросьте эту карту.",
+              "steps": [
+                {
+                  "count": 1,
+                  "op": "reveal_gate_tokens"
+                },
+                {
+                  "op": "choose_gate",
+                  "prompt": "Какие врата сбросить (с тем же символом)?",
+                  "steps": [
+                    {
+                      "location": "$choice.location",
+                      "op": "discard_gates"
+                    }
+                  ],
+                  "symbol": "$ctx.revealed_gate_symbol"
+                },
+                {
+                  "op": "discard_self"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "trigger": "on_play"
+    },
+    "front": {
+      "steps": [
+        {
+          "op": "check",
+          "skill": "Воля",
+          "then": [
+            {
+              "apply_back": true,
+              "op": "flip_self"
+            }
+          ]
+        }
+      ],
+      "trigger": "on_play"
+    }
+  },
+  "4535": {
+    "back": {
+      "extra": [
+        {
+          "steps": [
+            {
+              "amount": 2,
+              "op": "bonus_dice",
+              "skill": "Знания"
+            },
+            {
+              "amount": 2,
+              "op": "bonus_dice",
+              "skill": "Воля"
+            }
+          ],
+          "trigger": "on_combat"
+        },
+        {
+          "steps": [
+            {
+              "count": 1,
+              "op": "reveal_gate_tokens"
+            },
+            {
+              "op": "optional",
+              "prompt": "Переложить перевёрнутый жетон врат под низ стопки?",
+              "steps": [
+                {
+                  "allow_single": true,
+                  "count": 1,
+                  "op": "look_gate_tokens",
+                  "prompt": "Оставьте жетон наверху или положите под низ стопки"
+                }
+              ]
+            }
+          ],
+          "trigger": "on_activate"
+        }
+      ],
+      "steps": [
+        {
+          "amount": 2,
+          "op": "bonus_dice",
+          "skill": "Знания"
+        },
+        {
+          "amount": 2,
+          "op": "bonus_dice",
+          "skill": "Воля"
+        }
+      ],
+      "trigger": "on_check"
+    },
+    "front": {
+      "extra": [
+        {
+          "steps": [
+            {
+              "amount": 2,
+              "op": "bonus_dice",
+              "skill": "Знания"
+            },
+            {
+              "amount": 2,
+              "op": "bonus_dice",
+              "skill": "Воля"
+            }
+          ],
+          "trigger": "on_combat"
+        },
+        {
+          "steps": [
+            {
+              "count": 1,
+              "op": "reveal_gate_tokens"
+            },
+            {
+              "op": "optional",
+              "prompt": "Переложить перевёрнутый жетон врат под низ стопки?",
+              "steps": [
+                {
+                  "allow_single": true,
+                  "count": 1,
+                  "op": "look_gate_tokens",
+                  "prompt": "Оставьте жетон наверху или положите под низ стопки"
+                }
+              ]
+            }
+          ],
+          "trigger": "on_activate"
+        }
+      ],
+      "steps": [
+        {
+          "amount": 2,
+          "op": "bonus_dice",
+          "skill": "Знания"
+        },
+        {
+          "amount": 2,
+          "op": "bonus_dice",
+          "skill": "Воля"
+        }
+      ],
+      "trigger": "on_check"
+    }
+  },
+  "955": {
+    "back": {
+      "steps": [
+        {
+          "count": 2,
+          "op": "look_gate_tokens",
+          "prompt": "Положите любые из них под низ стопки врат, остальные верните наверх в любом порядке",
+          "steps": [
+            {
+              "op": "flip_self"
+            }
+          ]
+        }
+      ],
+      "trigger": "passive"
+    },
+    "front": {
+      "extra": [
+        {
+          "steps": [
+            {
+              "op": "reveal_other_condition"
+            }
+          ],
+          "trigger": "passive"
+        }
+      ],
+      "steps": [
+        {
+          "amount": 1,
+          "op": "reroll_dice",
+          "skill": "Знания"
+        }
+      ],
+      "trigger": "on_check"
+    }
   }
 }

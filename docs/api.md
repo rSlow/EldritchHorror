@@ -143,11 +143,12 @@ PUT /api/game/games/{code}/mythos-config
 | Метод | Путь | Описание |
 |-------|------|----------|
 | GET | `/api/game/games/{code}/state` | Состояние партии + прогресс хода (публичный вид: колоды — `remaining`/`discard` без порядка карт) |
-| POST | `/api/game/games/{code}/action` | Выполнить действие фазы действий (для `acquire`: `buy_card_ids`, `discard_reserve_id`, `take_loan`); `clue_rerolls?` |
+| POST | `/api/game/games/{code}/action` | Выполнить действие фазы действий (для `acquire`: `buy_card_ids`, `discard_reserve_id`, `take_loan`) |
 | POST | `/api/game/games/{code}/pass` | Завершить ход / сменить фазу |
-| POST | `/api/game/games/{code}/combat` | Бой с монстром (`token_id`, `clue_rerolls?`) |
-| POST | `/api/game/games/{code}/encounter` | Разыграть контакт (`kind`, `zone?`, `choice?`, `clue_rerolls?`) |
-| POST | `/api/game/games/{code}/reaction` | Ответ на ожидающий выбор (реакция / optional / локация / confirm / выбор карты из резерва — `choice={"card_id": N}`); поля `apply`, `location`, `choice` |
+| POST | `/api/game/games/{code}/combat` | Бой с монстром (`token_id`) |
+| POST | `/api/game/games/{code}/encounter` | Разыграть контакт (`kind`, `zone?`, `choice?`) |
+| POST | `/api/game/games/{code}/reaction` | Ответ на ожидающий выбор (реакция / optional / локация / confirm / выбор карты из резерва — `choice={"card_id": N}` / переброс — `choice={"option": id}` / вариант эффекта — `choice={"variant": N}` / врата — `choice={"location": id}`); поля `apply`, `location`, `choice` |
+| POST | `/api/game/games/{code}/activate` | Активная способность имущества «Раз в раунд в фазу Действий …» (`card_id`, `choice?`); НЕ тратит действие |
 | POST | `/api/game/games/{code}/local-move` | Перемещение по местному пути (без действия) |
 | POST | `/api/game/games/{code}/lead` | Передать жетон ведущего |
 
@@ -172,14 +173,18 @@ POST /api/game/games/ABCD12/action
 - `special` (`SpecialPayload`): `{card_id?, monster_token_id?, choice?}`
 - `local` (`LocalPayload`): `{location?}`
 
-**Перебросы уликами (`clue_rerolls`).** Любой payload действия (общий
-`ActionPayload`), а также `/combat` и `/encounter` принимают
-`clue_rerolls` — сколько улик игрок ГОТОВ потратить на перебросы кубиков
-в проверках этого действия/боя/контакта. Сервер перебрасывает худшие
-промахи и перестаёт тратить улики, когда все кубики стали успехами
-(фактически потрачено — `clues_spent` в результате проверки/логе).
-Улики тратятся только в ПРОВЕРКАХ навыков (`engine/checks.py`);
-пассивка Триш удваивает перебросы за улику (1 улика — 2 кубика).
+**Перебросы кубиков — строгий optional ПОСЛЕ броска.** Никакого
+предварительного `clue_rerolls` в payload нет. Если после броска есть
+промах и доступные опции (улики; способности имущества «можете
+перебросить…»), проверка приостанавливается: в очереди появляется
+`pending kind="check_reroll"` (`check` — кубики и варианты, у каждого
+`PendingOption` — `label` и `description` с ценой). Ответ — `/reaction`:
+`apply=false` — оставить результат как есть; `apply=true` +
+`choice={"option": id}` — применить опцию (цена списывается). После
+переброса при оставшемся промахе и оставшихся опциях ставится новый
+вопрос (опции спрашиваются по очереди). Итог проверки — `clues_spent`
+в результате/логе; пассивка Триш удваивает перебросы за улику
+(1 улика — 2 кубика).
 
 **Pre-flight опции «можете».** Если перед действием/боем/контактом у
 игроков есть доступные «можете»-опции (например, бонус Лолы на проверку
@@ -202,9 +207,9 @@ POST /api/game/games/ABCD12/combat
 { "token_id": 7 }
 ```
 
-`clue_rerolls` (необязательно) — сколько улик можно потратить на перебросы
-кубиков в проверках ужаса/ущерба этого боя; значение переносится через
-паузу на реакцию (`CombatResume.clue_rerolls`).
+Проверки ужаса/ущерба — с паузой на выбор перебросов
+(`pending kind="check_reroll"`); после ответа бой продолжается
+(`resume` в ответе `/reaction`).
 
 ### Перемещение по местному пути
 

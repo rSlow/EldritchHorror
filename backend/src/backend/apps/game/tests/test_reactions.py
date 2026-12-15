@@ -50,6 +50,11 @@ class ReactionTestBase(TestCase):
     def inv(self, pid=1):
         return self.game.state["investigators"][str(pid)]
 
+    def _no_clues(self):
+        """Убирает улики: иначе проверка встанет на выбор переброса."""
+        self.inv()["inventory"]["clues"] = []
+        self.game.save(update_fields=["state"])
+
     def _add_monster(self, token_id, location, horror=None, damage=None, toughness=5):
         self.game.state["monsters"].append({
             "token_id": token_id, "name": "Гуль", "location_id": location,
@@ -97,6 +102,7 @@ class FindReactionsTests(ReactionTestBase):
 
 class CombatPauseTests(ReactionTestBase):
     def test_combat_pauses_on_health_loss_with_reaction(self):
+        self._no_clues()
         # Монстр с ущербом 2, Сила=2 → 2 кубика, rng=1 (провал) → потеря 2
         self._add_monster(7, "arkham",
                           damage={"skill": "Сила", "modifier": 0, "amount": 2})
@@ -115,6 +121,7 @@ class CombatPauseTests(ReactionTestBase):
         self.assertEqual(pending.amount, 2)
 
     def test_combat_no_pause_without_reaction(self):
+        self._no_clues()
         self._add_monster(7, "arkham",
                           damage={"skill": "Сила", "modifier": 0, "amount": 2})
         res = combat.fight_monster(self.game, 1, 7, rng=self.FixedRng(1))
@@ -125,6 +132,7 @@ class CombatPauseTests(ReactionTestBase):
 
 class ResolveReactionTests(ReactionTestBase):
     def _setup_paused_combat(self):
+        self._no_clues()
         self._add_monster(7, "arkham",
                           damage={"skill": "Сила", "modifier": 0, "amount": 2})
         card = self._reaction_card(8020, "health_lost", [
@@ -166,6 +174,7 @@ class ResolveReactionTests(ReactionTestBase):
 
 class ResumeCombatTests(ReactionTestBase):
     def test_resume_applies_remaining_loss(self):
+        self._no_clues()
         self._add_monster(7, "arkham",
                           damage={"skill": "Сила", "modifier": 0, "amount": 2})
         card = self._reaction_card(8030, "health_lost", [
@@ -185,6 +194,7 @@ class ResumeCombatTests(ReactionTestBase):
         self.assertIsInstance(resume, CombatResumeResult)
 
     def test_resume_defeats_investigator(self):
+        self._no_clues()
         self.inv()["health"] = 1
         self._add_monster(7, "arkham",
                           damage={"skill": "Сила", "modifier": 0, "amount": 2})

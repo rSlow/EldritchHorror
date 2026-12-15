@@ -6,16 +6,16 @@
 - Успех — выпало 5 или 6. Остальное — промах.
 - Порог успеха может меняться состояниями: «Благословение» — успех на
   4, 5, 6 (success_min=4); «Проклятие» — только на 6 (success_min=6).
-- Улику можно потратить, чтобы перебросить один кубик (за каждую улику —
-  один переброс одного кубика). Пассивка Триш («вместо этого он может
-  перебросить 2 кубика») задаёт `dice_per_clue=2`.
-- Перебросы за улики останавливаются, когда все кубики стали успехами
-  (лишние улики не тратятся); число потраченных улик — `clues_spent`.
+- Перебросы кубиков (за улику, по способности «можете перебросить»)
+  делаются ПОСЛЕ броска и только по выбору игрока (строгий optional —
+  см. `checks.perform_check` / `reactions._resolve_check_reroll`).
 
-Кубики бросает СЕРВЕР (античит + простая синхронизация). Клиент лишь
-сообщает, сколько улик потратить на перебросы (`clue_rerolls`).
+Кубики бросает СЕРВЕР (античит + простая синхронизация).
 
-Модуль чистый (без БД и Django) — легко тестируется.
+Модуль чистый (без БД и Django) — легко тестируется. Здесь собраны
+примитивы броска и перебросов (`roll_dice`, `reroll_worst`, `reroll_all`,
+`reroll_matching`) + авто-помощник `roll_check` (бросок с
+автоматическими перебросами — для тестов/утилит).
 """
 
 from __future__ import annotations
@@ -73,6 +73,125 @@ def _is_success(value: int, success_min: int = SUCCESS_MIN) -> bool:
     return value >= success_min
 
 
+def is_success(value: int, success_min: int = SUCCESS_MIN) -> bool:
+    """Успех ли это (значение >= порога успеха)."""
+    return _is_success(value, success_min)
+
+
+def roll_dice(count: int, rng: random.Random | None = None) -> list[int]:
+    """Бросает `count` кубиков (не меньше 1) и возвращает значения."""
+    rng = rng or random
+    return [_roll_die(rng) for _ in range(max(1, int(count)))]
+
+
+def count_successes(
+    rolls: list[int], success_min: int = SUCCESS_MIN
+) -> int:
+    """Число успехов среди кубиков (с учётом порога успеха)."""
+    return sum(1 for v in rolls if _is_success(v, success_min))
+
+
+def has_miss(rolls: list[int], success_min: int = SUCCESS_MIN) -> bool:
+    """Есть ли среди кубиков хотя бы один промах."""
+    return any(not _is_success(v, success_min) for v in rolls)
+
+
+def worst_miss_index(
+    rolls: list[int], success_min: int = SUCCESS_MIN
+) -> int | None:
+    """Индекс худшего (наименьшего) промаха; None — все кубики успешны."""
+    indices = [
+        i for i, v in enumerate(rolls) if not _is_success(v, success_min)
+    ]
+    if not indices:
+        return None
+    return min(indices, key=lambda i: rolls[i])
+
+
+def reroll_worst(
+    rolls: list[int],
+    count: int,
+    success_min: int = SUCCESS_MIN,
+    rng: random.Random | None = None,
+) -> list[tuple[int, int, int]]:
+    """Перебрасывает до `count` худших промахов (по одному, по очереди).
+
+    Перебрасываются только промахи (успех не трогаем); если все кубики
+    стали успешны — перебросы прекращаются. Мутирует `rolls`, возвращает
+    записи лога [(индекс, было, стало), ...].
+    """
+    rng = rng or random
+    log: list[tuple[int, int, int]] = []
+    for _ in range(max(0, int(count))):
+        idx = worst_miss_index(rolls, success_min)
+        if idx is None:
+            break
+        before = rolls[idx]
+        after = _roll_die(rng)
+        rolls[idx] = after
+        log.append((idx, before, after))
+    return log
+
+
+def reroll_all(
+    rolls: list[int],
+    success_min: int = SUCCESS_MIN,
+    rng: random.Random | None = None,
+) -> list[tuple[int, int, int]]:
+    """Перебрасывает все промахи один раз («любое количество кубиков»)."""
+    rng = rng or random
+    log: list[tuple[int, int, int]] = []
+    for idx in range(len(rolls)):
+        if _is_success(rolls[idx], success_min):
+            continue
+        before = rolls[idx]
+        after = _roll_die(rng)
+        rolls[idx] = after
+        log.append((idx, before, after))
+    return log
+
+
+def matching_miss_indices(
+    rolls: list[int], success_min: int = SUCCESS_MIN
+) -> list[int]:
+    """Индексы двух промахов с одинаковым (наименьшим) значением.
+
+    «Можете перебросить 2 кубика, если на них выпало одинаковое значение»
+    (268 «Счастливые кубики»). Возвращает до двух индексов промахов с
+    наименьшим значением, выпавшим на ≥2 промахах; пусто — пары нет.
+    """
+    misses: dict[int, list[int]] = {}
+    for idx, value in enumerate(rolls):
+        if _is_success(value, success_min):
+            continue
+        misses.setdefault(value, []).append(idx)
+    pairs = [
+        (value, idxs) for value, idxs in misses.items() if len(idxs) >= 2
+    ]
+    if not pairs:
+        return []
+    _, indices = min(pairs, key=lambda item: item[0])
+    return list(indices[:2])
+
+
+def reroll_matching(
+    rolls: list[int],
+    count: int = 2,
+    success_min: int = SUCCESS_MIN,
+    rng: random.Random | None = None,
+) -> list[tuple[int, int, int]]:
+    """Перебрасывает до `count` кубиков-промахов с одинаковым значением."""
+    rng = rng or random
+    indices = matching_miss_indices(rolls, success_min)[: max(0, int(count))]
+    log: list[tuple[int, int, int]] = []
+    for idx in indices:
+        before = rolls[idx]
+        after = _roll_die(rng)
+        rolls[idx] = after
+        log.append((idx, before, after))
+    return log
+
+
 def roll_check(
     skill_value: int,
     *,
@@ -84,24 +203,20 @@ def roll_check(
     success_min: int = SUCCESS_MIN,
     rng: random.Random | None = None,
 ) -> CheckResult:
-    """Бросает проверку навыка.
+    """Бросает проверку навыка с АВТО-перебросами (движковый помощник).
+
+    ВНИМАНИЕ: в игре проверки идут через `checks.perform_check` (строгий
+    optional: перебросы — только по выбору игрока). Эта функция — простой
+    авто-режим для тестов/утилит: перебросы применяются оптимально сами.
 
     Args:
         skill_value: базовое значение навыка (с учётом жетонов улучшений).
-        modifier: ситуативный модификатор (оружие, эффекты). Может быть
-            отрицательным. Итоговое число кубиков = skill_value + modifier,
-            но не меньше 1.
-        rerolls: бесплатные перебросы (эффекты карт, не улики). Каждый
-            переброс перебрасывает ОДИН кубик с наименьшим результатом
-            (оптимальная стратегия игрока).
+        modifier: ситуативный модификатор (оружие, эффекты).
+        rerolls: бесплатные перебросы (эффекты карт, не улики).
         clue_rerolls: максимум улик, которые можно потратить на перебросы.
-            Перебросы за улики идут ПОСЛЕ бесплатных и прекращаются, когда
-            все кубики стали успехами (лишние улики не тратятся).
-        dice_per_clue: сколько кубиков можно перебросить за 1 улику
-            (обычно 1; пассивка Триш — 2).
+        dice_per_clue: сколько кубиков можно перебросить за 1 улику.
         skill: имя навыка (для логов/UI).
-        success_min: минимальная грань, считающаяся успехом (по умолчанию
-            5). «Благословение» → 4, «Проклятие» → 6.
+        success_min: минимальная грань, считающаяся успехом.
         rng: источник случайности (для тестов); по умолчанию random.
 
     Returns:
@@ -112,52 +227,30 @@ def roll_check(
 
     rolls = [_roll_die(rng) for _ in range(dice_count)]
     reroll_log: list[tuple[int, int, int]] = []
-    rerolls_used = 0
 
     # Перебрасываем худший кубик, пока есть перебросы и это выгодно
     # (перебрасываем только промахи — успех перебрасывать невыгодно).
-    for _ in range(max(0, int(rerolls))):
-        # индекс худшего (наименьшего) кубика
-        worst_idx = min(range(len(rolls)), key=lambda i: rolls[i])
-        if _is_success(rolls[worst_idx], success_min):
-            # все кубики — успехи, перебрасывать нечего
-            break
-        before = rolls[worst_idx]
-        after = _roll_die(rng)
-        rolls[worst_idx] = after
-        reroll_log.append((worst_idx, before, after))
-        rerolls_used += 1
+    reroll_log.extend(reroll_worst(rolls, int(rerolls), success_min, rng))
 
     # Перебросы за улики: каждая улика даёт до `dice_per_clue` перебросов
     # худших промахов. Если все кубики уже успешны — улика не тратится.
     clues_spent = 0
     per_clue = max(1, int(dice_per_clue))
     for _ in range(max(0, int(clue_rerolls))):
-        if all(_is_success(v, success_min) for v in rolls):
+        if not has_miss(rolls, success_min):
             break
-        used_in_clue = False
-        for _ in range(per_clue):
-            worst_idx = min(range(len(rolls)), key=lambda i: rolls[i])
-            if _is_success(rolls[worst_idx], success_min):
-                break
-            before = rolls[worst_idx]
-            after = _roll_die(rng)
-            rolls[worst_idx] = after
-            reroll_log.append((worst_idx, before, after))
-            rerolls_used += 1
-            used_in_clue = True
-        if not used_in_clue:
+        chunk = reroll_worst(rolls, per_clue, success_min, rng)
+        if not chunk:
             break
+        reroll_log.extend(chunk)
         clues_spent += 1
-
-    successes = sum(1 for v in rolls if _is_success(v, success_min))
 
     return CheckResult(
         skill=skill,
         dice_count=dice_count,
         rolls=rolls,
-        successes=successes,
-        rerolls_used=rerolls_used,
+        successes=count_successes(rolls, success_min),
+        rerolls_used=len(reroll_log),
         clues_spent=clues_spent,
         reroll_log=reroll_log,
     )

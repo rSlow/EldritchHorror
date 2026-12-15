@@ -22,6 +22,9 @@ class EffectTrigger(str, Enum):
 
     ON_ACQUIRE = "on_acquire"
     ON_PLAY = "on_play"
+    # Активная способность имущества «Раз в раунд в фазу Действий …»
+    # (не тратит действие; активируется `actions.do_activate`).
+    ON_ACTIVATE = "on_activate"
     ON_REST = "on_rest"
     ON_CHECK = "on_check"
     ON_COMBAT = "on_combat"

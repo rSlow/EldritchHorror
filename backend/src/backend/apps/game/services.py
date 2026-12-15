@@ -31,7 +31,11 @@ from apps.game.engine.state_models import Choice, MythosCardRef
 if TYPE_CHECKING:  # только для аннотаций (избегаем циклического импорта)
     from apps.game.engine.actions import ActionPayload
     from apps.game.engine.results import EffectLossResult, ReactionResolveResult
-    from apps.game.engine.state_models import EffectLossResume
+    from apps.game.engine.state_models import (
+        CheckActionResume,
+        CheckCombatResume,
+        EffectLossResume,
+    )
 
 # Допустимые символы для кода комнаты (без похожих: 0/O, 1/I/L)
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -642,15 +646,22 @@ def _execute_action(
     *,
     use_options: list[str] | None = None,
     actor_user=None,
+    preset_check=None,
+    skip_register: bool = False,
 ) -> dict[str, Any]:
-    """Непосредственное выполнение действия (после pre-flight выбора)."""
+    """Непосредственное выполнение действия (после pre-flight выбора).
+
+    `preset_check`/`skip_register` — продолжение действия после паузы на
+    выбор перебросов (`CheckActionResume`).
+    """
     from apps.game.engine import actions as actions_mod
     from apps.game.engine.phases import PhaseError
 
     try:
         result = actions_mod.perform_action(
             game, actor_id, action, payload,
-            use_options=use_options or [])
+            use_options=use_options or [],
+            preset_check=preset_check, skip_register=skip_register)
     except (actions_mod.ActionError, PhaseError) as e:
         raise LobbyError(str(e))
     game.save(update_fields=["state", "current_phase", "current_round"])
@@ -670,7 +681,6 @@ def _execute_fight(
     combat_pending,
     *,
     use_options: list[str] | None = None,
-    clue_rerolls: int = 0,
     actor_user=None,
 ) -> dict[str, Any]:
     """Непосредственный бой (после pre-flight выбора опций)."""
@@ -678,8 +688,7 @@ def _execute_fight(
 
     try:
         result = combat.fight_monster(
-            game, actor_id, token_id, use_options=use_options or [],
-            clue_rerolls=clue_rerolls)
+            game, actor_id, token_id, use_options=use_options or [])
     except combat.CombatError as e:
         raise LobbyError(str(e))
     # Снимаем ТОЛЬКО тот бой, который ждали. Если бой приостановлен на
@@ -711,7 +720,6 @@ def _execute_encounter(
     zone: str | None = None,
     choice=None,
     use_options: list[str] | None = None,
-    clue_rerolls: int = 0,
     actor_user=None,
 ) -> dict[str, Any]:
     """Непосредственный розыгрыш контакта (после pre-flight выбора)."""
@@ -720,7 +728,7 @@ def _execute_encounter(
     try:
         result = encounters.resolve_encounter(
             game, actor_id, kind, zone=zone, choice=choice,
-            use_options=use_options or [], clue_rerolls=clue_rerolls)
+            use_options=use_options or [])
     except encounters.EncounterError as e:
         raise LobbyError(str(e))
     game.save(update_fields=["state"])
@@ -760,7 +768,6 @@ def _execute_intent(game: Game, user, intent) -> dict[str, Any]:
         return _execute_fight(
             game, intent.actor_id, int(intent.token_id or 0), combat_pending,
             use_options=list(intent.selected),
-            clue_rerolls=int(intent.clue_rerolls or 0),
             actor_user=_actor_user(game, intent.actor_id))
     if intent.kind == "encounter":
         choice = None
@@ -770,7 +777,6 @@ def _execute_intent(game: Game, user, intent) -> dict[str, Any]:
             game, intent.actor_id, intent.encounter_kind or "",
             zone=intent.zone, choice=choice,
             use_options=list(intent.selected),
-            clue_rerolls=int(intent.clue_rerolls or 0),
             actor_user=_actor_user(game, intent.actor_id))
     raise LobbyError("Неизвестное отложенное намерение")
 
@@ -835,6 +841,41 @@ def local_move(user, game: Game, to_location: str) -> dict[str, Any]:
 
 
 @transaction.atomic
+def activate_card(
+    user, game: Game, card_id: int, *, choice: Choice | None = None
+) -> dict[str, Any]:
+    """Активирует активную способность имущества («Раз в раунд …»).
+
+    Способность `trigger="on_activate"` («Раз в раунд в фазу Действий вы
+    можете …», 4535 «Рэндольф Картер»): доступна только активному сыщику
+    в его ход фазы Действий, НЕ тратит действие. Ограничение «раз в
+    раунд» — на компонент (`GameState.activated_cards`).
+    """
+    from apps.game.engine import actions as actions_mod, phases, reactions
+
+    _require_in_progress(game)
+    player = _player_of(game, user)
+    if reactions.get_pending(game) is not None:
+        raise LobbyError("Сначала разрешите ожидающий выбор")
+    turn = phases.get_turn_state(game)
+    if turn.phase != phases.PHASE_ACTION:
+        raise LobbyError("Сейчас не фаза действий")
+    if turn.active_player_id != player.id:
+        raise LobbyError("Сейчас не ваш ход")
+    try:
+        result = actions_mod.do_activate(
+            game, player.id, card_id=card_id, choice=choice)
+    except actions_mod.ActionError as e:
+        raise LobbyError(str(e))
+    game.save(update_fields=["state"])
+    log(game, f"{user.name}: активная способность карты {card_id}")
+    data = result.model_dump(by_alias=True)
+    broadcast_game_update(game, {"action": "card_activated", "result": data})
+    _apply_outcome(game)
+    return data
+
+
+@transaction.atomic
 def pass_turn(user, game: Game) -> dict[str, Any]:
     """Завершает ход активного игрока (передаёт следующему / меняет фазу)."""
     from apps.game.engine import phases
@@ -858,12 +899,12 @@ def pass_turn(user, game: Game) -> dict[str, Any]:
 
 @transaction.atomic
 def fight(
-    user, game: Game, token_id: int, *, clue_rerolls: int = 0
+    user, game: Game, token_id: int
 ) -> dict[str, Any]:
     """Бой сыщика с монстром (с pre-flight опциями «можете»).
 
-    `clue_rerolls` — сколько улик игрок готов потратить на перебросы
-    кубиков в проверках боя (лишние не тратятся).
+    Перебросы кубиков в проверках боя — строгий optional после броска
+    (`pending kind="check_reroll"`), см. `resolve_reaction`.
     """
     from apps.game.engine import options, reactions
     from apps.game.engine.state_models import PendingIntent
@@ -882,7 +923,6 @@ def fight(
         combat_pending = pending
     intent = PendingIntent(
         kind="fight", actor_id=player.id, token_id=token_id,
-        clue_rerolls=int(clue_rerolls or 0),
         combat_pending=(
             combat_pending.model_dump() if combat_pending is not None else None
         ),
@@ -898,7 +938,7 @@ def fight(
         return data
     return _execute_fight(
         game, player.id, token_id, combat_pending,
-        use_options=[], clue_rerolls=clue_rerolls, actor_user=user)
+        use_options=[], actor_user=user)
 
 
 @transaction.atomic
@@ -909,12 +949,11 @@ def resolve_encounter(
     *,
     zone: str | None = None,
     choice: Choice | None = None,
-    clue_rerolls: int = 0,
 ) -> dict[str, Any]:
     """Разыгрывает контакт в фазе контактов (с pre-flight опциями «можете»).
 
-    `clue_rerolls` — сколько улик игрок готов потратить на перебросы
-    кубиков в проверках контакта (лишние не тратятся).
+    Перебросы кубиков в проверках контакта — строгий optional после броска
+    (`pending kind="check_reroll"`).
     """
     from apps.game.engine import encounters, options, phases
     from apps.game.engine.state_models import PendingIntent
@@ -937,7 +976,6 @@ def resolve_encounter(
     intent = PendingIntent(
         kind="encounter", actor_id=player.id, encounter_kind=kind,
         zone=zone,
-        clue_rerolls=int(clue_rerolls or 0),
         choice=choice.model_dump() if choice is not None else {})
     if options.begin_intent(game, intent):
         game.save(update_fields=["state"])
@@ -947,7 +985,7 @@ def resolve_encounter(
         return data
     return _execute_encounter(
         game, player.id, kind, zone=zone, choice=choice,
-        use_options=[], clue_rerolls=clue_rerolls, actor_user=user)
+        use_options=[], actor_user=user)
 
 
 @transaction.atomic
@@ -1011,11 +1049,22 @@ def resolve_reaction(
     intent_result = None
     pending = res.pending
     resume = pending.resume
-    from apps.game.engine.state_models import EffectLossResume
+    from apps.game.engine.state_models import (
+        CheckActionResume,
+        CheckCombatResume,
+        EffectLossResume,
+    )
 
     if isinstance(resume, EffectLossResume):
         resume_result = _resume_effect_loss(game, res, resume)
-    elif resume is not None:
+    elif isinstance(resume, CheckActionResume):
+        if res.check is not None:
+            resume_result = _resume_action_check(game, user, res, resume)
+    elif isinstance(resume, CheckCombatResume):
+        if res.check is not None:
+            resume_result, aftermath = _resume_combat_check(
+                game, res, resume)
+    elif resume is not None and pending.kind != "check_reroll":
         # Продолжаем бой с остатком потери
         try:
             resume_result = combat.resume_after_reaction(
@@ -1048,16 +1097,18 @@ def resolve_reaction(
              "grant": "передача действия", "location": "выбор локации",
              "skill": "выбор навыка", "player": "выбор сыщика",
              "monster": "выбор монстра", "confirm": "выбор опций",
-             "item": "выбор предмета"}.get(
+             "item": "выбор предмета", "check_reroll": "выбор переброса",
+             "choose_effect": "выбор эффекта", "gate": "выбор врат"}.get(
                  kind, "выбор")
     log(game, f"{user.name}: {label} {'применён' if apply else 'отклонён'}")
     # API/WebSocket получают JSON — модели конвертируем в dict.
+    if resume_result is not None and hasattr(resume_result, "model_dump"):
+        resume_payload = resume_result.model_dump(by_alias=True)
+    else:
+        resume_payload = resume_result
     payload = {
         "reaction": res.model_dump(by_alias=True),
-        "resume": (
-            resume_result.model_dump(by_alias=True)
-            if resume_result is not None else None
-        ),
+        "resume": resume_payload,
         "aftermath": (
             aftermath.model_dump(by_alias=True)
             if aftermath is not None else None
@@ -1105,6 +1156,71 @@ def _resume_effect_loss(
 
     save_investigator(game, target_id, inv)
     return result
+
+
+def _resume_action_check(
+    game: Game, user, res: ReactionResolveResult, resume: CheckActionResume
+) -> dict[str, Any]:
+    """Продолжает действие после завершения приостановленной проверки.
+
+    Проверка уже финализирована (`res.check`): повторно вызываем действие
+    с готовым результатом (`preset_check`, без повторной регистрации).
+    """
+    from apps.game.engine.actions import ACTION_PAYLOADS
+    from apps.game.engine.dice import CheckResult
+
+    payload_cls = ACTION_PAYLOADS.get(resume.action)
+    if payload_cls is None:
+        raise LobbyError(f"Неизвестное отложенное действие: {resume.action}")
+    payload = payload_cls.model_validate(resume.payload or {})
+    summary = res.check
+    preset = CheckResult(
+        skill=summary.skill,
+        dice_count=int(summary.dice_count),
+        rolls=list(summary.rolls),
+        successes=int(summary.successes),
+        clues_spent=int(summary.clues_spent),
+    )
+    return _execute_action(
+        game, int(res.pending.player_id), resume.action, payload,
+        use_options=list(resume.use_options or ()),
+        actor_user=user, preset_check=preset, skip_register=True,
+    )
+
+
+def _resume_combat_check(
+    game: Game, res: ReactionResolveResult, resume: CheckCombatResume
+):
+    """Продолжает бой после завершения приостановленной проверки.
+
+    Возвращает (результат боя, aftermath засады | None). Если бой снова
+    приостановлен — новый выбор становится текущим (голова очереди).
+    """
+    from apps.game.engine import combat, reactions
+    from apps.game.engine.dice import CheckResult
+
+    summary = res.check
+    preset = CheckResult(
+        skill=summary.skill,
+        dice_count=int(summary.dice_count),
+        rolls=list(summary.rolls),
+        successes=int(summary.successes),
+        clues_spent=int(summary.clues_spent),
+    )
+    try:
+        result = combat.resume_after_check(
+            game, int(res.pending.player_id), preset, resume)
+    except combat.CombatError as e:
+        raise LobbyError(str(e))
+    aftermath = None
+    new_pending = getattr(result, "pending_reaction", None)
+    if new_pending is None:
+        aftermath = combat.apply_combat_aftermath(
+            game, res.pending,
+            monster_defeated=bool(getattr(result, "monster_defeated", False)))
+    else:
+        reactions.adopt_combat_pending(game, res.pending, new_pending.id)
+    return result, aftermath
 
 
 @transaction.atomic

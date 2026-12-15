@@ -154,6 +154,30 @@ class ClueRerollLog(LogEntryBase):
     dice_per_clue: int = 2
 
 
+class RerollDiceLog(LogEntryBase):
+    """op=reroll_dice: пассивка бесплатного переброса кубиков.
+
+    `amount` — число кубиков (или `"any"`/`"match"`); `skill`/`scope` —
+    фильтры проверки; `once_per_round` — раз в раунд. Читает
+    `effect_hooks.inventory_reroll_profile`.
+    """
+
+    op: Literal["reroll_dice"] = "reroll_dice"
+    player_id: int = 0
+    amount: int | str = 1
+    skill: str | None = None
+    scope: str = "any"
+    once_per_round: bool = False
+
+
+class RevealOtherConditionLog(LogEntryBase):
+    """op=reveal_other_condition: пассивка «посмотреть оборот взятой
+    карты» (читает notify_condition_gained; 955 «Видения»)."""
+
+    op: Literal["reveal_other_condition"] = "reveal_other_condition"
+    player_id: int = 0
+
+
 class PreventLossLog(LogEntryBase):
     """op=prevent_loss: защита от потери."""
 
@@ -249,6 +273,9 @@ class GainConditionLog(LogEntryBase):
     replaced: str | None = None
     clue_offers: list[int] = Field(default_factory=list)
     debt_offers: list[int] = Field(default_factory=list)
+    # `reveal_offers` — кому предложено посмотреть оборот взятой карты
+    # (пассивка `reveal_other_condition`, 955 «Видения»).
+    reveal_offers: list[int] = Field(default_factory=list)
 
 
 class DiscardConditionLog(LogEntryBase):
@@ -296,6 +323,9 @@ class CheckLog(LogEntryBase):
     passed: bool
     clues_spent: int = 0
     branch: list["EffectLogEntry"] = Field(default_factory=list)
+    # Проверка приостановлена на выбор перебросов (pending check_reroll).
+    pending: bool = False
+    pending_id: str | None = None
 
 
 class CheckBySuccessesLog(LogEntryBase):
@@ -306,6 +336,9 @@ class CheckBySuccessesLog(LogEntryBase):
     successes: int
     clues_spent: int = 0
     branch: list["EffectLogEntry"] = Field(default_factory=list)
+    # Проверка приостановлена на выбор перебросов (pending check_reroll).
+    pending: bool = False
+    pending_id: str | None = None
 
 
 class IfLog(LogEntryBase):
@@ -451,6 +484,40 @@ class ChooseLocationLog(LogEntryBase):
     """
 
     op: Literal["choose_location"] = "choose_location"
+    options: list[str] = Field(default_factory=list)
+    pending: bool = False
+    pending_id: str | None = None
+    chosen: str | None = None
+    skipped: str | None = None
+    log: list["EffectLogEntry"] = Field(default_factory=list)
+
+
+class ChooseEffectLog(LogEntryBase):
+    """op=choose_effect: выбор ветки эффектов игроком.
+
+    `choices` — подписи вариантов; `pending=True` — вопрос задан
+    (`choice={"variant": N}`); `chosen` — выбранный вариант, если он был
+    единственным и шаги применились сразу; `log` — лог этих шагов.
+    """
+
+    op: Literal["choose_effect"] = "choose_effect"
+    choices: list[str] = Field(default_factory=list)
+    pending: bool = False
+    pending_id: str | None = None
+    chosen: str | None = None
+    skipped: str | None = None
+    log: list["EffectLogEntry"] = Field(default_factory=list)
+
+
+class ChooseGateLog(LogEntryBase):
+    """op=choose_gate: выбор одних открытых врат на поле игроком.
+
+    `options` — id локаций врат (варианты); `pending=True` — вопрос задан
+    (`choice={"location": ...}`); `chosen` — локация, если врата были
+    одни и шаги применились сразу; `skipped` — почему пропущено.
+    """
+
+    op: Literal["choose_gate"] = "choose_gate"
     options: list[str] = Field(default_factory=list)
     pending: bool = False
     pending_id: str | None = None
@@ -1073,6 +1140,10 @@ LOG_MODELS = (
     AdvanceOmenLog,
     ReckoningLog,
     DiscardGatesLog,
+    ChooseEffectLog,
+    ChooseGateLog,
+    RerollDiceLog,
+    RevealOtherConditionLog,
     DiscardDefeatedLog,
     DiscardTicketsLog,
     RemoveEncounterCardsLog,
@@ -1097,6 +1168,8 @@ for _model in (
     FlipSelfLog,
     RollDieLog,
     ChooseLocationLog,
+    ChooseEffectLog,
+    ChooseGateLog,
     ChooseMonsterLog,
     ChooseGateTokenLog,
     LookGateTokensLog,

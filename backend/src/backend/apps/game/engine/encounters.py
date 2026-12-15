@@ -305,7 +305,6 @@ def resolve_encounter(
     zone: str | None = None,
     choice: Choice | None = None,
     use_options: list[str] | None = None,
-    clue_rerolls: int = 0,
     rng: random.Random | None = None,
     ignore_ambush: bool = False,
 ) -> EncounterResult:
@@ -320,9 +319,7 @@ def resolve_encounter(
 
     zone — выбранная зона для контактов, где нужно выбрать город/глушь/море
     (например, общий контакт). choice — произвольный выбор игрока (передаётся
-    в эффект как $choice.*). clue_rerolls — сколько улик игрок готов
-    потратить на перебросы кубиков в проверках контакта. rng — для
-    детерминированных тестов.
+    в эффект как $choice.*). rng — для детерминированных тестов.
 
     Меняет Game.state в памяти (колода, эффекты); сохранение и broadcast —
     на стороне сервиса.
@@ -351,7 +348,6 @@ def resolve_encounter(
         encounter_kind=kind,
         choice=choice or {},
         use_options=list(use_options or []),
-        clue_rerolls=int(clue_rerolls or 0),
         rng=rng,
     )
     res = effect_hooks.apply_card_effect(

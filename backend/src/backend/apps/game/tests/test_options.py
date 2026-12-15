@@ -36,6 +36,16 @@ class OptionsPreflightTests(ActionsTestBase):
     def _users(self) -> dict[int, object]:
         return {player.id: player.user for player in self.players}
 
+    def _finish_action_check(self, res, actor_idx: int = 0):
+        """Итог действия после confirm: если проверка встала на выбор
+        переброса кубиков (строгий optional) — отказ и дозавершение."""
+        pending = reactions.get_pending(self.game)
+        if pending is None or pending.kind != "check_reroll":
+            return res["intent_result"]
+        res2 = services.resolve_reaction(
+            self.players[actor_idx].user, self.game, pending.id, False)
+        return res2["resume"]
+
     # --- Действие: Лола даёт +1 кубик после подтверждения ---
 
     def test_action_preflight_confirm_lola_bonus(self):
@@ -56,7 +66,7 @@ class OptionsPreflightTests(ActionsTestBase):
         res = services.resolve_reaction(
             self.players[1].user, self.game, pending.id, True,
             choice={"selected": [opt]})
-        intent_res = res["intent_result"]
+        intent_res = self._finish_action_check(res)
         self.assertIsNotNone(intent_res)
         # Общение 3 + 1 (бонус Лолы) = 4 кубика
         self.assertEqual(len(intent_res["check"]["rolls"]), 4)
@@ -72,7 +82,7 @@ class OptionsPreflightTests(ActionsTestBase):
         pending = reactions.get_pending(self.game)
         res = services.resolve_reaction(
             self.players[1].user, self.game, pending.id, False)
-        intent_res = res["intent_result"]
+        intent_res = self._finish_action_check(res)
         # Общение 3 без бонуса; пассивка не потрачена
         self.assertEqual(len(intent_res["check"]["rolls"]), 3)
         self.assertFalse(effects.passive_was_used(
@@ -99,9 +109,10 @@ class OptionsPreflightTests(ActionsTestBase):
         res2 = services.resolve_reaction(
             users[second.player_id], self.game, second.id, True,
             choice={"selected": []})
-        self.assertIsNotNone(res2["intent_result"])
+        intent_res = self._finish_action_check(res2)
+        self.assertIsNotNone(intent_res)
         # Выбрал только первый владелец: 3 + 1 = 4 кубика
-        self.assertEqual(len(res2["intent_result"]["check"]["rolls"]), 4)
+        self.assertEqual(len(intent_res["check"]["rolls"]), 4)
         self.assertTrue(effects.passive_was_used(
             self.game, first.player_id, "bonus_dice"))
         self.assertFalse(effects.passive_was_used(

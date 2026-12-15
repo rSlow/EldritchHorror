@@ -13,7 +13,12 @@ from apps.game.engine import combat, effect_models, effects, reactions
 from apps.game.models import Card, Game
 from apps.game.engine.state_models import MonsterCheck
 from apps.game.engine.triggers import EffectTrigger
-from apps.game.tests.test_helpers import make_condition_cards, condition_deck
+from apps.game.tests.test_helpers import (
+    condition_deck,
+    decline_check_reroll,
+    finish_combat,
+    make_condition_cards,
+)
 from apps.users.models import User
 
 
@@ -183,6 +188,7 @@ class CheckTests(EffectsTestBase):
                           ]}]}
         rng = random.Random(1)
         effects.apply_effect(self.game, eff, {"player_id": 1, "rng": rng})
+        decline_check_reroll(self.game)
         # Одна из веток применилась — состояние изменилось
         self.assertTrue(len(self.inv(1)["inventory"]["clues"]) != 2 or self.inv(1)["sanity"] != 3)
 
@@ -902,6 +908,7 @@ class BlessingCurseTests(EffectsTestBase):
             def randint(self, a, b):
                 return 5
         effects.apply_effect(self.game, eff, {"player_id": 1, "rng": FixedRng()})
+        decline_check_reroll(self.game)
         # С Проклятием 5 = промах → ветка else (sanity -1)
         self.assertEqual(self.inv(1)["sanity"], 2)
         self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 2)
@@ -1930,10 +1937,12 @@ class ContactMarkupTests(EffectsTestBase):
     def _run(self, ext_id, zone, rng_value=6, location="arkham",
              choice=None):
         eff = self._load(ext_id)
-        return effects.apply_effect(
+        res = effects.apply_effect(
             self.game, eff,
             {"player_id": 1, "zone": zone, "location": location,
              "choice": choice or {}, "rng": self._rng(rng_value)})
+        decline_check_reroll(self.game)
+        return res
 
     def _add_spell(self, ext_id=7010, name="Туманы Релеха"):
         card = Card.objects.create(
@@ -2171,7 +2180,7 @@ class MonsterAbilitiesTests(EffectsTestBase):
         self._add_monster(
             7, card,
             horror={"skill": "Воля", "modifier": 0, "amount": 1})
-        combat.fight_monster(self.game, 1, 7, rng=self._rng(1))
+        finish_combat(self.game, 1, 7, rng=self._rng(1))
         names = [c["name"] for c in self.inv(1)["inventory"]["conditions"]]
         self.assertIn("Проклятие", names)
 
@@ -2180,7 +2189,7 @@ class MonsterAbilitiesTests(EffectsTestBase):
         self._add_monster(
             7, card,
             horror={"skill": "Воля", "modifier": 0, "amount": 1})
-        combat.fight_monster(self.game, 1, 7, rng=self._rng(1))
+        finish_combat(self.game, 1, 7, rng=self._rng(1))
         self.assertEqual(self.inv(1)["health"], 2)
 
     def test_horror_fail_skips_damage(self):
@@ -2189,7 +2198,7 @@ class MonsterAbilitiesTests(EffectsTestBase):
             7, card,
             horror={"skill": "Воля", "modifier": 0, "amount": 1},
             damage={"skill": "Сила", "modifier": 0, "amount": 9})
-        res = combat.fight_monster(self.game, 1, 7, rng=self._rng(1))
+        res = finish_combat(self.game, 1, 7, rng=self._rng(1))
         self.assertTrue(res.skipped_damage)
         self.assertIsNone(res.damage)
         self.assertEqual(self.inv(1)["health"], 3)
@@ -2199,7 +2208,7 @@ class MonsterAbilitiesTests(EffectsTestBase):
         self._add_monster(
             7, card, current_health=3,
             damage={"skill": "Сила", "modifier": 0, "amount": 2})
-        combat.fight_monster(self.game, 1, 7, rng=self._rng(1))
+        finish_combat(self.game, 1, 7, rng=self._rng(1))
         self.assertEqual(self.inv(1)["health"], 1)
         self.assertEqual(
             self.game.state["monsters"][0]["current_health"], 1)
@@ -2214,7 +2223,7 @@ class MonsterAbilitiesTests(EffectsTestBase):
         self._add_monster(
             7, card,
             damage={"skill": "Сила", "modifier": 0, "amount": 2})
-        combat.fight_monster(self.game, 1, 7, rng=self._rng(1))
+        finish_combat(self.game, 1, 7, rng=self._rng(1))
         self.assertEqual(self.inv(1)["inventory"]["assets"], [])
 
     def test_horror_success_can_defeat_monster(self):
@@ -2227,7 +2236,7 @@ class MonsterAbilitiesTests(EffectsTestBase):
             7, card,
             horror={"skill": "Воля", "modifier": 0, "amount": 1},
             damage={"skill": "Сила", "modifier": 0, "amount": 9})
-        res = combat.fight_monster(self.game, 1, 7, rng=self._rng(6))
+        res = finish_combat(self.game, 1, 7, rng=self._rng(6))
         self.assertTrue(res.monster_defeated)
         self.assertIsNone(res.damage)
         self.assertEqual(self.game.state["monsters"], [])
@@ -2240,7 +2249,7 @@ class MonsterAbilitiesTests(EffectsTestBase):
         self._add_monster(
             7, card,
             damage={"skill": "Сила", "modifier": 0, "amount": 9})
-        res = combat.fight_monster(self.game, 1, 7, rng=self._rng(1))
+        res = finish_combat(self.game, 1, 7, rng=self._rng(1))
         self.assertEqual(self.inv(1)["health"], 3)
         self.assertEqual(res.damage.health_lost, 0)
 

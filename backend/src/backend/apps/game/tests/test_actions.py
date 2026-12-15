@@ -9,7 +9,11 @@ from pydantic import ValidationError
 
 from apps.game.engine import actions, effects, phases
 from apps.game.models import Card, Expansion, Game, Player
-from apps.game.tests.test_helpers import make_condition_cards, condition_deck
+from apps.game.tests.test_helpers import (
+    condition_deck,
+    finish_action,
+    make_condition_cards,
+)
 from apps.users.models import User
 
 
@@ -102,7 +106,7 @@ class AcquireTests(ActionsTestBase):
     def test_acquire_not_in_city(self):
         self.inv(0)["location_id"] = "amazon"
         with self.assertRaises(actions.ActionError):
-            actions.do_acquire(self.game, self.players[0].id)
+            finish_action(self.game, actions.do_acquire, self.game, self.players[0].id)
 
     def test_acquire_city_from_world_map(self):
         """Город берётся из карты мира, а не из зашитого списка названий."""
@@ -110,8 +114,8 @@ class AcquireTests(ActionsTestBase):
             "phnom-penh": {"id": "phnom-penh", "type": "city"},
         }
         self.inv(0)["location_id"] = "phnom-penh"
-        res = actions.do_acquire(
-            self.game, self.players[0].id, rng=random.Random(1)
+        res = finish_action(
+            self.game, actions.do_acquire, self.game, self.players[0].id, rng=random.Random(1)
         )
         self.assertEqual(res.action, actions.ACTION_ACQUIRE)
 
@@ -121,17 +125,18 @@ class AcquireTests(ActionsTestBase):
             "arkham": {"id": "arkham", "type": "wild"},
         }
         with self.assertRaises(actions.ActionError):
-            actions.do_acquire(
-                self.game, self.players[0].id, rng=random.Random(1)
+            finish_action(
+                self.game, actions.do_acquire, self.game,
+                self.players[0].id, rng=random.Random(1)
             )
 
     def test_acquire_with_monsters_blocked(self):
         self.game.state["monsters"] = [{"location_id": "arkham", "name": "Гуль"}]
         with self.assertRaises(actions.ActionError):
-            actions.do_acquire(self.game, self.players[0].id)
+            finish_action(self.game, actions.do_acquire, self.game, self.players[0].id)
 
     def test_acquire_loan_adds_condition(self):
-        res = actions.do_acquire(self.game, self.players[0].id, take_loan=True, rng=random.Random(1))
+        res = finish_action(self.game, actions.do_acquire, self.game, self.players[0].id, take_loan=True, rng=random.Random(1))
         self.assertTrue(res.loan_taken)
         self.assertIn("Долг", [c["name"] for c in self.inv(0)["inventory"]["conditions"]])
 
@@ -144,8 +149,8 @@ class AcquireTests(ActionsTestBase):
         self.game.state["condition_deck"] = {
             "cards": [debt.id], "discard": []}
         self.game.save(update_fields=["state"])
-        actions.do_acquire(
-            self.game, self.players[0].id, take_loan=True,
+        finish_action(
+            self.game, actions.do_acquire, self.game, self.players[0].id, take_loan=True,
             rng=random.Random(1))
         cond = self.inv(0)["inventory"]["conditions"][0]
         self.assertEqual(cond["subtype"], "Соглашение — Обычное")
@@ -156,9 +161,9 @@ class AcquireTests(ActionsTestBase):
         self.assertEqual(self.inv(0)["inventory"]["conditions"], [])
 
     def test_acquire_loan_twice_blocked(self):
-        actions.do_acquire(self.game, self.players[0].id, take_loan=True, rng=random.Random(1))
+        finish_action(self.game, actions.do_acquire, self.game, self.players[0].id, take_loan=True, rng=random.Random(1))
         with self.assertRaises(actions.ActionError):
-            actions.do_acquire(self.game, self.players[0].id, take_loan=True, rng=random.Random(1))
+            finish_action(self.game, actions.do_acquire, self.game, self.players[0].id, take_loan=True, rng=random.Random(1))
 
     def test_acquire_buys_from_reserve_and_refills(self):
         axe = self._asset(95001, "Топор", cost=2)
@@ -166,8 +171,8 @@ class AcquireTests(ActionsTestBase):
         self._set_reserve([axe.id], deck_ids=[next_card.id])
         rng = random.Random()
         rng.randint = lambda a, b: 6
-        res = actions.do_acquire(
-            self.game, self.players[0].id,
+        res = finish_action(
+            self.game, actions.do_acquire, self.game, self.players[0].id,
             buy_card_ids=[axe.id], rng=rng,
         )
         self.assertEqual([p.card_id for p in res.purchased], [axe.id])
@@ -181,8 +186,9 @@ class AcquireTests(ActionsTestBase):
         card = self._asset(95003, "Книга", cost=1)
         self._set_reserve([], deck_ids=[])
         with self.assertRaises(actions.ActionError):
-            actions.do_acquire(
-                self.game, self.players[0].id,
+            finish_action(
+                self.game, actions.do_acquire, self.game,
+                self.players[0].id,
                 buy_card_ids=[card.id], rng=random.Random(7),
             )
 
@@ -193,8 +199,9 @@ class AcquireTests(ActionsTestBase):
         rng = random.Random()
         rng.randint = lambda a, b: 1
         with self.assertRaises(actions.ActionError):
-            actions.do_acquire(
-                self.game, self.players[0].id,
+            finish_action(
+                self.game, actions.do_acquire, self.game,
+                self.players[0].id,
                 buy_card_ids=[card.id], rng=rng,
             )
 
@@ -204,8 +211,8 @@ class AcquireTests(ActionsTestBase):
                    for i in range(4)]
         self._set_reserve(
             [card.id], deck_ids=[f.id for f in fillers])
-        res = actions.do_acquire(
-            self.game, self.players[0].id,
+        res = finish_action(
+            self.game, actions.do_acquire, self.game, self.players[0].id,
             discard_reserve_id=card.id, rng=random.Random(7),
         )
         self.assertEqual(res.discarded_reserve_id, card.id)
@@ -218,8 +225,9 @@ class AcquireTests(ActionsTestBase):
         card = self._asset(95006, "Вещь", cost=1)
         self._set_reserve([card.id])
         with self.assertRaises(actions.ActionError):
-            actions.do_acquire(
-                self.game, self.players[0].id,
+            finish_action(
+                self.game, actions.do_acquire, self.game,
+                self.players[0].id,
                 buy_card_ids=[card.id], discard_reserve_id=card.id,
                 rng=random.Random(7),
             )

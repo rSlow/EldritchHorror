@@ -14,6 +14,12 @@ from apps.game.engine.options import option_id
 from apps.game.engine.state_models import Choice
 from apps.game.models import Card, Player
 from apps.game.tests.test_actions import ActionsTestBase
+from apps.game.tests.test_helpers import (
+    decline_check_reroll,
+    finish_action,
+    finish_combat,
+    finish_perform_action,
+)
 from apps.users.models import User
 
 
@@ -273,7 +279,7 @@ class InvestigatorAbilitiesTests(ActionsTestBase):
         with self.assertRaises(phases.PhaseError):
             actions.perform_action(
                 self.game, target, "rest", actions.RestPayload())
-        out = actions.perform_action(
+        out = finish_perform_action(
             self.game, target, "acquire", AcquirePayload(),
             rng=self._rng(1))
         # Общение 3 + 2 = 5 кубиков; модификатор откатился после действия
@@ -296,7 +302,7 @@ class InvestigatorAbilitiesTests(ActionsTestBase):
         )
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0].action, "acquire")
-        out = actions.perform_action(
+        out = finish_perform_action(
             self.game, self.players[0].id, "acquire", AcquirePayload(),
             rng=self._rng(1))
         self.assertEqual(len(out.check.rolls), 5)
@@ -356,18 +362,19 @@ class InvestigatorAbilitiesTests(ActionsTestBase):
         })
         self.game.save(update_fields=["state"])
         captured = []
-        from apps.game.engine import checks
+        from apps.game.engine import dice as dice_mod
 
-        real = checks.roll_check
+        real = dice_mod.roll_dice
 
-        def spy(skill_value, **kw):
-            captured.append(skill_value)
-            return real(skill_value, **kw)
+        def spy(count, rng=None):
+            captured.append(count)
+            return real(count, rng)
 
-        with mock.patch("apps.game.engine.checks.roll_check",
+        with mock.patch("apps.game.engine.dice.roll_dice",
                         side_effect=spy):
             combat.fight_monster(
                 self.game, self.players[0].id, 7, rng=self._rng(1))
+        decline_check_reroll(self.game)
         self.assertEqual(captured[0], 3)  # Воля 2 + 1 (Джим)
 
     def test_jim_action_restores_sanity_in_location(self):
@@ -395,7 +402,7 @@ class InvestigatorAbilitiesTests(ActionsTestBase):
             "damage": None, "epic": False, "abilities": [],
         })
         self.game.save(update_fields=["state"])
-        res = combat.fight_monster(
+        res = finish_combat(
             self.game, self.players[0].id, 7, rng=self._rng(1))
         self.assertEqual(res.horror.sanity_lost, 1)
         self.assertEqual(self.inv(0)["sanity"], 2)
@@ -1092,8 +1099,9 @@ class CorePassivesPart3Tests(ActionsTestBase):
     def test_jenny_removes_debt_from_acquire_loan(self):
         self._sheet(1, 34)
         p1 = self.players[1].id
-        res = actions.do_acquire(
-            self.game, self.players[0].id, take_loan=True,
+        res = finish_action(
+            self.game, actions.do_acquire, self.game,
+            self.players[0].id, take_loan=True,
             rng=self._rng(1))
         self.assertTrue(res.loan_taken)
         self.assertIn("Долг", [

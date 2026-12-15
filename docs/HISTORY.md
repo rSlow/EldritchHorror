@@ -1806,3 +1806,102 @@ personal/disasters`), `manage.py check` чист, `mark_effects --validate`
 
 **Следующий шаг:** механики из backlog под 4528/4535/955 или другой блок
 разметки (карты Мифа 217 / листы Древнего 17); см. `docs/HANDOFF.md`.
+
+### Сессия 16.12.2026 (продолжение-14) — Строгий optional перебросов + механики и разметка Мира грёз (4528/4535/955)
+
+**Главное решение (по требованию пользователя):** ЛЮБОЕ «можете
+перебросить» (способности карт и улики) — вопрос игроку ПОСЛЕ броска,
+отказ возможен (намеренный провал — валидная тактика). «Можете бросить
+1 доп. кубик» и прочие решения о КОЛИЧЕСТВЕ кубиков остались до броска
+(pre-flight опции). Несколько источников перебросов спрашиваются по
+очереди после каждого переброса; цена показывается в том же вопросе и
+списывается при согласии.
+
+**Архитектура «паузы проверки» (`pending kind="check_reroll"`):**
+- `state_models`: `CheckOffer` (id, label, description, kind card/clue,
+  card_id, amount, mode one/any/match, cost, discard_self, once_per_round),
+  `PendingCheck` (player_id, skill, dice, dice_count, success_min,
+  dice_per_clue, rerolls_used, clues_spent, reroll_log, offers, used,
+  combat, use_options), `PendingChoice.check`; `PendingChoice.kind` +
+  `"check_reroll"`; новые `resume`-модели `CheckActionResume` (action,
+  payload, use_options) и `CheckCombatResume` (stage, token_id, amount,
+  use_options, from_damage_phase) в `PendingResume`.
+- `dice.py`: примитивы `roll_dice`, `count_successes`, `has_miss`,
+  `worst_miss_index`, `reroll_worst`, `reroll_all`, `reroll_matching`,
+  `matching_miss_indices`; `roll_check` остался авто-помощником
+  (перебросы сразу; для тестов/утилит), `reroll_any`/`reroll_match` из
+  него убраны.
+- `checks.py`: `perform_check(..., resume=None, preset=None, location=...,
+  source_card_id/ongoing_card_id/adventure_card_id)` — бросок кубиков
+  (навык + бонусы пассивок + бонусы имущества + modifier), затем при
+  промахе и наличии опций (`build_offers`: `inventory_reroll_entries` +
+  опция `clue`) — pending. `apply_offer` (цена/улика/discard_self,
+  `once_per_round` → `passive_uses`, переброс по mode), `finalize_check`,
+  `CheckOutcome(check=None, inv, pending=...)`. `clue_rerolls` из движка и
+  API удалён (в т.ч. из `EffectContext`, `CombatResume`, `PendingIntent`,
+  `FightIn`, `EncounterIn`, payload действий); `dice.roll_check` не
+  используется `perform_check`.
+- `reactions`: `build_check_reroll_pending` (replace_id для боевого
+  pending), `_resolve_check_reroll` (apply + `choice={"option": id}`;
+  отказ — финализация; новый вопрос, пока есть промах и опции;
+  эффектные шаги — `pending.steps` с `ctx.successes`), `ReactionResolveResult.check`.
+- `effects`: паузы (`PAUSING_KINDS = ("check_reroll",)`),
+  `_stop_for_pending` (остаток цепочки в `pending.steps`), `_op_check` /
+  `_op_check_by_successes` откладывают ветвление как `check_by_successes`
+  (`use_ctx_successes`), `CheckLog/CheckBySuccessesLog.pending/pending_id`.
+- `actions`: `do_rest`/`do_acquire` → `preset_check` + `CheckActionResume`
+  (RestResult/AcquireResult.pending); `perform_action(..., preset_check,
+  skip_register)`; `_dispatch_action` пробрасывает `preset_check`.
+- `combat`: `_fight_stage` (стадии horror/damage, `preset_check`),
+  `resume_after_check`; `_continue_damage_phase` — пауза кладётся в
+  `result.pending_reaction`; `_apply_monster_outcome` ловит и `check_reroll`.
+- `services`: `resolve_reaction` → `_resume_action_check` (действие
+  перезапускается с `preset_check`, `skip_register=True`) и
+  `_resume_combat_check` (бой продолжается + aftermath/adopt).
+
+**Новые механики/операции DSL:**
+- `choose_effect` (`ChooseEffectStep`/`EffectVariant`, pending
+  `choose_effect`, ответ `choice={"variant": N}`; один вариант — сразу);
+- `choose_gate` (`ChooseGateStep`, pending `gate`, фильтр `symbol`
+  включая `$ctx.revealed_gate_symbol`, ответ `choice={"location": ...}`);
+- `discard_gates.location`; `look_gate_tokens.allow_single`;
+  `reveal_gate_tokens` → `ctx.revealed_gate_symbol`;
+- `reroll_dice` (`RerollDiceStep`: amount int/any/match, skill, scope,
+  once_per_round, cost, discard_self; лог `RerollDiceLog`); опции читает
+  `effect_hooks.inventory_reroll_entries` (on_check, в бою on_combat);
+- `reveal_other_condition` (пассивка 955): `notify_condition_gained`
+  теперь возвращает тройку (clue/debt/reveal) и ставит optional с
+  `source_card_id`; лог `RevealOtherConditionLog`, `GainConditionLog.
+  reveal_offers`;
+- `inventory_check_bonus` (бонусы имущества вне боя СУММИРУЮТСЯ,
+  `once_per_round` через pre-flight опцию `bonus_dice`);
+  `inventory_passive_ops`/`inventory_passive_steps`;
+- `trigger="on_activate"` (`triggers.py`), `actions.do_activate` /
+  `ActivateResult`, `services.activate_card`, `POST /games/{code}/activate`,
+  `GameState.activated_cards` (сброс в `phases._reset_round_flags`);
+- техдолг `source_card_id` закрыт: `effects._deferred_ids(ctx)` пишется во
+  все отложенные pending (optional, item, gate_token(s), location,
+  monster, player), `_resolve_*` восстанавливают id в контекст.
+
+**Разметка `data/effects/dl.json`:** 4528 «Кодекс мифов» (front: check
+Воля → flip_self apply_back; back: choose_effect с двумя вариантами —
+reveal_gate_tokens 2 + look_gate_tokens 2 / reveal_gate_tokens 1 +
+choose_gate($ctx.revealed_gate_symbol) + discard_self), 4535 «Рэндольф
+Картер» (on_check + on_combat bonus_dice Знания/Воля +2; on_activate:
+reveal_gate_tokens 1 + optional → look_gate_tokens 1 allow_single),
+955 «Видения» (on_check reroll_dice Знания 1; passive
+reveal_other_condition; back: look_gate_tokens 2 + flip_self).
+`mark_effects --validate`: 126 карт, ошибок 0.
+
+**Тесты:** новые `tests/test_dreamlands_mechanics.py` (29 шт.:
+choose_effect/choose_gate/бонусы имущества/reroll_dice (строгий optional,
+any/match, discard_self, once_per_round)/activate (4535 markup, сервис,
+сброс раунда)/reveal_other_condition/валидность dl.json).
+`tests/test_clue_rerolls.py` переписан под интерактивный flow (27 шт.).
+Хелперы `tests/test_helpers.py`: `decline_check_reroll`, `finish_action`,
+`finish_perform_action`, `finish_combat`. Адаптированы тесты, где улики в
+инвентаре давали паузу (actions/options/effects/reactions/бои).
+Всего **932 OK** (было 904), `manage.py check` чистый.
+
+**Следующий шаг:** разметка контента (остальные карты Мира грёз, карты
+Мифа 217, листы Древнего 17); см. `docs/HANDOFF.md`.

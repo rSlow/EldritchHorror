@@ -828,6 +828,60 @@ class ChooseLocationStep(StepBase):
     steps: list["Step"] = Field(default_factory=list)
 
 
+class EffectVariant(BaseModel):
+    """Вариант выбора ветки эффектов (`op=choose_effect`).
+
+    `label` — подпись варианта для игрока; `steps` — шаги, которые
+    применятся, если игрок выберет этот вариант.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid", populate_by_name=True, use_enum_values=True)
+
+    label: str = ""
+    steps: list["Step"] = Field(default_factory=list)
+
+
+class ChooseEffectStep(StepBase):
+    """Игрок выбирает один эффект из вариантов (op=choose_effect).
+
+    «Разыграйте 1 эффект на свой выбор» (4528 «Кодекс мифов»): варианты —
+    списки шагов `variants` (с подписью `label`). Ставит
+    `pending kind="choose_effect"`; ответ — `/reaction` с
+    `choice={"variant": N}` (индекс варианта). Если вариант один — шаги
+    применяются сразу (без вопроса); если вариантов нет — шаг
+    пропускается (`skipped`).
+
+    Шаги вариантов НЕ привязываются к контексту при постановке выбора:
+    при ответе строится контекст из полей pending (`player_id`,
+    `location`, `source_card_id`), поэтому ссылки `$ctx.*`, заполняемые
+    предыдущими шагами варианта (например, `$ctx.revealed_gate_symbol`
+    после `reveal_gate_tokens`), работают.
+    """
+
+    op: Literal["choose_effect"] = "choose_effect"
+    variants: list[EffectVariant] = Field(default_factory=list)
+    prompt: str = ""
+
+
+class ChooseGateStep(StepBase):
+    """Игрок выбирает одни открытые врата на поле (op=choose_gate).
+
+    `symbol` — фильтр по знаку врат (`"omen"` — текущий знак жетона
+    знамений, конкретный знак или ссылка `$ctx.revealed_gate_symbol`/не
+    задан — любые врата). Ставит `pending kind="gate"`; ответ —
+    `/reaction` с `choice={"location": "<id локации врат>"}` (в контексте
+    доступны `$choice.location` и `$choice.symbol`). Если врата одни —
+    шаги применяются сразу; если врат нет — шаг пропускается (`skipped`).
+    """
+
+    op: Literal["choose_gate"] = "choose_gate"
+    symbol: str | None = None
+    player_id: Ref | None = None
+    prompt: str = ""
+    steps: list["Step"] = Field(default_factory=list)
+
+
 class ChooseMonsterStep(StepBase):
     """Игрок выбирает монстра на поле (op=choose_monster).
 
@@ -1397,6 +1451,53 @@ class DoubleImproveStep(StepBase):
     op: Literal["double_improve"] = "double_improve"
 
 
+class RerollDiceStep(StepBase):
+    """Пассивка: бесплатный переброс кубиков в проверке (op=reroll_dice).
+
+    «Проходя проверку [Знания], вы можете перебросить 1 кубик» (955
+    «Видения»), «можете перебросить любое количество кубиков»,
+    «перебросить 2 кубика, если на них выпало одинаковое значение»
+    (268 «Счастливые кубики»).
+
+    `amount`:
+    - `N` (число) — перебросить N кубиков (по одному худшему промаху);
+    - `"any"` — перебросить все промахи (любое количество, один раз);
+    - `"match"` — перебросить кубики с одинаковым результатом (пара
+      промахов с одинаковым значением; 268).
+    `skill` — только для этого навыка (None — любая проверка);
+    `scope` — `any` (любая проверка) или `combat` (только в боевом
+    контакте); `once_per_round` — способность срабатывает раз за раунд
+    (отметка `GameState.passive_uses`, ключ `<player_id>:reroll_dice`).
+    Читает `effect_hooks.inventory_reroll_profile` (проверки
+    `checks.perform_check`).
+    """
+
+    op: Literal["reroll_dice"] = "reroll_dice"
+    amount: int | Literal["any", "match"] = 1
+    skill: Skill | None = None
+    scope: Literal["any", "combat"] = "any"
+    once_per_round: bool = False
+    # Цена переброса (показывается в вопросе игроку и списывается при
+    # согласии): улики/собранность/предмет; `discard_self` — сбросить
+    # карту-источник («можете сбросить эту карту, чтобы перебросить…»).
+    cost: OptionalCost | None = None
+    discard_self: bool = False
+
+
+class RevealOtherConditionStep(StepBase):
+    """Пассивка: раз в раунд, когда ДРУГОЙ сыщик берёт состояние (кроме
+    обычных), можно посмотреть оборот взятой карты
+    (op=reveal_other_condition; 955 «Видения»).
+
+    Аналог `clue_on_other_condition` (Жаклин), но без улики: при согласии
+    игрока применяются отложенные шаги карты-источника (обычно
+    `flip_self` с `apply_back`). Учёт «раз в раунд» — в
+    `GameState.passive_uses` (`<player_id>:reveal_other_condition`).
+    """
+
+    op: Literal["reveal_other_condition"] = "reveal_other_condition"
+
+
 class ClueRerollStep(StepBase):
     """Пассивка: улика перебрасывает больше кубиков (op=clue_reroll).
 
@@ -1474,6 +1575,9 @@ class LookGateTokensStep(StepBase):
     count: int = 3
     prompt: str = ""
     steps: list["Step"] = Field(default_factory=list)
+    # Разрешить перекладку одного жетона (обычно <2 жетонов — пропуск):
+    # «можете переложить его под низ стопки» (4535).
+    allow_single: bool = False
 
 
 class RevealGateTokensStep(StepBase):
@@ -1676,13 +1780,15 @@ class DiscardGatesStep(StepBase):
     """Убрать врата с поля в сброс врат (op=discard_gates).
 
     `symbol` — фильтр по знаку: `"omen"` (текущий знак жетона знамений),
-    конкретный знак («красный»/«red») или не задан (все врата). Жетоны
-    врат возвращаются лицом вверх в сброс врат, монстры в локациях не
-    трогаются.
+    конкретный знак («красный»/«red») или не задан (все врата). `location`
+    — фильтр по локации врат (id/имя, можно ссылку `"$choice.location"` —
+    «сбросьте 1 врата на свой выбор»). Жетоны врат возвращаются лицом
+    вверх в сброс врат, монстры в локациях не трогаются.
     """
 
     op: Literal["discard_gates"] = "discard_gates"
     symbol: str | None = None
+    location: str | None = None
 
 
 class DiscardDefeatedStep(StepBase):
@@ -1827,6 +1933,10 @@ STEP_MODELS = (
     DiscardTicketsStep,
     RemoveEncounterCardsStep,
     LogStep,
+    ChooseEffectStep,
+    ChooseGateStep,
+    RerollDiceStep,
+    RevealOtherConditionStep,
 )
 Step = Annotated[
     Union[STEP_MODELS],
@@ -1927,6 +2037,9 @@ for _model in (
     LookGateTokensStep,
     AmbushStep,
     ExtraEffect,
+    EffectVariant,
+    ChooseEffectStep,
+    ChooseGateStep,
 ):
     _model.model_rebuild()
 

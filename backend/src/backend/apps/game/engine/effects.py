@@ -26,6 +26,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from apps.game.engine import combat, effect_models, log_models, traits
+from apps.game.engine import dice as dice_mod
 from apps.game.models import Card, Game
 from apps.game.engine.state import (
     effective_skill,
@@ -92,6 +93,8 @@ OPS = (
     "start_combat",
     "ambush",
     "choose_location",
+    "choose_effect",
+    "choose_gate",
     "choose_monster",
     "choose_gate_token",
     "look_gate_tokens",
@@ -141,6 +144,8 @@ OPS = (
     "prevent_delay",
     "double_improve",
     "clue_reroll",
+    "reroll_dice",
+    "reveal_other_condition",
     "roll_die",
     "optional",
     "grant_action",
@@ -193,9 +198,6 @@ class EffectContext(BaseModel):
     # Выбранные игроком pre-flight опции «можете» (id из engine/options.py):
     # например, `passive:<id>:bonus_dice`, `passive:<id>:clue_to_sanity`.
     use_options: list[str] = Field(default_factory=list)
-    # Сколько улик игрок готов потратить на перебросы кубиков в проверках
-    # (клиент объявляет максимум; лишние улики не тратятся — `dice.roll_check`).
-    clue_rerolls: int = 0
     choice: Choice | None = None
     rng: Any = None
     successes: int | None = None
@@ -216,6 +218,9 @@ class EffectContext(BaseModel):
     ongoing_card_id: int | None = None
     # Активное приключение — источник триггера/эффекта
     adventure_card_id: int | None = None
+    # Символ верхнего перевёрнутого жетона врат (`reveal_gate_tokens`) —
+    # для разметки «сбросьте врата с таким же символом» (4528).
+    revealed_gate_symbol: str | None = None
     # Ключ разметки "$self.x" (не путать с первым аргументом методов).
     self: dict[str, Any] | None = None
 
@@ -274,6 +279,15 @@ def _save_inv(game: Game, player_id: int, inv: InvestigatorState) -> None:
 
 def _clamp(value: int, low: int, high: int) -> int:
     return max(low, min(high, value))
+
+
+def _deferred_ids(ctx: EffectContext) -> dict[str, int | None]:
+    """id-контекст отложенных шагов (карта-источник/слух/приключение)."""
+    return {
+        "source_card_id": ctx.source_card_id,
+        "ongoing_card_id": ctx.ongoing_card_id,
+        "adventure_card_id": ctx.adventure_card_id,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -670,8 +684,10 @@ def apply_steps(
     кривая разметка → EffectError с понятным сообщением (HTTP 400).
 
     Если шаг ставит выбор-значение (`kind="item"` — например, `gain_item`
-    из резерва с несколькими подходящими картами), оставшиеся шаги цепочки
-    откладываются до ответа игрока (`_attach_continuation`).
+    из резерва с несколькими подходящими картами) или ПРИОСТАНАВЛИВАЕТ
+    цепочку (`kind="check_reroll"` — пауза проверки ради выбора
+    переброса), оставшиеся шаги цепочки откладываются до ответа игрока
+    (`_stop_for_pending`).
     """
     ctx = EffectContext.from_any(ctx)
     log: list[log_models.EffectLogEntry] = []
@@ -687,7 +703,7 @@ def apply_steps(
         if entry is not None:
             log.append(entry)
         rest = raw_steps[index + 1:]
-        if rest and _attach_continuation(game, ctx, before_ids, rest):
+        if _stop_for_pending(game, ctx, before_ids, rest):
             # Остаток цепочки отложен до ответа игрока — не выполняем его
             # сейчас (иначе он отработает раньше выбранного значения).
             break
@@ -695,8 +711,12 @@ def apply_steps(
 
 
 # Виды выборов-значений, после ответа на которые выполняются отложенные
-# шаги: к ним можно дописать остаток цепочки (`_attach_continuation`).
+# шаги: к ним можно дописать остаток цепочки (`_stop_for_pending`).
 CONTINUATION_KINDS = ("item",)
+# Виды выборов, ПРИОСТАНАВЛИВАЮЩИХ цепочку шагов: ответ игрока определит
+# итог (например, проверка с выбором переброса кубиков). Остаток цепочки
+# откладывается всегда (даже если он пуст — цепочка всё равно встаёт).
+PAUSING_KINDS = ("check_reroll",)
 
 
 def _pending_ids(game: Game) -> set[str]:
@@ -706,28 +726,35 @@ def _pending_ids(game: Game) -> set[str]:
     return {item.id for item in reactions.get_pending_queue(game)}
 
 
-def _attach_continuation(
+def _stop_for_pending(
     game: Game, ctx: EffectContext, before_ids: set[str], rest: list[Any]
 ) -> bool:
-    """Откладывает оставшиеся шаги цепочки до ответа на выбор-значение.
+    """Останавливает цепочку и откладывает оставшиеся шаги до ответа.
 
-    `gain_item` из резерва с несколькими подходящими картами ставит
-    `pending kind="item"` («выберите карту»): шаги, которые идут в цепочке
-    ПОСЛЕ него, должны выполниться уже с выбранной картой. Дописываем их к
-    `pending.steps` (ссылки `$ctx.*` привязываются, `$choice.*` разрешит
-    ответ). Для «можете»/реакций (optional/reaction) не применяется —
-    там ветвление согласие/отказ.
+    - `kind="item"` (`CONTINUATION_KINDS`): `gain_item` из резерва ставит
+      выбор карты — шаги цепочки ПОСЛЕ него выполняются с выбранной
+      картой (дописываем `rest` в `pending.steps`; ссылки `$ctx.*`
+      привязываются, `$choice.*` разрешит ответ).
+    - `kind="check_reroll"` (`PAUSING_KINDS`): проверка приостановлена
+      ради выбора переброса — цепочка встаёт всегда; `rest` тоже
+      дописывается в `pending.steps` и выполнится после завершения
+      проверки.
 
-    Возвращает True, если остаток цепочки отложен (вызывающему нужно
-    прекратить выполнение текущего списка шагов).
+    Возвращает True, если цепочку нужно прервать (шаги отложены/ждут).
     """
     from apps.game.engine import reactions
 
-    new_pending = [
-        item for item in reactions.get_pending_queue(game)
+    queue = reactions.get_pending_queue(game)
+    new_pausing = [
+        item for item in queue
+        if item.id not in before_ids and item.kind in PAUSING_KINDS
+    ]
+    new_values = [
+        item for item in queue
         if item.id not in before_ids and item.kind in CONTINUATION_KINDS
     ]
-    if not new_pending:
+    targets = new_pausing or (new_values if rest else [])
+    if not targets:
         return False
     bound = [
         bind_ctx(
@@ -735,10 +762,11 @@ def _attach_continuation(
         for step in rest
     ]
     attached = False
-    for pending in new_pending:
-        if reactions.append_pending_steps(game, pending.id, bound):
+    for pending in targets:
+        if bound and reactions.append_pending_steps(
+                game, pending.id, bound):
             attached = True
-    return attached
+    return bool(new_pausing) or attached
 
 
 def _apply_step(
@@ -1041,6 +1069,42 @@ def _op_clue_reroll(
         dice_per_clue=max(1, int(step.dice_per_clue)))
 
 
+def _op_reroll_dice(
+    game, step: effect_models.RerollDiceStep, ctx: EffectContext
+):
+    """Пассивка: бесплатный переброс кубиков (op=reroll_dice).
+
+    Сам шаг лишь пишет запись лога (`RerollDiceLog`) — её читает
+    `effect_hooks.inventory_reroll_entries` при проверке. Переброс
+    выполняется ПО ВЫБОРУ игрока после броска (`pending check_reroll`,
+    см. `checks.perform_check`/`checks.apply_offer`).
+    """
+    raw = getattr(step, "amount", 1)
+    if raw == "any":
+        mode, amount = "any", 0
+    elif raw == "match":
+        mode, amount = "match", 2
+    else:
+        mode, amount = "one", max(1, int(raw or 1))
+    return log_models.RerollDiceLog(
+        player_id=int(ctx.player_id or 0),
+        amount=amount if mode == "one" else mode,
+        skill=step.skill,
+        scope=step.scope,
+        once_per_round=step.once_per_round,
+    )
+
+
+def _op_reveal_other_condition(game, step, ctx: EffectContext):
+    """Пассивка: «когда другой сыщик берёт состояние, посмотреть оборот
+    взятой карты» (op=reveal_other_condition; 955 «Видения»).
+
+    Читает `notify_condition_gained` (как `clue_on_other_condition`).
+    """
+    return log_models.RevealOtherConditionLog(
+        player_id=int(ctx.player_id or 0))
+
+
 def _op_gain(game, step: effect_models.GainStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
@@ -1298,6 +1362,7 @@ def _reserve_item_pending(
     pending = reactions.build_item_pending(
         game, player_id=player_id, choices=choices, steps=steps,
         prompt=RESERVE_ITEM_PROMPT, location=ctx.location or None,
+        **_deferred_ids(ctx),
     )
     return log_models.GainItemLog(
         player_id=player_id,
@@ -1639,11 +1704,12 @@ def _op_gain_condition(game, step: effect_models.GainConditionStep, ctx: EffectC
         inv.inventory.add_condition(
             name, card_id=card.id, subtype=card.subtype or "")
     _save_inv(game, pid, inv)
-    clue_offers, debt_offers = notify_condition_gained(
+    clue_offers, debt_offers, reveal_offers = notify_condition_gained(
         game, pid, card, rng=ctx.rng)
     return log_models.GainConditionLog(
         player_id=pid, name=name, replaced=replaced,
-        clue_offers=clue_offers, debt_offers=debt_offers)
+        clue_offers=clue_offers, debt_offers=debt_offers,
+        reveal_offers=reveal_offers)
 
 
 def _is_debt_card(card: Card) -> bool:
@@ -1656,7 +1722,7 @@ def _is_debt_card(card: Card) -> bool:
 
 def notify_condition_gained(
     game: Game, target_pid: int, card: Card, *, rng=None
-) -> tuple[list[int], list[int]]:
+) -> tuple[list[int], list[int], list[int]]:
     """Пассивки-наблюдатели за получением состояния — задают вопрос игроку.
 
     - Жаклин (`clue_on_other_condition`): раз в раунд, когда ДРУГОЙ сыщик
@@ -1666,14 +1732,21 @@ def notify_condition_gained(
       использованной только при согласии;
     - Дженни (`remove_debt_once`): раз в раунд, когда кто-либо (она или
       другой) берёт «Долг», ей ставится `pending kind="optional"` с
-      предложением сбросить это состояние.
+      предложением сбросить это состояние;
+    - 955 «Видения» (`reveal_other_condition`, пассивка КАРТЫ инвентаря):
+      раз в раунд, когда ДРУГОЙ сыщик берёт состояние (кроме обычных),
+      ставится `pending kind="optional"` — посмотреть оборот взятой карты
+      (`reveal_card_id`), затем перевернуть карту-источник
+      (`flip_self` с `apply_back`).
 
-    Возвращает (кому задан вопрос по улике, кому — по «Долгу»).
+    Возвращает (кому задан вопрос по улике, кому — по «Долгу», кому —
+    посмотреть оборот взятой карты).
     """
     from apps.game.engine import effect_hooks, reactions
 
     clue_offers: list[int] = []
     debt_offers: list[int] = []
+    reveal_offers: list[int] = []
     subtype = card.subtype or ""
     is_common = (
         traits.ItemSubtype.COMMON.value
@@ -1687,6 +1760,7 @@ def notify_condition_gained(
             continue
         oid = int(owner_id)
         ops = effect_hooks.investigator_passive_ops(game, oid)
+        inv_ops = effect_hooks.inventory_passive_ops(game, oid)
         if (not is_common and oid != int(target_pid)
                 and "clue_on_other_condition" in ops
                 and not passive_was_used(game, oid, "clue_on_other_condition")
@@ -1717,7 +1791,30 @@ def notify_condition_gained(
                 passive_op="remove_debt_once",
             )
             debt_offers.append(oid)
-    return clue_offers, debt_offers
+        if (not is_common and oid != int(target_pid)
+                and "reveal_other_condition" in inv_ops
+                and not passive_was_used(
+                    game, oid, "reveal_other_condition")
+                and not reactions.has_pending_passive(
+                    game, oid, "reveal_other_condition")):
+            sources = effect_hooks.inventory_passive_steps(
+                game, oid, "reveal_other_condition")
+            if sources:
+                source_card_id = int(sources[0][0])
+                reactions.build_optional_pending(
+                    game, player_id=oid,
+                    steps=[{"op": "flip_self", "apply_back": True}],
+                    prompt=(
+                        f"Другой сыщик взял состояние «{card.name}». "
+                        "Посмотреть оборот карты и перевернуть эту карту?"
+                    ),
+                    location=owner.location_id,
+                    passive_op="reveal_other_condition",
+                    reveal_card_id=card.id,
+                    source_card_id=source_card_id,
+                )
+                reveal_offers.append(oid)
+    return clue_offers, debt_offers, reveal_offers
 
 
 def _op_discard_condition(game, step: effect_models.DiscardConditionStep, ctx: EffectContext):
@@ -1786,20 +1883,71 @@ def _op_defeat(game, step, ctx):
     return log_models.DefeatLog(player_id=pid)
 
 
-def _op_check(game, step: effect_models.CheckStep, ctx: EffectContext):
-    pid = _target_player_id(step, ctx)
-    from apps.game.engine import checks
+def _check_branch_continuation(step: effect_models.CheckStep) -> dict[str, Any]:
+    """Шаг-продолжение паузной проверки `op=check` (ветвление по успехам).
 
-    # Единая точка проверок: бонусы пассивок, перебросы уликами (в т.ч.
-    # пассивка Триш), списание улик. См. engine/checks.py.
+    После ответа игрока проверка завершается и в контексте будет
+    `ctx.successes`; `check_by_successes` с `use_ctx_successes` выбирает
+    ветку `then`/`else` как обычный `check`.
+    """
+    branches: list[dict[str, Any]] = []
+    if step.else_steps:
+        branches.append({
+            "min": 0, "max": 0,
+            "steps": [s.model_dump() for s in step.else_steps],
+        })
+    branches.append({
+        "min": 1,
+        "steps": [s.model_dump() for s in step.then],
+    })
+    return {
+        "op": "check_by_successes",
+        "skill": step.skill,
+        "use_ctx_successes": True,
+        "branches": branches,
+    }
+
+
+def _op_check(game, step: effect_models.CheckStep, ctx: EffectContext):
+    """Проверка навыка с ветвлением (op=check).
+
+    При паузе на выбор перебросов (`checks.perform_check` вернул
+    `pending`) ветвление откладывается до ответа игрока: в
+    `pending.steps` кладётся `check_by_successes` с `use_ctx_successes`.
+    """
+    pid = _target_player_id(step, ctx)
+    from apps.game.engine import checks, reactions
+
+    # Единая точка проверок: бонусы пассивок/имущества, строгий optional
+    # перебросов (см. engine/checks.py).
     outcome = checks.perform_check(
         game, pid, step.skill,
         modifier=step.modifier,
         rerolls=step.rerolls,
-        clue_rerolls=ctx.clue_rerolls,
         use_options=ctx.use_options,
         rng=ctx.rng,
+        location=ctx.location or None,
+        source_card_id=ctx.source_card_id,
+        ongoing_card_id=ctx.ongoing_card_id,
+        adventure_card_id=ctx.adventure_card_id,
     )
+    if outcome.pending is not None:
+        reactions.append_pending_steps(
+            game, outcome.pending.id, [_check_branch_continuation(step)])
+        state = outcome.pending.check
+        successes = (
+            dice_mod.count_successes(state.dice, state.success_min)
+            if state is not None else 0
+        )
+        return log_models.CheckLog(
+            skill=step.skill,
+            dice_count=int(state.dice_count) if state is not None else 0,
+            successes=successes,
+            passed=successes > 0,
+            clues_spent=0,
+            pending=True,
+            pending_id=outcome.pending.id,
+        )
     check = outcome.check
     # Сохраняем успехи в контексте: оборот карты (flip_self + apply_back)
     # может использовать их через check_by_successes(use_ctx_successes).
@@ -1819,25 +1967,50 @@ def _op_check(game, step: effect_models.CheckStep, ctx: EffectContext):
 def _op_check_by_successes(
     game, step: effect_models.CheckBySuccessesStep, ctx: EffectContext
 ):
+    """Ветвление по числу успехов (op=check_by_successes).
+
+    `use_ctx_successes` берёт успехи уже сделанной проверки (например,
+    проверки лица карты). При паузе на выбор перебросов ветвление
+    откладывается: в `pending.steps` кладётся тот же шаг с
+    `use_ctx_successes=True` (после ответа в контексте будут итоговые
+    успехи).
+    """
     pid = _target_player_id(step, ctx)
     skill = step.skill
     modifier = step.modifier
     clues_spent = 0
-    # use_ctx_successes: взять успехи уже сделанной проверки (например,
-    # проверки лица карты) вместо нового броска. Так работает «откат»
-    # заклинаний: оборот разыгрывается по успехам проверки лица.
     if step.use_ctx_successes and ctx.successes is not None:
         successes = int(ctx.successes)
     else:
-        from apps.game.engine import checks
+        from apps.game.engine import checks, reactions
 
         outcome = checks.perform_check(
             game, pid, skill,
             modifier=modifier,
-            clue_rerolls=ctx.clue_rerolls,
             use_options=ctx.use_options,
             rng=ctx.rng,
+            location=ctx.location or None,
+            source_card_id=ctx.source_card_id,
+            ongoing_card_id=ctx.ongoing_card_id,
+            adventure_card_id=ctx.adventure_card_id,
         )
+        if outcome.pending is not None:
+            continuation = step.model_dump()
+            continuation["use_ctx_successes"] = True
+            reactions.append_pending_steps(
+                game, outcome.pending.id, [continuation])
+            state = outcome.pending.check
+            successes = (
+                dice_mod.count_successes(state.dice, state.success_min)
+                if state is not None else 0
+            )
+            return log_models.CheckBySuccessesLog(
+                skill=skill,
+                successes=successes,
+                clues_spent=0,
+                pending=True,
+                pending_id=outcome.pending.id,
+            )
         successes = outcome.check.successes
         clues_spent = outcome.check.clues_spent
     chosen_steps: list[effect_models.StepBase | dict[str, Any]] = []
@@ -2344,6 +2517,7 @@ def _op_choose_gate_token(
     pending = reactions.build_gate_token_pending(
         game, player_id=pid, choices=choices, steps=bound_steps,
         prompt=step.prompt, location=ctx.location or None,
+        **_deferred_ids(ctx),
     )
     return log_models.ChooseGateTokenLog(
         tokens=list(top), pending=True, pending_id=pending.id)
@@ -2359,7 +2533,9 @@ def _op_look_gate_tokens(
     (`tokens.ensure_gate_tokens`). Игрок раскладывает их
     (`pending kind="gate_tokens"`): любые — под низ стопки, остальные —
     наверх в любом порядке (`tokens.rearrange_gate_tokens`). Если жетонов
-    меньше двух — выбора нет (`skipped`), стопка не меняется.
+    меньше двух — выбора нет (`skipped`), стопка не меняется (исключение:
+    `allow_single=True` — спрашиваем и про один жетон, «переложить его
+    под низ стопки»).
     """
     from apps.game.engine import reactions, tokens
 
@@ -2371,7 +2547,7 @@ def _op_look_gate_tokens(
     tokens.ensure_gate_tokens(state, count, ctx.rng or random.Random())
     top = state.gate_deck.peek_top(count)
     _save_state(game, state)
-    if len(top) < 2:
+    if len(top) < 2 and not (step.allow_single and len(top) == 1):
         return log_models.LookGateTokensLog(
             tokens=list(top),
             skipped="в стопке меньше 2 жетонов врат")
@@ -2395,6 +2571,7 @@ def _op_look_gate_tokens(
     pending = reactions.build_gate_tokens_pending(
         game, player_id=pid, choices=choices, steps=bound_steps,
         prompt=step.prompt, location=ctx.location or None,
+        **_deferred_ids(ctx),
     )
     return log_models.LookGateTokensLog(
         tokens=list(top), pending=True, pending_id=pending.id)
@@ -2424,6 +2601,9 @@ def _op_reveal_gate_tokens(
     revealed = tokens.reveal_gate_tokens(
         state, max(1, int(step.count or 1)), rng)
     _save_state(game, state)
+    # Символ верхнего перевёрнутого жетона — для разметки «сбросьте врата
+    # с таким же символом» (4528: `$ctx.revealed_gate_symbol`).
+    ctx.revealed_gate_symbol = revealed[0].symbol if revealed else None
     return log_models.RevealGateTokensLog(
         tokens=list(revealed),
         shuffled=bool(step.shuffle),
@@ -2792,8 +2972,132 @@ def _op_choose_location(
     pending = reactions.build_location_pending(
         game, player_id=pid, options=options, steps=steps,
         prompt=step.prompt, location=base or None,
+        **_deferred_ids(ctx),
     )
     return log_models.ChooseLocationLog(
+        options=options, pending=True, pending_id=pending.id)
+
+
+def _op_choose_effect(
+    game, step: effect_models.ChooseEffectStep, ctx: EffectContext
+):
+    """Игрок выбирает один эффект из вариантов (op=choose_effect).
+
+    «Разыграйте 1 эффект на свой выбор»: показывает варианты
+    (`pending kind="choose_effect"`, ответ — `choice={"variant": N}`).
+    Если вариант один — применяет его шаги сразу; если вариантов нет —
+    пропускает (`skipped`). Шаги вариантов не привязываются к контексту
+    при постановке: при ответе контекст восстанавливается из pending
+    (`player_id`, `location`, карта-источник), поэтому `$ctx.*`,
+    заполняемые шагами варианта (например, `$ctx.revealed_gate_symbol`),
+    работают. Возвращает `ChooseEffectLog`.
+    """
+    from apps.game.engine import reactions
+
+    pid = _target_player_id(step, ctx)
+    variants = list(step.variants)
+    labels = [variant.label for variant in variants]
+    if not variants:
+        return log_models.ChooseEffectLog(skipped="нет вариантов")
+    if len(variants) == 1:
+        local = EffectContext.from_any(ctx)
+        local.choice = Choice(variant=0)
+        substeps = apply_steps(
+            game, [s.model_dump() for s in variants[0].steps], local)
+        return log_models.ChooseEffectLog(
+            choices=labels, pending=False, chosen="0", log=substeps)
+    choices = [
+        PendingOption(
+            id=str(index), owner_id=pid, kind="choose_effect",
+            label=variant.label or f"Вариант {index + 1}",
+        )
+        for index, variant in enumerate(variants)
+    ]
+    payload = [
+        {
+            "id": str(index),
+            "label": variant.label,
+            "steps": [s.model_dump() for s in variant.steps],
+        }
+        for index, variant in enumerate(variants)
+    ]
+    pending = reactions.build_choose_effect_pending(
+        game, player_id=pid, choices=choices, variants=payload,
+        prompt=step.prompt, location=ctx.location or None,
+        **_deferred_ids(ctx),
+    )
+    return log_models.ChooseEffectLog(
+        choices=labels, pending=True, pending_id=pending.id)
+
+
+def _op_choose_gate(
+    game, step: effect_models.ChooseGateStep, ctx: EffectContext
+):
+    """Игрок выбирает одни открытые врата на поле (op=choose_gate).
+
+    Варианты — открытые врата на поле (`state.gates`), можно отфильтровать
+    по знаку (`symbol`: `"omen"` — текущий знак знамений, конкретный знак
+    или ссылка `$ctx.revealed_gate_symbol`). Несколько врат — ставится
+    `pending kind="gate"` (ответ `choice={"location": "<id>"}`); одни —
+    шаги применяются сразу; врат нет — `skipped`.
+    """
+    from apps.game.engine import mythos, reactions
+
+    state = _state(game)
+    raw_symbol = _resolve(step.symbol, ctx)
+    has_filter = bool(raw_symbol is not None and str(raw_symbol).strip())
+    symbol = (
+        mythos.normalize_symbol(
+            raw_symbol, omen=_omen_symbol_of(state))
+        if has_filter else None
+    )
+    if has_filter and symbol is None:
+        gates = []
+    else:
+        gates = [
+            gate for gate in sorted(
+                state.gates,
+                key=lambda g: (g.location_id, g.token_location_id or ""))
+            if symbol is None or gate.symbol == symbol
+        ]
+    if not gates:
+        return log_models.ChooseGateLog(skipped="нет врат")
+    options = [gate.location_id for gate in gates]
+    raw_pid = _resolve(step.player_id, ctx)
+    if raw_pid is None:
+        raw_pid = ctx.player_id
+    pid = int(raw_pid) if raw_pid else None
+    if pid is None or pid not in state.investigators:
+        pid = min(state.investigators) if state.investigators else None
+    if pid is None:
+        raise EffectError("Не указан сыщик для выбора врат")
+    steps = [
+        bind_deferred(s.model_dump(), ctx, keep=("location",))
+        for s in step.steps
+    ]
+    if len(gates) == 1:
+        gate = gates[0]
+        local = EffectContext.from_any(ctx)
+        local.choice = Choice(location=gate.location_id, symbol=gate.symbol)
+        substeps = apply_steps(game, steps, local)
+        return log_models.ChooseGateLog(
+            options=options, pending=False, chosen=gate.location_id,
+            log=substeps)
+    choices: list[PendingOption] = []
+    for gate in gates:
+        place = state.world.get(gate.location_id)
+        place_name = place.name if place is not None else gate.location_id
+        choices.append(PendingOption(
+            id=gate.location_id, owner_id=pid, kind="gate",
+            label=f"{place_name} ({gate.symbol})",
+            data={"location_id": gate.location_id, "symbol": gate.symbol},
+        ))
+    pending = reactions.build_gate_pending(
+        game, player_id=pid, choices=choices, steps=steps,
+        prompt=step.prompt, location=ctx.location or None,
+        **_deferred_ids(ctx),
+    )
+    return log_models.ChooseGateLog(
         options=options, pending=True, pending_id=pending.id)
 
 
@@ -2865,6 +3169,7 @@ def _op_choose_monster(
     pending = reactions.build_monster_pending(
         game, player_id=pid, options=options, steps=steps,
         prompt=step.prompt, location=loc or None,
+        **_deferred_ids(ctx),
     )
     return log_models.ChooseMonsterLog(
         options=options, pending=True, pending_id=pending.id)
@@ -2918,6 +3223,7 @@ def _op_choose_player(
     pending = reactions.build_player_pending(
         game, player_id=chooser, options=[str(o) for o in options],
         steps=steps, prompt=step.prompt, location=ctx.location or None,
+        **_deferred_ids(ctx),
     )
     return log_models.ChoosePlayerLog(
         options=[str(o) for o in options], pending=True,
@@ -3041,7 +3347,7 @@ def _op_resolve_encounter(
             game, int(ctx.player_id), kind,
             zone=step.zone or ctx.zone, choice=ctx.choice,
             use_options=list(ctx.use_options or []),
-            clue_rerolls=int(ctx.clue_rerolls or 0), rng=ctx.rng,
+            rng=ctx.rng,
             ignore_ambush=bool(step.ignore_ambush))
     except encounters.EncounterError as exc:
         return log_models.ResolveEncounterLog(kind=kind, skipped=str(exc))
@@ -3662,18 +3968,27 @@ def _op_discard_gates(
     """Снять врата с поля в сброс врат (op=discard_gates).
 
     `symbol` — фильтр по знаку (`"omen"` — текущий знак жетона
-    знамений, конкретный знак или не задан — все врата). Жетоны врат
-    возвращаются лицом вверх в сброс врат; монстры и улики в локациях
-    не трогаются.
+    знамений, конкретный знак или не задан — все врата). `location` —
+    фильтр по локации врат (id/имя или ссылка `$choice.location`:
+    «сбросьте 1 врата на свой выбор»). Жетоны врат возвращаются лицом
+    вверх в сброс врат; монстры и улики в локациях не трогаются.
     """
     from apps.game.engine import mythos, tokens
 
     state = _state(game)
     symbol = mythos.normalize_symbol(
         _resolve(step.symbol, ctx), omen=_omen_symbol_of(state))
+    raw_location = _resolve(step.location, ctx)
+    location = (
+        resolve_location_id(state.world, str(raw_location))
+        if raw_location else ""
+    )
     kept = []
     locations: list[str] = []
     for gate in state.gates:
+        if location and gate.location_id != location:
+            kept.append(gate)
+            continue
         if symbol and gate.symbol != symbol:
             kept.append(gate)
             continue
@@ -4201,6 +4516,7 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
         monster_token_id=ctx.monster_token_id,
         use_options=list(ctx.use_options),
         replace_id=active_combat.id if active_combat else None,
+        **_deferred_ids(ctx),
     )
     if active_combat is not None:
         # Боевой контакт приостановлен: послебоевые шаги и монстр должны
@@ -4287,6 +4603,8 @@ _HANDLERS = {
     "start_combat": _op_start_combat,
     "ambush": _op_ambush,
     "choose_location": _op_choose_location,
+    "choose_effect": _op_choose_effect,
+    "choose_gate": _op_choose_gate,
     "choose_monster": _op_choose_monster,
     "choose_gate_token": _op_choose_gate_token,
     "look_gate_tokens": _op_look_gate_tokens,
@@ -4343,6 +4661,8 @@ _HANDLERS = {
     "prevent_delay": _op_prevent_delay,
     "double_improve": _op_double_improve,
     "clue_reroll": _op_clue_reroll,
+    "reroll_dice": _op_reroll_dice,
+    "reveal_other_condition": _op_reveal_other_condition,
     "roll_die": _op_roll_die,
     "optional": _op_optional,
     "grant_action": _op_grant_action,
@@ -4709,8 +5029,16 @@ def _validate_steps(steps: list[Any], errors: list[str]) -> None:
         for key in ("then", "else"):
             if key in step and isinstance(step[key], list):
                 _validate_steps(step[key], errors)
-        if op == "for_each_investigator" and isinstance(step.get("steps"), list):
+        if op in ("for_each_investigator", "optional", "choose_gate",
+                  "look_gate_tokens", "choose_gate_token",
+                  "choose_location", "choose_monster", "choose_player") \
+                and isinstance(step.get("steps"), list):
             _validate_steps(step["steps"], errors)
+        if op == "choose_effect":
+            for variant in step.get("variants", []):
+                if (isinstance(variant, dict)
+                        and isinstance(variant.get("steps"), list)):
+                    _validate_steps(variant["steps"], errors)
         if op == "check_by_successes":
             for branch in step.get("branches", []):
                 if isinstance(branch.get("steps"), list):

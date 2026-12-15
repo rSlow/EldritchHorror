@@ -140,6 +140,7 @@
 |------------------|-----------------------------------------------------|
 | `on_acquire`     | В момент получения карты («Взяв эту карту, …»)      |
 | `on_play`        | При розыгрыше карты «Действие:» (Особое действие)   |
+| `on_activate`    | Активная способность имущества «Раз в раунд в фазу Действий …» (`POST /games/{code}/activate`, `actions.do_activate`): НЕ тратит действие, раз в раунд на компонент (`GameState.activated_cards`, сброс в `_reset_round_flags`) |
 | `on_rest`        | Когда сыщик отдыхает (пассивка состояния)           |
 | `on_check`       | Модификатор проверки (пассивка: переброс, +кубик)   |
 | `on_combat`      | В бою: бонусы имущества `bonus_dice` (берётся один максимальный с учётом устойчивости монстра) и прочие эффекты |
@@ -307,6 +308,9 @@
 | `confirm`  | Pre-flight выбор опций «можете» (`engine/options.py`) | `choice={"selected": [id, ...]}` |
 | `gate_token` | Выбор верхнего жетона врат (`op=choose_gate_token`) | `choice={"gate_token": N}` |
 | `gate_tokens` | Перекладка верхних жетонов врат (`op=look_gate_tokens`) | `choice={"gate_tokens_top": [...], "gate_tokens_bottom": [...]}` (индексы среди просмотренных) |
+| `check_reroll` | Строгий optional перебросов после броска проверки (`checks.perform_check`) | `apply=false` — оставить результат как есть; `apply=true` + `choice={"option": id}` — применить опцию (`clue` или `card:<card_id>:<n>`); если после переброса остался промах и есть ещё опции — ставится НОВЫЙ вопрос (`check` — модель `PendingCheck`) |
+| `choose_effect` | Выбор одного эффекта из вариантов (`op=choose_effect`) | `choice={"variant": N}` |
+| `gate` | Выбор открытых врат на поле (`op=choose_gate`) | `choice={"location": "<id>"}` |
 | `item`     | Выбор карты из резерва (`gain_item` с `from_reserve`, несколько подходящих) | `choice={"card_id": N}` |
 
 Поля модели:
@@ -336,10 +340,23 @@
   pre-flight опции, доступные в отложенных шагах/оплате);
 - `location` — локация события: отложенные шаги (`take_clue`, `move`
   и т.п.) используют её после ответа игрока;
-- `resume` — модель `CombatResume` (бой) или `EffectLossResume` (потеря
-  вне боя) — union по полю `kind`. Заполняется и реакцией, и `optional`
-  способности монстра: после ответа бой продолжается
-  (`combat.resume_after_reaction`).
+- `check` — модель `PendingCheck` (для `kind="check_reroll"`): кубики
+  `dice`, `success_min`, `dice_per_clue`, `offers` (`CheckOffer`: id,
+  label, description=цена, mode one/any/match, amount, cost,
+  discard_self, once_per_round), `used` (использованные опции карт в
+  этой проверке), `reroll_log`, `combat`, `use_options`;
+- `resume` — модель продолжения (union по `kind`): `CombatResume`
+  (реакция/выбор способности монстра), `EffectLossResume` (потеря вне
+  боя), `CheckActionResume` (действие `rest`/`acquire` после паузы
+  проверки: `action`, `payload`, `use_options`), `CheckCombatResume`
+  (бой после паузы проверки: `stage`, `token_id`, `amount`, `use_options`).
+  После ответа: бой продолжается (`combat.resume_after_reaction` /
+  `combat.resume_after_check`), действие перезапускается с готовым
+  итогом проверки (`preset_check`, без повторной регистрации), для
+  эффектов применяются отложенные `pending.steps` с `ctx.successes`.
+- `source_card_id`/`ongoing_card_id`/`adventure_card_id` — контекст
+  карты-источника для отложенных шагов (например, `flip_self` после
+  ответа на пассивку 955).
 
 ### Опции «можете» и pre-flight подтверждения (`engine/options.py`)
 
@@ -485,7 +502,7 @@
 ```
 
 Это **не проверка** (навык/улики не помогают) — чистый d6. Результат
-кладётся в `ctx.die`. Перебросы уликами (`clue_rerolls`) здесь НЕ
+кладётся в `ctx.die`. Перебросы (`pending check_reroll`) здесь НЕ
 работают: они доступны только в проверках (`check`/`check_by_successes`,
 действия, бой, контакты — см. `engine/checks.py`).
 
@@ -556,7 +573,6 @@ class EffectContext(BaseModel):
     monster_token_id: int | None = None   # выбранный монстр (бой/урон)
     location: str = ""                    # локация контекста
     zone: str | None = None               # выбранная зона контакта
-    clue_rerolls: int = 0                 # максимум улик на перебросы кубиков
     use_options: list[str] = []           # выбранные pre-flight опции «можете»
     choice: dict | None = None            # выбор игрока
     rng: Any = None                       # источник случайности (для тестов)
@@ -575,6 +591,7 @@ class EffectContext(BaseModel):
     awakened: bool = False                # Древний пробудился
     ongoing_card_id: int | None = None    # активная карта Мифа (слух/процесс)
     adventure_card_id: int | None = None  # активное приключение
+    revealed_gate_symbol: str | None = None  # символ верхнего перевёрнутого жетона врат
     self: dict | None = None              # карта-источник ($self.x)
 ```
 
@@ -652,28 +669,38 @@ class EffectContext(BaseModel):
 **Единый менеджер проверок (`engine/checks.py`).** ВСЕ проверки навыков
 (эффекты `check`/`check_by_successes`, действия, бой, контакты) идут через
 `checks.perform_check(game, player_id, skill, *, modifier, rerolls,
-clue_rerolls, combat, use_options, rng)`. Он: суммирует бонусы пассивок
-сыщиков в локации (`investigator_check_bonus`), считает перебросы уликами,
-бросает `dice.roll_check` (порог успеха с учётом Благословения/Проклятия),
-списывает потраченные улики (жетоны — в сброс банка улик) и сохраняет
-сыщика. Возвращает `CheckOutcome(check=CheckResult, inv=...)` —
-`CheckResult.clues_spent` единственный источник правды о числе потраченных
-улик; в результаты/логи оно выводится через `CheckSummary.from_check`.
+combat, monster_token_id, use_options, rng)`. Количество кубиков
+формируется ДО броска: навык + бонусы пассивок сыщиков в локации
+(`investigator_check_bonus`) + бонусы имущества (`inventory_combat_bonus`
+в бою — один наибольший с устойчивостью; `inventory_check_bonus` вне боя
+— СУММА по картам) + `modifier`. Порог успеха — с учётом
+Благословения/Проклятия.
 
-**Перебросы уликами** (правило: 1 улика — переброс 1 кубика):
-- игрок объявляет максимум `clue_rerolls` (payload действия / бой /
-  контакт → `EffectContext.clue_rerolls`); сервер перебрасывает худшие
-  промахи и **останавливается, когда все кубики стали успехами** — лишние
-  улики не тратятся; фактически потраченное — `CheckResult.clues_spent`
-  (в ответах: `CheckSummary.clues_spent`, у логов `CheckLog.clues_spent`);
-- максимум ограничен числом улик в руке;
-- пассивка `clue_reroll` (Триш Скарборо): «если сыщик в вашей локации
-  тратит улику, чтобы перебросить кубик, вместо этого он может перебросить
-  2 кубика» — `effect_hooks.investigator_clue_reroll_dice` (максимум по
-  пассивкам сыщиков в локации актора; по умолчанию 1);
-- порог успеха (Благословение 4 / Проклятие 6) применяется и к перебросам;
-- **только проверки**: `op=roll_die` (чистый d6, например `[Расплата]`
-  «Благословения») — не проверка, улики на него не тратятся.
+**Строгий optional перебросов (после броска).** «Можете перебросить» и
+улики — НЕ автоматические и НЕ объявляются заранее: после броска, если
+есть промах и доступные опции, проверка ПРИОСТАНАВЛИВАЕТСЯ — создаётся
+`pending kind="check_reroll"` с моделью `PendingCheck` (кубики, порог,
+варианты). Опции (`CheckOffer`): способности имущества `op=reroll_dice`
+(`effect_hooks.inventory_reroll_entries`: `on_check`, в бою также
+`on_combat`, фильтры `skill`/`scope`, `once_per_round`) и правило улик
+(`clue` — 1 улика перебрасывает `dice_per_clue` кубиков по пассивке
+`clue_reroll`/Триш). Цена опции (`cost`, `discard_self`) показывается в
+`description` и списывается при согласии (`checks.apply_offer`).
+Ответ — `/reaction`: `apply=false` — отказ (результат остаётся как есть,
+намеренный провал возможен), `apply=true` + `choice={"option": id}` —
+переброс. После переброса, если промах остался и есть ещё опции, ставится
+НОВЫЙ вопрос (варианты спрашиваются по очереди); опция карты — один раз
+за проверку (`used`). Итог — `ReactionResolveResult.check`
+(`CheckSummary`), `CheckResult.clues_spent` — единственный источник правды
+о потраченных уликах. Пауза возможна в эффектах (ветвление откладывается
+в `pending.steps` как `check_by_successes` с `use_ctx_successes`), в
+действиях (`CheckActionResume`: действие дозавершается с `preset_check`)
+и в бою (`CheckCombatResume`: `combat.resume_after_check` продолжает
+стадию ужаса/ущерба).
+- Что решается ДО броска: только количество кубиков (`bonus_dice`, «можете
+  бросить 1 доп. кубик» — pre-flight опции `engine/options.py`).
+- Перебросы — только в проверках: `op=roll_die` (чистый d6) — не проверка.
+- Порог успеха (Благословение/Проклятие) применяется и к перебросам.
 
 ### Монстры и поле
 
@@ -689,7 +716,7 @@ clue_rerolls, combat, use_options, rng)`. Он: суммирует бонусы 
 | `nearest_location`| `target_kind`, `from?`, `exclude?`, `store_as?`, `store_player_as?`, `store_ties_as?` | Ближайшая локация: объект (investigator/monster/clue/gate/expedition) или тип (city/wild/sea); BFS по путям, расстояние — число путей; `store_ties_as` — все равноудалённые ближайшие (при равенстве выбирает игрок) |
 | `open_gate`       | `location?`, `symbol?`, `random_location?`  | Открыть врата (с монстром). Без локации (в т.ч. `random_location`) тянет верхний жетон стопки врат: локация и знак — с жетона; пустая стопка → сброс в стопку; пусто → +1 doom. Явная локация — берёт совпадающий жетон или открывает без жетона |
 | `close_gate`      | `location?`                                 | Убрать (сбросить) врата с поля в локации (по умолчанию ctx.location); жетон врат возвращается лицом вверх в сброс |
-| `discard_gates`   | `symbol?`                                   | Снять врата с поля в сброс врат: `symbol` — `"omen"` (текущий знак жетона знамений), конкретный знак (`красный`/`red`) или не задан (все врата); монстры и улики в локациях остаются |
+| `discard_gates`   | `symbol?`, `location?`                      | Снять врата с поля в сброс врат: `symbol` — `"omen"` (текущий знак жетона знамений), конкретный знак (`красный`/`red`) или не задан (все врата); `location` — фильтр по локации врат (id/имя или `$choice.location`); монстры и улики в локациях остаются |
 | `advance_omen`    | `steps?` (по умолчанию 1; может быть ссылкой/отрицательным) | Сдвинуть жетон знамений (отрицательный — против часовой стрелки); +1 doom за каждые врата, совпавшие с новым знаком (`mythos.advance_omen`) |
 | `reckoning`       | `times?` (по умолчанию 1; может быть ссылкой) | Разыграть Расплату `times` раз: `on_reckoning` всех источников на поле и в инвентарях сыщиков (`effect_hooks.apply_reckoning`) |
 | `remove_encounter_cards` | `deck?` (`expedition` по умолчанию), `location?`, `shuffle?` | Изъять в коробку все карты локации из колоды контактов (и из сброса колоды), затем перемешать; без `location` — локация текущей экспедиции (`expedition`, `ruins` и др. спец-значения) |
@@ -877,6 +904,8 @@ kind="elder"`); условия `ongoing_at_least`, `card_tokens_at_least`
 | `prevent_delay`   | —                                           | Пассивка: сыщика нельзя задержать (Марк) — читает `_op_delay` |
 | `double_improve`  | —                                           | Пассивка: улучшение навыка срабатывает дважды (Лили) — читает `improve_skill` |
 | `clue_reroll`     | `dice_per_clue?` (по умолчанию 2)           | Пассивка Триш: улика, потраченная на переброс кубика, перебрасывает `dice_per_clue` кубиков — читает `effect_hooks.investigator_clue_reroll_dice` (улики тратятся только в проверках, см. `engine/checks.py`) |
+| `reroll_dice`     | `amount?` (int / `"any"` / `"match"`), `skill?`, `scope?` (any/combat), `once_per_round?`, `cost?`, `discard_self?` | Пассивка имущества «можете перебросить …» (955 «Видения»; 268 «Счастливые кубики»): строгий optional ПОСЛЕ броска — опция в `pending check_reroll` (`check`), игрок выбирает сам; `amount`: N худших промахов / `any` — все промахи / `match` — 2 промаха с одинаковым значением (только если пара есть); `once_per_round` — раз в раунд на карту (`passive_uses`), `cost`/`discard_self` — цена переброса (в `description` опции, списывается при согласии) |
+| `reveal_other_condition` | — | Пассивка 955 «Видения»: когда ДРУГОЙ сыщик берёт состояние (кроме обычных), ставится `pending optional` (`passive_op`, `reveal_card_id`, `source_card_id`); при согласии — `flip_self(apply_back=true)` карты-источника (оборот — `look_gate_tokens`); лог `GainConditionLog.reveal_offers` |
 | `roll_die`        | `branches`                                  | Простой бросок d6 (НЕ проверка): ветвление по результату (`min`/`max`; границы могут быть `"half_investigators"` / `"investigators"`) |
 | `optional`        | `cost?`, `steps`, `else?`, `prompt?`        | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional); цена — улики/собранность/предмет (`item_type`+`subtype`); `else` — «В противном случае» |
 | `choose_location` | `from?`, `adjacent?`, `path_type?`, `any_location?`, `max_distance?`, `locations?`, `player_id?`, `steps`, `prompt?` | Выбор локации игроком: `pending_choice` (kind=location), шаги с `$choice.location`; `path_type` — соседи только этого типа пути, `any_location` — любая другая локация карты мира, `max_distance` — локации не дальше N шагов от `from` (BFS по графу путей; Бьякхи) |
@@ -890,7 +919,9 @@ kind="elder"`); условия `ongoing_at_least`, `card_tokens_at_least`
 | `awaken_ancient`  | —                                           | Перевернуть лист Древнего (`mythos.awaken`: `ancient_awakened`, последняя тайна, триггеры `on_awakening`); идемпотентно, `AwakenAncientLog.awakened` |
 | `resolve_encounter` | `kind?`, `ignore_ambush?`, `player_id?`   | Разыграть контакт (`encounters.resolve_encounter`) — возобновление после засады 3100 (`ignore_ambush` отключает повторную засаду) |
 | `choose_gate_token` | `count?` (по умолчанию 2), `prompt?`, `steps` | Посмотреть верхние жетоны врат и выбрать один: выбранный — наверх стопки, остальные — под низ; при нехватке сброс кладётся под низ; `pending_choice` (kind=gate_token), ответ `choice={"gate_token": N}` |
-| `look_gate_tokens` | `count?` (по умолчанию 3), `prompt?`, `steps` | Посмотреть `count` верхних жетонов врат и разложить заново (328 «Предсказание будущего», 955 «Видения»): любые — под низ стопки, остальные — наверх в любом порядке; `pending_choice` (kind=gate_tokens), ответ `choice={"gate_tokens_top": [...], "gate_tokens_bottom": [...]}` (индексы среди просмотренных; только один список — остальные возвращаются наверх в исходном порядке); в отложенных `steps` — `$choice.gate_tokens_top`/`$choice.gate_tokens_bottom` (id локаций); при <2 жетонах — `skipped`, стопка не меняется |
+| `choose_effect`  | `variants` (`[{label?, steps}]`), `prompt?` | Выбор одного эффекта из вариантов («Разыграйте 1 эффект на свой выбор», 4528): `pending_choice` (kind=choose_effect), ответ `choice={"variant": N}`; один вариант — применён сразу; вариантов нет — `skipped`; шаги вариантов не биндятся заранее (контекст восстанавливается при ответе — работают `$ctx.*`, заполняемые шагами варианта) |
+| `choose_gate`    | `symbol?`, `player_id?`, `prompt?`, `steps` | Выбор одних открытых врат на поле: `pending_choice` (kind=gate), ответ `choice={"location": "<id>"}`; `symbol` — фильтр (`"omen"`, знак или `$ctx.revealed_gate_symbol`); одни врата — применены сразу; врат нет — `skipped`; в `steps` доступны `$choice.location`/`$choice.symbol` |
+| `look_gate_tokens` | `count?` (по умолчанию 3), `allow_single?`, `prompt?`, `steps` | Посмотреть `count` верхних жетонов врат и разложить заново (328 «Предсказание будущего», 955 «Видения»): любые — под низ стопки, остальные — наверх в любом порядке; `pending_choice` (kind=gate_tokens), ответ `choice={"gate_tokens_top": [...], "gate_tokens_bottom": [...]}` (индексы среди просмотренных; только один список — остальные возвращаются наверх в исходном порядке); в отложенных `steps` — `$choice.gate_tokens_top`/`$choice.gate_tokens_bottom` (id локаций); при <2 жетонах — `skipped`, стопка не меняется; `allow_single=true` — спрашивать и про 1 жетон (переложить под низ, 4535) |
 | `reveal_gate_tokens` | `count?` (по умолчанию 1), `shuffle?` | Перевернуть верхние `count` жетонов врат лицом вверх в стопке (Мир грёз: `GateToken.face_up`; лежит так, пока жетон не возьмут или стопку не перемешают); `shuffle=true` — сначала перемешать стопку (все жетоны снова лицом вниз), как 3158 «Перемешайте стопку врат и переверните верхний жетон врат»; при нехватке жетонов сброс кладётся под низ (`RevealGateTokensLog`: `tokens`, `shuffled`, `skipped`) |
 | `choose_player`   | `player_id?`, `exclude_self?`, `location_type?`, `steps`, `prompt?` | Выбор сыщика игроком: `pending_choice` (kind=player), шаги с `$choice.player_id`; один вариант — сразу; `location_type` (city/wild/sea) фильтрует варианты |
 | `grant_action`    | `target`, `action?`, `skill?`, `modifier?`  | Выдать сыщику доп. действие (вне очереди, `turn.granted_actions`); `action` ограничивает вид действия; `skill`+`modifier` — временный модификатор навыка на это действие |

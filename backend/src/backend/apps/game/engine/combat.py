@@ -164,7 +164,6 @@ def fight_monster(
     *,
     rng=None,
     use_options: list[str] | None = None,
-    clue_rerolls: int = 0,
 ) -> FightResult:
     """Проводит бой сыщика с одним монстром.
 
@@ -174,8 +173,10 @@ def fight_monster(
        каждый успех → рана монстру.
     3. Раны >= toughness → монстр побеждён (убирается с поля).
 
-    `clue_rerolls` — сколько улик сыщик готов потратить на перебросы
-    кубиков в проверках этого боя (лишние не тратятся).
+    Перебросы кубиков в проверках боя — строгий optional: после броска
+    проверка приостанавливается (`pending kind="check_reroll"` в
+    `result.pending_reaction`), игрок выбирает перебросы; продолжение —
+    `resume_after_check`.
 
     Возвращает подробный результат боя.
     """
@@ -219,10 +220,63 @@ def fight_monster(
         return result
     monster = _find_monster(game, token_id)
 
+    return _fight_stage(
+        game, player_id, token_id, result, stage="horror",
+        rng=rng, use_options=use_options,
+    )
+
+
+def resume_after_check(
+    game: Game,
+    player_id: int,
+    check,
+    resume,
+) -> FightResult:
+    """Продолжает бой после завершения приостановленной проверки.
+
+    Вызывается сервисом после ответа на `pending kind="check_reroll"`
+    (итог проверки — `check`, данные продолжения — `CheckCombatResume`).
+    """
+    from apps.game.engine.state_models import CheckCombatResume
+
+    if not isinstance(resume, CheckCombatResume):
+        raise CombatError("Некорректные данные продолжения проверки")
+    token_id = int(resume.token_id)
+    monster = _find_monster(game, token_id)
+    result = FightResult(token_id=token_id, monster=monster.name)
+    return _fight_stage(
+        game, player_id, token_id, result, stage=resume.stage,
+        preset_check=check, use_options=list(resume.use_options or ()),
+    )
+
+
+def _fight_stage(
+    game: Game,
+    player_id: int,
+    token_id: int,
+    result: FightResult,
+    *,
+    stage: str,
+    preset_check=None,
+    rng=None,
+    use_options: list[str] | None = None,
+) -> FightResult:
+    """Стадия боя: проверки ужаса/ущерба и завершение.
+
+    `stage` — с какой проверки начать: "horror" (обычный бой) или
+    "damage" (продолжение после паузы на проверке ужаса/реакции);
+    `preset_check` — готовый результат приостановленной проверки текущей
+    стадии.
+    """
+    inv = _inv(game, player_id)
+    monster = _find_monster(game, token_id)
+
     # 1. Проверка ужаса
-    horror = monster.horror
+    horror = monster.horror if stage == "horror" else None
     if horror:
         from apps.game.engine import checks, effect_hooks
+        from apps.game.engine.state_models import CheckCombatResume
+
         horror_cap, _ = effect_hooks.investigator_monster_caps(
             game, player_id)
         horror_amount = (
@@ -231,12 +285,21 @@ def fight_monster(
         outcome = checks.perform_check(
             game, player_id, horror.skill,
             modifier=horror.modifier,
-            clue_rerolls=clue_rerolls,
             combat=True,
             monster_token_id=token_id,
             use_options=use_options or [],
             rng=rng,
+            resume=CheckCombatResume(
+                stage="horror", token_id=int(token_id),
+                amount=int(horror_amount),
+                use_options=list(use_options or []),
+            ),
+            preset=preset_check,
+            location=inv.location_id,
         )
+        if outcome.pending is not None:
+            result.pending_reaction = outcome.pending
+            return result
         check = outcome.check
         inv = outcome.inv
         loss = check.shortfall(horror_amount)
@@ -249,11 +312,9 @@ def fight_monster(
         )
         run, outcome_log, choice_pending = _apply_monster_outcome(
             game, monster, horror_trigger, player_id, rng,
-            clue_rerolls=clue_rerolls,
             resume=_resume_payload(
                 "horror", token_id, loss,
-                skip_damage=result.skipped_damage,
-                clue_rerolls=clue_rerolls))
+                skip_damage=result.skipped_damage))
         if run is not None:
             result.ability_effects.append(run)
         prevented = _sum_prevented(outcome_log)
@@ -302,7 +363,7 @@ def fight_monster(
             _save_inv(game, player_id, inv)
             run2, _, _ = _apply_monster_outcome(
                 game, monster, EffectTrigger.ON_SANITY_LOST,
-                player_id, rng, clue_rerolls=clue_rerolls)
+                player_id, rng)
             if run2 is not None:
                 result.ability_effects.append(run2)
                 if not any(m.token_id == token_id for m in _monsters(game)):
@@ -324,6 +385,8 @@ def fight_monster(
     damage = monster.damage
     if damage and not result.skipped_damage:
         from apps.game.engine import checks, effect_hooks
+        from apps.game.engine.state_models import CheckCombatResume
+
         _, damage_cap = effect_hooks.investigator_monster_caps(
             game, player_id)
         damage_amount = (
@@ -332,12 +395,21 @@ def fight_monster(
         outcome = checks.perform_check(
             game, player_id, damage.skill,
             modifier=damage.modifier,
-            clue_rerolls=clue_rerolls,
             combat=True,
             monster_token_id=token_id,
             use_options=use_options or [],
             rng=rng,
+            resume=CheckCombatResume(
+                stage="damage", token_id=int(token_id),
+                amount=int(damage_amount),
+                use_options=list(use_options or []),
+            ),
+            preset=preset_check if stage == "damage" else None,
+            location=inv.location_id,
         )
+        if outcome.pending is not None:
+            result.pending_reaction = outcome.pending
+            return result
         check = outcome.check
         inv = outcome.inv
         loss = check.shortfall(damage_amount)
@@ -349,9 +421,7 @@ def fight_monster(
         )
         run, outcome_log, choice_pending = _apply_monster_outcome(
             game, monster, damage_trigger, player_id, rng,
-            clue_rerolls=clue_rerolls,
-            resume=_resume_payload(
-                "damage", token_id, loss, clue_rerolls=clue_rerolls))
+            resume=_resume_payload("damage", token_id, loss))
         if run is not None:
             result.ability_effects.append(run)
         prevented = _sum_prevented(outcome_log)
@@ -400,7 +470,7 @@ def fight_monster(
             if int(monster.current_health) < int(monster.toughness):
                 run2, _, _ = _apply_monster_outcome(
                     game, monster, EffectTrigger.ON_HEALTH_LOST,
-                    player_id, rng, clue_rerolls=clue_rerolls)
+                    player_id, rng)
                 if run2 is not None:
                     result.ability_effects.append(run2)
                     inv = _inv(game, player_id)
@@ -446,9 +516,6 @@ def resume_after_reaction(
         raise CombatError("Некорректные данные продолжения боя")
     stage = resume.stage
     token_id = resume.token_id
-    # Перебросы уликами, объявленные игроком для этого боя: нужны, если
-    # после реакции на ужас ещё будет проверка ущерба.
-    clue_rerolls = int(getattr(resume, "clue_rerolls", 0) or 0)
 
     inv = _inv(game, player_id)
     result = CombatResumeResult(
@@ -465,7 +532,7 @@ def resume_after_reaction(
             monster = _find_monster(game, token_id)
             run, _, _ = _apply_monster_outcome(
                 game, monster, EffectTrigger.ON_SANITY_LOST,
-                player_id, None, clue_rerolls=clue_rerolls)
+                player_id, None)
             if run is not None:
                 result.ability_effects.append(run)
                 if not any(m.token_id == token_id for m in _monsters(game)):
@@ -488,8 +555,7 @@ def resume_after_reaction(
             if monster.damage:
                 # Продолжаем с проверки ущерба (без повторного ужаса)
                 return _continue_damage_phase(
-                    game, player_id, inv, monster, result,
-                    clue_rerolls=clue_rerolls)
+                    game, player_id, inv, monster, result)
 
     elif stage == "damage":
         if remaining_loss:
@@ -500,7 +566,7 @@ def resume_after_reaction(
             if int(monster.current_health) < int(monster.toughness):
                 run, _, _ = _apply_monster_outcome(
                     game, monster, EffectTrigger.ON_HEALTH_LOST,
-                    player_id, None, clue_rerolls=clue_rerolls)
+                    player_id, None)
                 if run is not None:
                     result.ability_effects.append(run)
                     inv = _inv(game, player_id)
@@ -531,16 +597,18 @@ def _continue_damage_phase(
     inv: InvestigatorState,
     monster: Monster,
     result: CombatResumeResult,
-    *,
-    clue_rerolls: int = 0,
 ) -> CombatResumeResult:
     """Проверка ущерба после реакции на ужас (без повторного ужаса).
 
-    `clue_rerolls` — сколько улик можно потратить на перебросы в этой
-    проверке (переносится из `resume` боя).
+    Перебросы кубиков — строгий optional (`pending kind="check_reroll"`);
+    при паузе проверка приостанавливается: pending кладётся в
+    `result.pending_reaction`, продолжение — `resume_after_check`
+    (`CheckCombatResume(stage="damage")`).
     """
     damage = monster.damage
     from apps.game.engine import checks, effect_hooks
+    from apps.game.engine.state_models import CheckCombatResume
+
     _, damage_cap = effect_hooks.investigator_monster_caps(game, player_id)
     damage_amount = (
         damage.amount if damage_cap is None
@@ -548,10 +616,17 @@ def _continue_damage_phase(
     outcome = checks.perform_check(
         game, player_id, damage.skill,
         modifier=damage.modifier,
-        clue_rerolls=clue_rerolls,
         combat=True,
         monster_token_id=int(monster.token_id),
+        resume=CheckCombatResume(
+            stage="damage", token_id=int(monster.token_id),
+            amount=int(damage_amount), from_damage_phase=True,
+        ),
+        location=inv.location_id,
     )
+    if outcome.pending is not None:
+        result.pending_reaction = outcome.pending
+        return result
     check = outcome.check
     inv = outcome.inv
     loss = check.shortfall(damage_amount)
@@ -564,10 +639,7 @@ def _continue_damage_phase(
     )
     run, outcome_log, choice_pending = _apply_monster_outcome(
         game, monster, trigger, player_id, None,
-        clue_rerolls=clue_rerolls,
-        resume=_resume_payload(
-            "damage", monster.token_id, loss,
-            clue_rerolls=clue_rerolls))
+        resume=_resume_payload("damage", monster.token_id, loss))
     if run is not None:
         result.ability_effects.append(run)
     prevented = _sum_prevented(outcome_log)
@@ -602,7 +674,7 @@ def _continue_damage_phase(
         if int(monster.current_health) < int(monster.toughness):
             run2, _, _ = _apply_monster_outcome(
                 game, monster, EffectTrigger.ON_HEALTH_LOST,
-                player_id, None, clue_rerolls=clue_rerolls)
+                player_id, None)
             if run2 is not None:
                 result.ability_effects.append(run2)
                 inv = _inv(game, player_id)
@@ -708,14 +780,11 @@ def _resume_payload(
     loss: int,
     *,
     skip_damage: bool = False,
-    clue_rerolls: int = 0,
 ) -> dict[str, Any]:
     """Данные продолжения боя для выбора способности монстра.
 
     Кладётся в контекст (`ctx.resume`) → в `PendingChoice.resume`; после
     ответа игрока сервис применит остаток потери и завершит контакт.
-    `clue_rerolls` переносится, чтобы проверка ущерба после паузы на
-    реакцию/выбор тоже могла перебрасывать кубики за улики.
     """
     return {
         "kind": "combat",
@@ -723,7 +792,6 @@ def _resume_payload(
         "token_id": token_id,
         "loss": loss,
         "skip_damage": skip_damage,
-        "clue_rerolls": int(clue_rerolls or 0),
     }
 
 
@@ -759,7 +827,6 @@ def _apply_monster_outcome(
     rng=None,
     *,
     resume: dict[str, Any] | None = None,
-    clue_rerolls: int = 0,
 ) -> tuple[CardEffectRun | None, list, PendingChoice | None]:
     """Применяет способность монстра по исходу проверки.
 
@@ -774,12 +841,13 @@ def _apply_monster_outcome(
     before_ids = {item.id for item in reactions.get_pending_queue(game)}
     run = effect_hooks.apply_monster_trigger(
         game, monster, trigger, player_id=player_id, rng=rng,
-        resume=resume, clue_rerolls=clue_rerolls)
+        resume=resume)
     after = reactions.get_pending_queue(game)
     new_pending = next(
         (item for item in after
          if item.id not in before_ids
-         and item.kind in ("optional", "reaction", "location")),
+         and item.kind in (
+             "optional", "reaction", "location", "check_reroll")),
         None,
     )
     if not (run.applied or run.error):

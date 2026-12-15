@@ -86,13 +86,11 @@ class ActionPayload(BaseModel):
     (раньше они молча игнорировались). Неверный payload → ActionError
     (HTTP 400), а не KeyError/500.
 
-    `clue_rerolls` — сколько улик игрок готов потратить на перебросы
-    кубиков в проверках этого действия (лишние не тратятся).
+    Перебросы кубиков (уликами и способностями имущества) выбираются
+    ПОСЛЕ броска через `pending kind="check_reroll"` — в payload их нет.
     """
 
     model_config = ConfigDict(extra="forbid")
-
-    clue_rerolls: int = Field(default=0, ge=0)
 
 
 class RestPayload(ActionPayload):
@@ -241,6 +239,8 @@ class RestResult(BaseModel):
     dreamlands: str | None = None
     dreamlands_check: CheckSummary | None = None
     effects: InventoryTriggerResult | None = None
+    # Проверка приостановлена на выбор перебросов (pending check_reroll).
+    pending: Any | None = None
 
 
 class AcquireResult(BaseModel):
@@ -249,7 +249,7 @@ class AcquireResult(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     action: Literal["acquire"] = "acquire"
-    check: CheckSummary
+    check: CheckSummary | None = None
     money: int = 0
     loan_taken: bool = False
     purchased: list[PurchasedItem] = Field(default_factory=list)
@@ -257,6 +257,8 @@ class AcquireResult(BaseModel):
     discarded_reserve_id: int | None = None
     reserve: list[int] = Field(default_factory=list)
     effects: list[CardEffectRun] = Field(default_factory=list)
+    # Проверка приостановлена на выбор перебросов (pending check_reroll).
+    pending: Any | None = None
 
 
 class TradeResult(BaseModel):
@@ -303,6 +305,23 @@ class SpecialResult(BaseModel):
     applied: bool = False
     log: list[EffectLogEntry] = Field(default_factory=list)
     payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class ActivateResult(BaseModel):
+    """Результат активации активной способности имущества.
+
+    «Раз в раунд в фазу Действий вы можете …» (`trigger="on_activate"`):
+    не тратит действие, ограничение — раз в раунд на компонент
+    (`GameState.activated_cards`).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    action: Literal["activate"] = "activate"
+    card_id: int
+    side: int = 0
+    applied: bool = False
+    log: list[EffectLogEntry] = Field(default_factory=list)
 
 
 class LocalActionResult(BaseModel):
@@ -385,16 +404,16 @@ def do_rest(
     *,
     enter_dreamlands: bool = False,
     spend_clue: bool = False,
-    clue_rerolls: int = 0,
     use_options: list[str] | None = None,
     rng=None,
+    preset_check=None,
 ) -> dict[str, Any]:
     """Отдых: +1 здоровье И +1 рассудок (до максимума).
 
     Опционально — вход в Мир грёз: потратить 1 улику ИЛИ пройти проверку
     Воли − 1. При успехе сыщик перемещается в «Зачарованный лес».
-    `clue_rerolls` — сколько улик можно потратить на перебросы в этой
-    проверке (лишние не тратятся).
+    `preset_check` — готовый результат проверки (продолжение после паузы
+    на выбор перебросов, `CheckActionResume`).
 
     Возвращает результат (для лога/UI).
     """
@@ -414,15 +433,27 @@ def do_rest(
     )
     enter_by_check = False
     if enter_dreamlands and not spend_clue:
-        from apps.game.engine import checks
+        from apps.game.engine import checks, effect_models
+        from apps.game.engine.state_models import CheckActionResume
 
+        resume = CheckActionResume(
+            action="rest",
+            payload={
+                "enter_dreamlands": enter_dreamlands,
+                "spend_clue": spend_clue,
+            },
+            use_options=list(use_options or []),
+        )
         outcome = checks.perform_check(
             game, player_id, "Воля",
             modifier=-1,
-            clue_rerolls=clue_rerolls,
             use_options=use_options or [],
             rng=rng,
+            resume=resume,
+            preset=preset_check,
         )
+        if outcome.pending is not None:
+            return RestResult(pending=outcome.pending)
         check = outcome.check
         inv = outcome.inv
         result.dreamlands_check = CheckSummary.from_check(check)
@@ -490,9 +521,9 @@ def do_acquire(
     discard_reserve_id: int | None = None,
     take_loan: bool = False,
     recipients: dict[int, int] | None = None,
-    clue_rerolls: int = 0,
     use_options: list[str] | None = None,
     rng=None,
+    preset_check=None,
 ) -> dict[str, Any]:
     """Приобретение активов.
 
@@ -567,15 +598,30 @@ def do_acquire(
             if rid not in state.investigators:
                 raise ActionError("Получатель не найден в партии")
 
-    # Проверка Общения: бонусы пассивок, перебросы уликами (engine/checks.py)
+    # Проверка Общения: бонусы пассивок/имущества, строгий optional
+    # перебросов (engine/checks.py).
     from apps.game.engine import checks
+    from apps.game.engine.state_models import CheckActionResume
 
+    resume = CheckActionResume(
+        action="acquire",
+        payload={
+            "buy_card_ids": list(buy_card_ids or []),
+            "discard_reserve_id": discard_reserve_id,
+            "take_loan": bool(take_loan),
+            "recipients": dict(recipients or {}),
+        },
+        use_options=list(use_options or []),
+    )
     outcome = checks.perform_check(
         game, player_id, "Общение",
-        clue_rerolls=clue_rerolls,
         use_options=use_options or [],
         rng=rng,
+        resume=resume,
+        preset=preset_check,
     )
+    if outcome.pending is not None:
+        return AcquireResult(pending=outcome.pending)
     check = outcome.check
     inv = outcome.inv
     money = check.successes
@@ -1036,7 +1082,6 @@ def do_special(
     card_id: int | None = None,
     monster_token_id: int | None = None,
     choice: Choice | None = None,
-    clue_rerolls: int = 0,
     use_options: list[str] | None = None,
     rng=None,
     **payload,
@@ -1100,7 +1145,6 @@ def do_special(
             location=inv.location_id,
             monster_token_id=monster_token_id,
             choice=choice,
-            clue_rerolls=int(clue_rerolls or 0),
             use_options=list(use_options or []),
             rng=rng,
         )
@@ -1149,7 +1193,6 @@ def do_special(
         location=inv.location_id,
         monster_token_id=monster_token_id,
         choice=choice,
-        clue_rerolls=int(clue_rerolls or 0),
         use_options=list(use_options or []),
         rng=rng,
     )
@@ -1184,6 +1227,75 @@ def do_special(
         log=res.log,
         payload=payload,
     )
+
+
+def do_activate(
+    game: Game,
+    player_id: int,
+    *,
+    card_id: int,
+    choice: Choice | None = None,
+    rng=None,
+) -> ActivateResult:
+    """Активирует активную способность имущества (trigger `on_activate`).
+
+    «Раз в раунд в фазу Действий вы можете …» (4535 «Рэндольф Картер»):
+    НЕ тратит действие и не пишется в `actions_done`. Применяет сторону
+    карты инвентаря с триггером `on_activate` (текущая сторона
+    `item.side`). Ограничение «раз в раунд» — на компонент
+    (`GameState.activated_cards`, сброс в `phases._reset_round_flags`).
+    Проверка фазы/хода — в сервисе (`services.activate_card`).
+
+    Raises:
+        ActionError: карты нет у сыщика / нет активной способности /
+            способность уже использована в этом раунде.
+    """
+    from pydantic import ValidationError
+
+    from apps.game.engine import effect_hooks, effect_models, reactions
+    from apps.game.engine.effects import EffectContext
+
+    inv = _inv(game, player_id)
+    item = _find_inventory_item(inv, card_id)
+    if item is None:
+        raise ActionError("Этой карты нет у сыщика")
+    card = Card.objects.filter(id=card_id).first()
+    if card is None:
+        raise ActionError("Карта не найдена")
+    state = load_game_state(game)
+    if int(card_id) in [int(c) for c in state.activated_cards]:
+        raise ActionError(
+            "Способность этой карты уже использована в этом раунде")
+    side = int(item.side)
+    try:
+        model = effect_models.parse_effect(card.effect or {})
+        side_eff = effect_models.side_of(model, side)
+        steps = effect_models.side_trigger_steps(
+            side_eff, EffectTrigger.ON_ACTIVATE)
+    except ValidationError:
+        steps = None
+    if not steps:
+        raise ActionError("У карты нет активной способности")
+    ctx = EffectContext(
+        location=inv.location_id, choice=choice, rng=rng)
+    loss_guard = reactions.make_loss_guard(game)
+    res = effect_hooks.apply_card_effect(
+        game, card, player_id=player_id,
+        trigger=EffectTrigger.ON_ACTIVATE, side=side, ctx=ctx,
+        loss_guard=loss_guard,
+    )
+    if res.error:
+        raise ActionError(res.error)
+    if _effect_discards_self(res):
+        _remove_from_inventory(game, player_id, card_id)
+    state = load_game_state(game)
+    used = [int(c) for c in state.activated_cards]
+    if int(card_id) not in used:
+        used.append(int(card_id))
+    state.activated_cards = used
+    save_game_state(game, state)
+    return ActivateResult(
+        card_id=int(card_id), side=side, applied=res.applied, log=res.log)
 
 
 def _find_inventory_item(inv: InvestigatorState, card_id: int):
@@ -1254,6 +1366,8 @@ def perform_action(
     *,
     use_options: list[str] | None = None,
     rng=None,
+    preset_check=None,
+    skip_register: bool = False,
 ) -> dict[str, Any]:
     """Выполняет действие по типу и регистрирует его в фазе.
 
@@ -1264,6 +1378,10 @@ def perform_action(
 
     Валидация «чей ход / 2 разных действия» — в phases.register_action.
     Здесь — применение эффекта действия и запись в actions_done.
+
+    `preset_check`/`skip_register` — продолжение действия после паузы
+    проверки (`CheckActionResume`): действие уже зарегистрировано в первом
+    вызове, проверка финализирована — не бросаем заново и не регистрируем.
     """
     if action not in ALL_ACTIONS:
         raise ActionError(f"Неизвестное действие: {action}")
@@ -1273,6 +1391,11 @@ def perform_action(
         raise ActionError(
             f"Payload для действия «{action}» должен быть {expected.__name__}"
         )
+
+    if skip_register:
+        return _dispatch_action(
+            game, player_id, action, payload, rng,
+            use_options=use_options, preset_check=preset_check)
 
     # Кредит доп. действия (Чарли/Дженни): смотрим до расхода, чтобы
     # применить временный модификатор навыка на это действие.
@@ -1293,7 +1416,7 @@ def perform_action(
     try:
         return _dispatch_action(
             game, player_id, action, payload, rng,
-            use_options=use_options)
+            use_options=use_options, preset_check=preset_check)
     finally:
         if temp_skill:
             from apps.game.engine.state import get_investigator, save_investigator
@@ -1312,16 +1435,21 @@ def _dispatch_action(
     rng=None,
     *,
     use_options: list[str] | None = None,
+    preset_check=None,
 ) -> dict[str, Any]:
-    """Диспетчер payload действия → соответствующая do_*-функция."""
+    """Диспетчер payload действия → соответствующая do_*-функция.
+
+    `preset_check` — готовый результат проверки (продолжение действия после
+    паузы на выбор перебросов, см. `CheckActionResume`).
+    """
     if isinstance(payload, RestPayload):
         return do_rest(
             game, player_id,
             enter_dreamlands=payload.enter_dreamlands,
             spend_clue=payload.spend_clue,
-            clue_rerolls=payload.clue_rerolls,
             use_options=use_options,
             rng=rng,
+            preset_check=preset_check,
         )
     if isinstance(payload, AcquirePayload):
         return do_acquire(
@@ -1330,9 +1458,9 @@ def _dispatch_action(
             discard_reserve_id=payload.discard_reserve_id,
             take_loan=payload.take_loan,
             recipients=payload.recipients,
-            clue_rerolls=payload.clue_rerolls,
             use_options=use_options,
             rng=rng,
+            preset_check=preset_check,
         )
     if isinstance(payload, TradePayload):
         return do_trade(
@@ -1353,7 +1481,6 @@ def _dispatch_action(
             card_id=payload.card_id,
             monster_token_id=payload.monster_token_id,
             choice=payload.choice,
-            clue_rerolls=payload.clue_rerolls,
             use_options=use_options,
             rng=rng,
         )

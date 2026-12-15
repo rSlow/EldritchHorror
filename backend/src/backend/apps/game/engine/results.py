@@ -86,6 +86,9 @@ class ReactionResolveResult(ResultBase):
     paid: bool = False
     deferred: bool = False
     log: list[EffectLogEntry] = Field(default_factory=list)
+    # kind="check_reroll": итог проверки после завершения (если выбор
+    # перебросов завершён; None — поставлен следующий вопрос).
+    check: CheckSummary | None = None
 
 
 class EncounterOption(ResultBase):

@@ -501,13 +501,17 @@ ActionIn = Annotated[
 
 class FightIn(Schema):
     token_id: int
-    # Сколько улик игрок готов потратить на перебросы кубиков в проверках
-    # боя (лишние не тратятся; см. engine/checks.py).
-    clue_rerolls: int = Field(default=0, ge=0)
 
 
 class LocalMoveIn(Schema):
     to_location: str
+
+
+class ActivateIn(Schema):
+    """Активация способности имущества «Раз в раунд в фазу Действий …»."""
+
+    card_id: int
+    choice: Choice = Field(default_factory=Choice)
 
 
 class TransferLeadIn(Schema):
@@ -529,9 +533,6 @@ class EncounterIn(Schema):
     # локации); не произвольная структура.
     zone: str | None = None
     choice: Choice = Field(default_factory=Choice)
-    # Сколько улик игрок готов потратить на перебросы кубиков в проверках
-    # контакта (лишние не тратятся).
-    clue_rerolls: int = Field(default=0, ge=0)
 
 
 class GameStateOut(Schema):
@@ -590,14 +591,24 @@ def local_move(request, code: str, payload: LocalMoveIn):
     return result
 
 
+@router.post("/games/{code}/activate", response={200: dict, 400: ErrorOut})
+def activate_card(request, code: str, payload: ActivateIn):
+    """Активировать активную способность имущества (не тратит действие)."""
+    game = _get_game(code)
+    try:
+        result = services.activate_card(
+            request.user, game, payload.card_id, choice=payload.choice)
+    except LobbyError as e:
+        raise HttpError(400, str(e))
+    return result
+
+
 @router.post("/games/{code}/combat", response={200: dict, 400: ErrorOut})
 def fight(request, code: str, payload: FightIn):
     """Бой с монстром."""
     game = _get_game(code)
     try:
-        result = services.fight(
-            request.user, game, payload.token_id,
-            clue_rerolls=payload.clue_rerolls)
+        result = services.fight(request.user, game, payload.token_id)
     except LobbyError as e:
         raise HttpError(400, str(e))
     return result
@@ -655,7 +666,6 @@ def resolve_encounter(request, code: str, payload: EncounterIn):
         result = services.resolve_encounter(
             request.user, game, payload.kind,
             zone=payload.zone, choice=payload.choice,
-            clue_rerolls=payload.clue_rerolls,
         )
     except LobbyError as e:
         raise HttpError(400, str(e))

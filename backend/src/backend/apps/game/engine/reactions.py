@@ -53,6 +53,7 @@ from apps.game.engine.state_models import (
     Choice,
     CombatResume,
     OptionalCost,
+    PendingCheck,
     PendingChoice,
     PendingOption,
     PendingResume,
@@ -254,6 +255,9 @@ def build_optional_pending(
     reveal_card_id: int | None = None,
     use_options: list[str] | None = None,
     replace_id: str | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="optional") для шага «можете …».
 
@@ -264,7 +268,9 @@ def build_optional_pending(
     монстр события (для продолжения боя после ответа).
     `passive_op` — пассивка «раз в раунд», отмечаемая использованной
     только при согласии; `reveal_card_id` — карта, оборот которой можно
-    посмотреть (Жаклин).
+    посмотреть (Жаклин/955). `source_card_id`/`ongoing_card_id`/
+    `adventure_card_id` — карта-источник отложенных шагов (для
+    `flip_self`/`discard_self` и `$ctx.*`-ссылок).
     """
     pending = PendingChoice(
         id=uuid.uuid4().hex,
@@ -280,6 +286,9 @@ def build_optional_pending(
         passive_op=passive_op,
         reveal_card_id=reveal_card_id,
         use_options=list(use_options or []),
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
     )
     _store_pending(game, pending, replace_id=replace_id)
     return pending
@@ -318,6 +327,9 @@ def build_gate_token_pending(
     steps: list[dict[str, Any]] | None = None,
     prompt: str = "",
     location: str | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="gate_token") — выбор верхнего жетона врат.
 
@@ -336,6 +348,9 @@ def build_gate_token_pending(
         steps=list(steps or []),
         prompt=prompt,
         location=location,
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
     )
     _store_pending(game, pending)
     return pending
@@ -349,6 +364,9 @@ def build_gate_tokens_pending(
     steps: list[dict[str, Any]] | None = None,
     prompt: str = "",
     location: str | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="gate_tokens") — перекладка верхних
     жетонов врат (`op=look_gate_tokens`).
@@ -370,6 +388,9 @@ def build_gate_tokens_pending(
         steps=list(steps or []),
         prompt=prompt,
         location=location,
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
     )
     _store_pending(game, pending)
     return pending
@@ -383,6 +404,9 @@ def build_item_pending(
     steps: list[dict[str, Any]] | None = None,
     prompt: str = "",
     location: str | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="item") — выбор карты из резерва.
 
@@ -401,6 +425,127 @@ def build_item_pending(
         steps=list(steps or []),
         prompt=prompt,
         location=location,
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
+def build_choose_effect_pending(
+    game: Game,
+    *,
+    player_id: int,
+    choices: list[PendingOption],
+    variants: list[dict[str, Any]],
+    prompt: str = "",
+    location: str | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="choose_effect") — выбор ветки эффектов.
+
+    `choices` — варианты (`PendingOption`, id — индекс варианта);
+    `variants` — `PendingVariant`-payload (id/label/steps) каждого
+    варианта. Ответ — `/reaction` с `choice={"variant": N}`.
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="choose_effect",
+        player_id=player_id,
+        target_player_id=player_id,
+        options=[choice.id for choice in choices],
+        choices=list(choices),
+        variants=list(variants or []),
+        prompt=prompt,
+        location=location,
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
+def build_check_reroll_pending(
+    game: Game,
+    *,
+    player_id: int,
+    check: PendingCheck | dict[str, Any],
+    choices: list[PendingOption],
+    prompt: str = "",
+    resume: PendingResume | dict[str, Any] | None = None,
+    location: str | None = None,
+    monster_token_id: int | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
+    replace_id: str | None = None,
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="check_reroll") — выбор переброса.
+
+    `check` — состояние приостановленной проверки (`PendingCheck`:
+    кубики, порог, варианты перебросов). `choices` — `PendingOption`
+    вариантов (id — id опции: `clue` или `card:<card_id>:<n>`). Ответ —
+    `/reaction` с `apply` (отказ — оставить результат) и
+    `choice={"option": "<id>"}`. `replace_id` — заменить выбор с этим
+    id на его месте (пауза проверки внутри активного боя заменяет
+    боевой pending).
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="check_reroll",
+        player_id=player_id,
+        target_player_id=player_id,
+        check=check,
+        choices=list(choices),
+        options=[choice.id for choice in choices],
+        prompt=prompt,
+        resume=resume or None,
+        location=location,
+        monster_token_id=monster_token_id,
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
+    )
+    _store_pending(game, pending, replace_id=replace_id)
+    return pending
+
+
+def build_gate_pending(
+    game: Game,
+    *,
+    player_id: int,
+    choices: list[PendingOption],
+    steps: list[dict[str, Any]] | None = None,
+    prompt: str = "",
+    location: str | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="gate") — выбор одних открытых врат.
+
+    `choices` — врата на поле (`PendingOption`, id — id локации врат,
+    label — название локации и знак); `steps` — отложенные шаги с
+    `$choice.location`/`$choice.symbol`. Ответ — `/reaction` с
+    `choice={"location": "<id локации>"}`.
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="gate",
+        player_id=player_id,
+        target_player_id=player_id,
+        options=[choice.id for choice in choices],
+        choices=list(choices),
+        steps=list(steps or []),
+        prompt=prompt,
+        location=location,
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
     )
     _store_pending(game, pending)
     return pending
@@ -454,6 +599,9 @@ def build_location_pending(
     prompt: str = "",
     location: str | None = None,
     replace_id: str | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="location") — выбор локации игроком.
 
@@ -469,6 +617,9 @@ def build_location_pending(
         steps=list(steps or []),
         prompt=prompt,
         location=location,
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
     )
     _store_pending(game, pending, replace_id=replace_id)
     return pending
@@ -508,6 +659,9 @@ def build_monster_pending(
     steps: list[dict[str, Any]],
     prompt: str = "",
     location: str | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="monster") — выбор монстра игроком.
 
@@ -525,6 +679,9 @@ def build_monster_pending(
         steps=list(steps or []),
         prompt=prompt,
         location=location,
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
     )
     _store_pending(game, pending)
     return pending
@@ -538,6 +695,9 @@ def build_player_pending(
     steps: list[dict[str, Any]],
     prompt: str = "",
     location: str | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="player") — выбор сыщика игроком.
 
@@ -553,6 +713,9 @@ def build_player_pending(
         steps=list(steps or []),
         prompt=prompt,
         location=location,
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
     )
     _store_pending(game, pending)
     return pending
@@ -742,6 +905,14 @@ def resolve(
     kind = pending.kind
     if kind == "location":
         return _resolve_location(game, pending, location, rng=rng)
+    if kind == "gate":
+        return _resolve_gate(game, pending, location=location, choice=choice,
+                             rng=rng)
+    if kind == "check_reroll":
+        return _resolve_check_reroll(game, pending, apply, rng=rng,
+                                     choice=choice)
+    if kind == "choose_effect":
+        return _resolve_choose_effect(game, pending, choice=choice, rng=rng)
     if kind == "player":
         return _resolve_player(game, pending, choice=choice, rng=rng)
     if kind == "skill":
@@ -824,7 +995,10 @@ def _resolve_optional(
     chosen = Choice.model_validate(choice or {})
     ctx = effects.EffectContext(
         player_id=player_id, location=pending.location,
-        choice=chosen, use_options=list(pending.use_options), rng=rng)
+        choice=chosen, use_options=list(pending.use_options), rng=rng,
+        source_card_id=pending.source_card_id,
+        ongoing_card_id=pending.ongoing_card_id,
+        adventure_card_id=pending.adventure_card_id)
 
     # Ответ получен — снимаем ДО шагов (шаги могут поставить новый pending:
     # например, ambush в ветке «иначе»).
@@ -980,6 +1154,9 @@ def _resolve_gate_token(
             gate_token_symbol=token.symbol,
         ),
         rng=rng,
+        source_card_id=pending.source_card_id,
+        ongoing_card_id=pending.ongoing_card_id,
+        adventure_card_id=pending.adventure_card_id,
     )
     log: list[log_models.EffectLogEntry] = []
     if pending.steps:
@@ -1051,6 +1228,9 @@ def _resolve_gate_tokens(
             gate_tokens_bottom=bottom_locs,
         ),
         rng=rng,
+        source_card_id=pending.source_card_id,
+        ongoing_card_id=pending.ongoing_card_id,
+        adventure_card_id=pending.adventure_card_id,
     )
     log: list[log_models.EffectLogEntry] = []
     if pending.steps:
@@ -1086,6 +1266,9 @@ def _resolve_item(
         location=pending.location,
         choice=Choice(card_id=card_id),
         rng=rng,
+        source_card_id=pending.source_card_id,
+        ongoing_card_id=pending.ongoing_card_id,
+        adventure_card_id=pending.adventure_card_id,
     )
     log: list[log_models.EffectLogEntry] = []
     if pending.steps:
@@ -1117,6 +1300,9 @@ def _resolve_location(
         location=pending.location,
         choice={"location": chosen},
         rng=rng,
+        source_card_id=pending.source_card_id,
+        ongoing_card_id=pending.ongoing_card_id,
+        adventure_card_id=pending.adventure_card_id,
     )
     # Ответ получен — снимаем ДО шагов (они могут поставить новый pending)
     clear_pending(game, pending.id)
@@ -1127,6 +1313,183 @@ def _resolve_location(
 
     return ReactionResolveResult(
         pending=pending, applied=True, log=log)
+
+
+def _resolve_check_reroll(
+    game: Game, pending: PendingChoice, apply: bool, *, rng=None, choice=None
+) -> ReactionResolveResult:
+    """Разрешает выбор переброса кубиков (kind="check_reroll").
+
+    `apply=True` и `choice={"option": id}` — использовать выбранную
+    опцию (`checks.apply_offer`: цена + переброс). Если после переброса
+    остался промах и есть ещё доступные варианты — ставится НОВЫЙ
+    `pending kind="check_reroll"` (варианты спрашиваются по очереди).
+    Иначе проверка финализируется (итог — в `ReactionResolveResult.check`):
+    применяются отложенные шаги эффекта `pending.steps` с
+    `ctx.successes`; для действий/боя продолжение выполняет сервис по
+    `pending.resume` (`CheckActionResume`/`CheckCombatResume`).
+
+    `apply=False` — отказ от дальнейших перебросов (результат остаётся
+    как есть — в т.ч. намеренный провал).
+    """
+    from apps.game.engine import checks, effects
+    from apps.game.engine.results import CheckSummary
+
+    state = pending.check
+    if not isinstance(state, PendingCheck):
+        raise ReactionError("Некорректное состояние проверки")
+    log: list[log_models.EffectLogEntry] = []
+    if apply:
+        chosen = Choice.model_validate(choice or {})
+        raw = getattr(chosen, "option", None)
+        if raw is None:
+            raw = getattr(chosen, "offer", None)
+        if raw is None:
+            raw = getattr(chosen, "reroll", None)
+        offer = None
+        if raw is not None:
+            offer = next(
+                (o for o in state.offers if o.id == str(raw)), None)
+            if offer is None:
+                raise ReactionError("Недопустимая опция переброса")
+        elif len(state.offers) == 1:
+            offer = state.offers[0]
+        else:
+            raise ReactionError("Укажите опцию переброса")
+        try:
+            checks.apply_offer(game, state, offer, rng=rng)
+        except effects.EffectError as e:
+            raise ReactionError(str(e))
+    clear_pending(game, pending.id)
+    if apply:
+        state.offers = checks.build_offers(game, state)
+        if state.offers:
+            # Ещё есть что перебрасывать и чем — спрашиваем дальше.
+            checks.build_check_pending(
+                game, state,
+                resume=pending.resume,
+                prompt=pending.prompt,
+                location=pending.location,
+                monster_token_id=pending.monster_token_id,
+                source_card_id=pending.source_card_id,
+                ongoing_card_id=pending.ongoing_card_id,
+                adventure_card_id=pending.adventure_card_id,
+            )
+            return ReactionResolveResult(pending=pending, applied=True)
+    check = checks.finalize_check(state)
+    if pending.steps:
+        ctx = effects.EffectContext(
+            player_id=pending.player_id,
+            location=pending.location,
+            monster_token_id=pending.monster_token_id,
+            use_options=list(state.use_options),
+            successes=int(check.successes),
+            rng=rng,
+            source_card_id=pending.source_card_id,
+            ongoing_card_id=pending.ongoing_card_id,
+            adventure_card_id=pending.adventure_card_id,
+        )
+        try:
+            log = effects.apply_steps(game, pending.steps, ctx)
+        except effects.EffectError as e:
+            raise ReactionError(str(e))
+    return ReactionResolveResult(
+        pending=pending, applied=apply, log=log,
+        check=CheckSummary.from_check(check))
+
+
+def _resolve_gate(
+    game: Game, pending: PendingChoice, location: str | None = None, *,
+    rng=None, choice=None,
+) -> ReactionResolveResult:
+    """Разрешает выбор одних открытых врат (kind="gate").
+
+    Ответ — `choice={"location": "<id локации>"}` (допускается и `gate`);
+    локация должна быть из `pending.options` (варианты врат). Затем
+    применяются отложенные шаги с `$choice.location` и `$choice.symbol`.
+    """
+    from apps.game.engine.state import load_game_state, resolve_location_id
+
+    raw = location
+    if raw is None:
+        chosen = Choice.model_validate(choice or {})
+        raw = getattr(chosen, "location", None)
+        if raw is None:
+            raw = getattr(chosen, "gate", None)
+    if not raw:
+        raise ReactionError("Не выбраны врата")
+    state = load_game_state(game)
+    loc = resolve_location_id(state.world, str(raw))
+    if loc not in pending.options:
+        raise ReactionError("Недопустимые врата")
+    gate = next((g for g in state.gates if g.location_id == loc), None)
+    ctx = effects.EffectContext(
+        player_id=pending.player_id,
+        location=pending.location,
+        choice=Choice(location=loc, symbol=(gate.symbol if gate else "")),
+        rng=rng,
+        source_card_id=pending.source_card_id,
+        ongoing_card_id=pending.ongoing_card_id,
+        adventure_card_id=pending.adventure_card_id,
+    )
+    clear_pending(game, pending.id)
+    try:
+        log = effects.apply_steps(game, pending.steps, ctx)
+    except effects.EffectError as e:
+        raise ReactionError(str(e))
+    return ReactionResolveResult(pending=pending, applied=True, log=log)
+
+
+def _resolve_choose_effect(
+    game: Game, pending: PendingChoice, *, rng=None, choice=None
+) -> ReactionResolveResult:
+    """Разрешает выбор ветки эффектов (kind="choose_effect").
+
+    Ответ — `choice={"variant": N}` (индекс среди `pending.options`).
+    Применяются шаги выбранного варианта (`pending.variants[i].steps`).
+    """
+    from apps.game.engine.state_models import PendingVariant
+
+    chosen = Choice.model_validate(choice or {})
+    raw = getattr(chosen, "variant", None)
+    if raw is None:
+        raw = getattr(chosen, "index", None)
+    if raw is None:
+        raw = getattr(chosen, "option", None)
+    try:
+        index = int(raw)
+    except (TypeError, ValueError):
+        raise ReactionError("Недопустимый вариант")
+    if str(index) not in pending.options:
+        raise ReactionError("Недопустимый вариант")
+    variant = None
+    for item in pending.variants:
+        model = (
+            item if isinstance(item, PendingVariant)
+            else PendingVariant.model_validate(item)
+        )
+        if model.id == str(index):
+            variant = model
+            break
+    if variant is None:
+        raise ReactionError("Недопустимый вариант")
+    clear_pending(game, pending.id)
+    ctx = effects.EffectContext(
+        player_id=pending.player_id,
+        location=pending.location,
+        rng=rng,
+        source_card_id=pending.source_card_id,
+        ongoing_card_id=pending.ongoing_card_id,
+        adventure_card_id=pending.adventure_card_id,
+        choice=Choice(variant=index),
+    )
+    log: list[log_models.EffectLogEntry] = []
+    if variant.steps:
+        try:
+            log = effects.apply_steps(game, variant.steps, ctx)
+        except effects.EffectError as e:
+            raise ReactionError(str(e))
+    return ReactionResolveResult(pending=pending, applied=True, log=log)
 
 
 def _resolve_player(
@@ -1146,6 +1509,9 @@ def _resolve_player(
         location=pending.location,
         choice=Choice(player_id=player_id),
         rng=rng,
+        source_card_id=pending.source_card_id,
+        ongoing_card_id=pending.ongoing_card_id,
+        adventure_card_id=pending.adventure_card_id,
     )
     clear_pending(game, pending.id)
     try:
@@ -1180,6 +1546,9 @@ def _resolve_monster(
         monster_token_id=token_id,
         choice=Choice(monster_token_id=token_id),
         rng=rng,
+        source_card_id=pending.source_card_id,
+        ongoing_card_id=pending.ongoing_card_id,
+        adventure_card_id=pending.adventure_card_id,
     )
     clear_pending(game, pending.id)
     try:
