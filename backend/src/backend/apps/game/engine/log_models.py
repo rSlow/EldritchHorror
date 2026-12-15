@@ -221,6 +221,17 @@ class ImproveSkillLog(LogEntryBase):
     pending_id: str | None = None
 
 
+class LoseImprovementLog(LogEntryBase):
+    """op=lose_improvement: сброс жетона улучшения навыка (или выбор — pending)."""
+
+    op: Literal["lose_improvement"] = "lose_improvement"
+    player_id: int
+    skill: str = ""
+    updated: bool = False
+    pending: bool = False
+    pending_id: str | None = None
+
+
 class GainTicketLog(LogEntryBase):
     """op=gain_ticket: получение билета (transport — вид транспорта)."""
 
@@ -1067,6 +1078,7 @@ LOG_MODELS = (
     GainTicketLog,
     ModifySkillLog,
     ImproveSkillLog,
+    LoseImprovementLog,
     GainItemLog,
     DiscardItemLog,
     GainConditionLog,

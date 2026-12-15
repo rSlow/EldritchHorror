@@ -2065,3 +2065,43 @@ any/match, discard_self, once_per_round)/activate (4535 markup, сервис,
 предмет (не выбор игрока); продолжение после `choose_location` — в его
 `steps`; `$ctx.*`-ссылки в остатке цепочки после паузной проверки
 связываются в момент паузы (шаги с `store_ties_as` — внутрь `then`/`else`).
+
+### Сессия 16.12.2026 (продолжение-19) — Жетоны навыков `skill_tokens` (±1/±2) + `op=lose_improvement` + разметка 1218
+
+**Задача:** разблокировать 1218 («сбросьте 1 жетон улучшения») и
+переработать хранилище жетонов улучшений/ухудшений по правилам.
+
+**Проблема старого хранилища:** `improvement_tokens: list[int]` — только
+улучшения (два улучшения → `[1, 1]`, а не жетон «+2»); ухудшения как
+жетоны не хранились; `skill_modifiers` смешивал жетоны и временные
+модификаторы (`grant_action`); `modify_skill` уводил навык ниже значения 1
+и сильнее −2.
+
+**Правила (справочник):** один двусторонний жетон на навык: улучшение
+«+1» → «+2» (потолок +2, вариант «Пирамид Каркоза»), ухудшение «−1» →
+«−2» (нельзя ниже значения 1 и сильнее −2); жетоны улучшения и ухудшения
+одного навыка нейтрализуют друг друга («+2» = два «+1», «−2» = два «−1»).
+
+**Сделано:**
+- `engine/skill_tokens.py` — единое хранилище и операции: `token_of`,
+  `improve` (+1 за шаг), `worsen` (−1 за шаг с лимитами), `lose_improvement`,
+  `improvement_skills`, `sync_modifiers`, `ensure_tokens` (одноразовая
+  миграция легаси: `improvement_tokens` списком и/или `skill_modifiers`).
+- `InvestigatorState`: `skill_tokens: {навык: +1/+2/−1/−2}` (источник
+  правды), `temp_skill_modifiers` (временные модификаторы — не жетоны),
+  `skill_modifiers` — зеркало нетто (читает `effective_skill`),
+  `skill_tokens_migrated: bool`; `improvement_tokens` удалено.
+- Новая операция `lose_improvement` (`LoseImprovementStep`,
+  `LoseImprovementLog`, OPS/`_HANDLERS`): без `skill` — pending
+  `kind="skill"` + `skill_action="lose"`, options — только навыки с
+  жетоном улучшения; смягчённо: «+2» → «+1», «+1» → жетон сброшен.
+- `improve_skill`, `modify_skill`, `reallocate_improvements` (Лола:
+  тратится ровно величина жетона улучшения — «+2» целиком) переведены на
+  `skill_tokens`; `actions.perform_action` хранит временный модификатор в
+  `temp_skill_modifiers`; `reactions._resolve_skill` понимает
+  `skill_action="lose"`.
+- Размечена 1218 (все три зоны, «Море» — провал `lose_improvement`).
+- Тесты: `tests/test_skill_tokens.py` (15 шт.), +2 в
+  `test_general_contacts_markup.py`; обновлены тесты Лолы, `modify_skill`,
+  жетонов. Всего **982 теста OK** (было 965), `manage.py check` чистый,
+  `mark_effects --validate`: 146 карт, 0 ошибок; разметка применена к БД.

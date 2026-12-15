@@ -24,7 +24,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from apps.game.engine import phases
+from apps.game.engine import phases, skill_tokens
 from apps.game.models import Card, Game
 from apps.game.engine.log_models import EffectLogEntry
 from apps.game.engine.results import (
@@ -1415,10 +1415,14 @@ def perform_action(
     temp_mod = int(grant.modifier) if temp_skill else 0
     if temp_skill:
         from apps.game.engine.state import get_investigator, save_investigator
+
         inv = get_investigator(game, player_id)
         if inv is not None:
-            inv.skill_modifiers[temp_skill] = (
-                int(inv.skill_modifiers.get(temp_skill, 0)) + temp_mod)
+            # Временный модификатор (не жетон) — отдельно от skill_tokens;
+            # зеркало skill_modifiers пересчитывается.
+            inv.temp_skill_modifiers[temp_skill] = (
+                int(inv.temp_skill_modifiers.get(temp_skill, 0)) + temp_mod)
+            skill_tokens.sync_modifiers(inv)
             save_investigator(game, player_id, inv)
     try:
         return _dispatch_action(
@@ -1427,10 +1431,17 @@ def perform_action(
     finally:
         if temp_skill:
             from apps.game.engine.state import get_investigator, save_investigator
+
             inv = get_investigator(game, player_id)
             if inv is not None:
-                inv.skill_modifiers[temp_skill] = (
-                    int(inv.skill_modifiers.get(temp_skill, 0)) - temp_mod)
+                left = (
+                    int(inv.temp_skill_modifiers.get(temp_skill, 0))
+                    - temp_mod)
+                if left:
+                    inv.temp_skill_modifiers[temp_skill] = left
+                else:
+                    inv.temp_skill_modifiers.pop(temp_skill, None)
+                skill_tokens.sync_modifiers(inv)
                 save_investigator(game, player_id, inv)
 
 

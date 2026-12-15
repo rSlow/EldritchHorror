@@ -852,6 +852,7 @@ class CorePassivesPart3Tests(ActionsTestBase):
 
     def test_lola_action_reallocates_improvements(self):
         self._sheet(0, 7)
+        self.inv(0)["skill_tokens"] = {"Знания": 2}
         self.inv(0)["skill_modifiers"].update({"Знания": 2, "Воля": 0})
         self.game.save(update_fields=["state"])
         res = actions.do_special(
@@ -865,6 +866,7 @@ class CorePassivesPart3Tests(ActionsTestBase):
 
     def test_lola_action_cannot_exceed_cap(self):
         self._sheet(0, 7)
+        self.inv(0)["skill_tokens"] = {"Знания": 2, "Воля": 1}
         self.inv(0)["skill_modifiers"].update({"Знания": 2, "Воля": 1})
         self.game.save(update_fields=["state"])
         res = actions.do_special(
@@ -877,6 +879,7 @@ class CorePassivesPart3Tests(ActionsTestBase):
 
     def test_lola_action_invalid_choices_skipped(self):
         self._sheet(0, 7)
+        self.inv(0)["skill_tokens"] = {"Знания": 1}
         self.inv(0)["skill_modifiers"]["Знания"] = 1
         self.game.save(update_fields=["state"])
         bad_choices = [
@@ -935,28 +938,30 @@ class CorePassivesPart3Tests(ActionsTestBase):
                         "skill": "Воля", "amount": 1}]},
             {"player_id": self.players[0].id})
         inv = self.inv(0)
-        self.assertEqual(inv["improvement_tokens"]["Воля"], [1])
+        self.assertEqual(inv["skill_tokens"]["Воля"], 1)
         effects.apply_effect(
             self.game,
             {"steps": [{"op": "improve_skill", "target": "self",
                         "skill": "Воля", "amount": 1}]},
             {"player_id": self.players[0].id})
         inv = self.inv(0)
-        self.assertEqual(inv["improvement_tokens"]["Воля"], [1, 1])
+        # Один двусторонний жетон: «+1» → «+2»
+        self.assertEqual(inv["skill_tokens"]["Воля"], 2)
         self.assertEqual(inv["skill_modifiers"]["Воля"], 2)
+        # Ухудшение переворачивает жетон обратно (+2 → +1)
         effects.apply_effect(
             self.game,
             {"steps": [{"op": "modify_skill", "target": "self",
                         "skill": "Воля", "amount": -1}]},
             {"player_id": self.players[0].id})
         inv = self.inv(0)
-        self.assertEqual(inv["improvement_tokens"]["Воля"], [1])
+        self.assertEqual(inv["skill_tokens"]["Воля"], 1)
         self.assertEqual(inv["skill_modifiers"]["Воля"], 1)
 
     def test_lola_spends_whole_plus_two_token(self):
         self._sheet(0, 7)
+        self.inv(0)["skill_tokens"] = {"Знания": 2}
         self.inv(0)["skill_modifiers"].update({"Знания": 2, "Воля": 0})
-        self.inv(0)["improvement_tokens"] = {"Знания": [2]}
         self.game.save(update_fields=["state"])
         # «+2»-жетон нельзя разменять на один пункт
         res = actions.do_special(
@@ -964,14 +969,14 @@ class CorePassivesPart3Tests(ActionsTestBase):
             choice=Choice(spend={"Знания": 1}, improve={"Воля": 1}))
         self.assertTrue(res.log[0].skipped)
         self._reset_special()
-        # Целиком — даёт два улучшения (два жетона «+1» на Воле)
+        # Целиком — даёт два улучшения (жетон «+2» на Воле)
         res = actions.do_special(
             self.game, self.players[0].id,
             choice=Choice(spend={"Знания": 2}, improve={"Воля": 2}))
         self.assertFalse(res.log[0].skipped)
         inv = self.inv(0)
-        self.assertEqual(inv["improvement_tokens"].get("Знания", []), [])
-        self.assertEqual(inv["improvement_tokens"]["Воля"], [1, 1])
+        self.assertNotIn("Знания", inv.get("skill_tokens", {}))
+        self.assertEqual(inv["skill_tokens"]["Воля"], 2)
         self.assertEqual(inv["skill_modifiers"]["Знания"], 0)
         self.assertEqual(inv["skill_modifiers"]["Воля"], 2)
 

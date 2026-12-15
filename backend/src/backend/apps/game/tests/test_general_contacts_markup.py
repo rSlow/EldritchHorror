@@ -319,3 +319,29 @@ class GeneralContactsMarkupTests(EffectsTestBase):
         conds = self.inv(1)["inventory"]["conditions"]
         self.assertEqual([c["code"] for c in conds], ["amnesia"])
         self.assertTrue(self.inv(1)["delayed"])
+
+    # --- 1218: сброс жетона улучшения (lose_improvement) ---
+
+    def test_1218_sea_fail_loses_improvement(self):
+        self.inv(1)["skill_tokens"] = {"Воля": 2}
+        self.inv(1)["skill_modifiers"]["Воля"] = 2
+        self.game.save(update_fields=["state"])
+        self._run(1218, "Море", rng_value=1)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "skill")
+        self.assertEqual(pending.skill_action, "lose")
+        self.assertEqual(pending.options, ["Воля"])
+        reactions.resolve(
+            self.game, 1, pending.id, apply=True,
+            choice={"skill": "Воля"})
+        # Смягчённо: «+2» → «+1»
+        self.assertEqual(self.inv(1)["skill_tokens"]["Воля"], 1)
+        self.assertEqual(self.inv(1)["skill_modifiers"]["Воля"], 1)
+
+    def test_1218_city_success_clue_and_diary(self):
+        card = self._deck_card(
+            "Уникальный актив", "Старый дневник", "Задача")
+        self._run(1218, "Город", rng_value=6)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 3)
+        uniques = self.inv(1)["inventory"]["uniques"]
+        self.assertEqual(uniques[0]["card_id"], card.id)

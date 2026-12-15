@@ -505,12 +505,21 @@ class InvestigatorState(BaseModel):
     sanity: int = 0
     max_sanity: int = 0
     skills: dict[str, int] = Field(default_factory=dict)
+    # Жетоны навыков (улучшения/ухудшения): навык → знаковое значение
+    # двустороннего жетона `+1/+2/−1/−2` (нет ключа — жетона нет). Один
+    # жетон на навык; улучшение и ухудшение нейтрализуют друг друга
+    # (см. `engine/skill_tokens.py`).
+    skill_tokens: dict[str, int] = Field(default_factory=dict)
+    # Временные модификаторы навыков (выданное действие: `grant_action`) —
+    # НЕ жетоны, живут на время действия; в `skill_tokens` не попадают.
+    temp_skill_modifiers: dict[str, int] = Field(default_factory=dict)
+    # Зеркало нетто (жетон + временный модификатор) для API/совместимости:
+    # пересчитывается `skill_tokens.sync_modifiers`, читается
+    # `state.effective_skill`. Источник правды — `skill_tokens`.
     skill_modifiers: dict[str, int] = Field(default_factory=dict)
-    # Жетоны улучшений навыков: навык -> список значений жетонов (1 или 2).
-    # `skill_modifiers` остаётся суммарным модификатором (сеть с ухудшениями
-    # и временными модификаторами); для «+2»-жетона важен сам факт жетона:
-    # Лола тратит жетоны целиком (см. effects.reallocate_improvements).
-    improvement_tokens: dict[str, list[int]] = Field(default_factory=dict)
+    # Миграция старых партий (легаси `improvement_tokens`/`skill_modifiers`)
+    # в `skill_tokens` уже выполнена (один раз).
+    skill_tokens_migrated: bool = False
     inventory: Inventory = Field(default_factory=Inventory)
     defeated: bool = False
     delayed: bool = False
@@ -1000,8 +1009,9 @@ class PendingChoice(BaseModel):
       `player_id`; разрешается через `/fight`, а не `resolve`;
     - `kind="location"` — выбор локации игроком: `options` (допустимые
       id), `steps` (что применить с `$choice.location`), `prompt`.
-    - `kind="skill"` — выбор навыка (улучшение): `options` (имена
-      навыков), `amount` (на сколько улучшить), `prompt`;
+    - `kind="skill"` — выбор навыка (улучшение или сброс жетона
+      улучшения): `options` (имена навыков), `amount` (на сколько
+      улучшить), `skill_action` (`"improve"`/`"lose"`), `prompt`;
     - `kind="player"` — выбор сыщика (например, кому передать действие):
       `options` (player_id строками), `steps` (что применить с
       `$choice.player_id`), `prompt`.
@@ -1058,6 +1068,9 @@ class PendingChoice(BaseModel):
     side: int = 0
     event: str | None = None
     amount: int = 0
+    # kind="skill": что сделать с выбранным навыком — "improve" (улучшить)
+    # или "lose" (сбросить жетон улучшения, `op=lose_improvement`).
+    skill_action: Literal["improve", "lose"] = "improve"
     target_player_id: int | None = None
     monster_token_id: int | None = None
     # kind="optional": шаги — сырой DSL-payload (валидируется движком

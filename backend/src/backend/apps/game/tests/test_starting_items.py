@@ -80,6 +80,7 @@ class StartOpsTests(StartTestBase):
         self._apply(eff)  # выше +2 нельзя
         self.assertEqual(self.inv()["skill_modifiers"]["Воля"], 2)
         # Ухудшение нейтрализуется улучшением
+        self.inv()["skill_tokens"]["Сила"] = -1
         self.inv()["skill_modifiers"]["Сила"] = -1
         self.game.save(update_fields=["state"])
         self._apply([{"op": "improve_skill", "target": "self",

@@ -1063,6 +1063,96 @@
     ],
     "trigger": "on_encounter"
   },
+  "1218": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "lose_improvement",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Общение",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "op": "gain_item",
+                    "subtype": "Задача",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 1,
+                    "target": "self"
+                  },
+                  {
+                    "code": "hunted",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": []
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "op": "gain_condition",
+                "subtype": "Погоня",
+                "target": "self"
+              }
+            ],
+            "modifier": -1,
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "clues": 1,
+                "op": "gain",
+                "target": "self"
+              },
+              {
+                "item_type": "unique",
+                "name": "Старый дневник",
+                "op": "gain_item",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
   "1220": {
     "steps": [
       {

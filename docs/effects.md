@@ -300,7 +300,7 @@
 | `reaction` | Реакция `on_event` (защита от потери)     | применить/отказаться |
 | `optional` | Необязательный шаг `op=optional` («можете …») | согласиться/отказаться |
 | `location` | Выбор локации `op=choose_location`        | `location` (id из `options`) |
-| `skill`    | Выбор навыка (`improve_skill` без `skill`) | `choice={"skill": "..."}` |
+| `skill`    | Выбор навыка (`improve_skill` без `skill`; `lose_improvement` без `skill` — `skill_action="lose"`) | `choice={"skill": "..."}` |
 | `player`   | Выбор сыщика (`op=choose_player`)         | `choice={"player_id": ...}` |
 | `monster`  | Выбор монстра (`op=choose_monster`)       | `choice={"monster_token_id": N}` |
 | `combat`   | Немедленный бой из эффекта                | через `POST /fight` |
@@ -616,8 +616,9 @@ class EffectContext(BaseModel):
 | `gain`            | `target`, `clues?`, `focus?`, `resources?`  | Получить улики/собранность/ресурсы  |
 | `spend`           | `target`, `clues?`, `focus?`, `resources?`  | Потратить (ошибка, если не хватает) |
 | `gain_ticket`     | `target`, `transport`, `count?`             | Получить билет (train/ship/airship/caravan) |
-| `modify_skill`    | `target`, `skill`, `amount`, `duration?`    | Изменить навык (жетон/эффект)       |
-| `improve_skill`   | `target`, `skill?`, `amount?`               | Улучшить навык (потолок +2); без `skill` — выбор навыка (`pending kind="skill"`) |
+| `modify_skill`    | `target`, `skill`, `amount`                 | Изменить навык: `+N` — улучшения, `−N` — ухудшения (жетоны ±1/±2, см. ниже) |
+| `improve_skill`   | `target`, `skill?`, `amount?`               | Улучшить навык (жетон +1 за шаг, потолок +2); без `skill` — выбор навыка (`pending kind="skill"`) |
+| `lose_improvement` | `target`, `skill?`                         | Сбросить 1 жетон улучшения (1218): без `skill` — выбор навыка среди имеющих жетон улучшения (`pending kind="skill"`, `skill_action="lose"`); смягчённо: «+2» → «+1», «+1» → жетон сброшен |
 | `gain_item`       | `target`, `item_type`, `card_id?`/`card_external_id?`, `name?`, `subtype?`, `spell_kind?`, `max_cost?`, `from_reserve?`, `from_discard?` | Получить предмет: по карте (забирается из колоды/сброса/резерва), либо без id — из колоды/резерва по имени или фильтру; `from_reserve`/`from_discard` ОГРАНИЧИВАЮТ источники (только резерв и/или только сброс); `card_id`-ссылка `$choice.x` без выбора — fallback-поиск по фильтру. `from_reserve` с несколькими подходящими картами — `pending kind="item"` (выбор игрока) |
 | `discard_item`    | `target`, `item_type`, `card_id?`/`card_external_id?`, `subtype?` | Сбросить предмет (`card_id` может быть ссылкой `$choice.x`; без id — последний подходящий) — в сброс/колоду по правилам |
 | `gain_condition`  | `target`, `code?`, `subtype?`               | Получить состояние (из колоды по коду/категории или случайное) |
@@ -898,7 +899,7 @@ kind="elder"`); условия `ongoing_at_least`, `card_tokens_at_least`
 | `flip_self`       | `apply_back?`                               | Перевернуть карту (лицо/оборот); `apply_back` — сразу применить оборот (откат) |
 | `prevent_loss`    | `amount`                                    | Защита от потери (реакция): уменьшить остаток потери |
 | `bonus_dice`      | `amount?`, `skill?`, `scope?`, `once_per_round?` | Пассивка: доп. кубики на проверку (любой навык/указанный; `scope`: any/combat) — читает `investigator_check_bonus`; `once_per_round` — опция «можете» раз в раунд (Лола): срабатывает только если выбрана в pre-flight (`use_options` содержит `passive:<owner_id>:bonus_dice`) |
-| `reallocate_improvements` | `spend?`, `improve?` ({навык: сколько}; можно в `choice`) | Перераспределить жетоны улучшений (Лола): тратятся ЦЕЛЫЕ жетоны (`improvement_tokens`), «+2»-жетон нельзя разменять на один пункт; суммы совпадают, улучшить — не выше +2; ошибки — `skipped` |
+| `reallocate_improvements` | `spend?`, `improve?` ({навык: сколько}; можно в `choice`) | Перераспределить жетоны улучшений (Лола): тратится ровно величина жетона улучшения (`skill_tokens`), «+2»-жетон нельзя разменять на один пункт; суммы совпадают, улучшить — не выше +2; ошибки — `skipped` |
 | `clue_on_other_condition` | — | Пассивка Жаклин: когда ДРУГОЙ сыщик берёт состояние (кроме обычных, не «обычный» признак), ставится `pending optional` (`passive_op`, `reveal_card_id`); +1 улика и «раз в раунд» — только при согласии; лог `GainConditionLog.clue_offers` |
 | `clue_to_sanity`  | —                                           | Пассивка Нормана: раз в раунд 1 рассудок вместо недостающей 1 улики — только если выбрана pre-flight опция (`use_options` содержит `passive:<id>:clue_to_sanity`); читают `plan_clue_payment`/`pay_clues` |
 | `remove_debt_once` | —                                          | Пассивка Дженни: при взятии «Долга» (своего или чужого) ставится `pending optional` (`passive_op`); при согласии состояние сбрасывается и карта возвращается в колоду; лог `GainConditionLog.debt_offers` |
@@ -950,14 +951,23 @@ pre-flight опции (`engine/options.py`, `pending kind="confirm"`,
 `spend`, цене `optional` (выбранные `use_options` сохраняются в pending),
 `do_rest` (вход в Мир грёз).
 
-**Жетоны улучшений навыков.** `InvestigatorState.improvement_tokens` —
-`{навык: [значения жетонов 1/2]}`. `skill_modifiers` остаётся суммарным
-модификатором (сеть с ухудшениями и временными модификаторами);
-`improve_skill` добавляет жетоны «+1» (потолок +2), `modify_skill`
-отрицательным значением гасит жетоны (частично погашенный «+2» остаётся
-«+1»). Обратная совместимость: если ведомости жетонов нет, а
-`skill_modifiers > 0`, `ensure_improvement_tokens` считает его суммой
-жетонов «+1». `reallocate_improvements` тратит только целые жетоны.
+**Жетоны навыков (улучшения/ухудшения) — `engine/skill_tokens.py`.**
+Правила: у навыка один двусторонний жетон улучшения («+1» → «+2»,
+потолок +2) и один жетон ухудшения («−1» → «−2»; нельзя ниже значения 1
+и сильнее −2); жетоны улучшения и ухудшения одного навыка
+нейтрализуют друг друга («+2» = два «+1», «−2» = два «−1»).
+Хранилище: `InvestigatorState.skill_tokens` — `{навык: +1/+2/−1/−2}`
+(один знаковый жетон на навык, нет ключа — жетона нет);
+`temp_skill_modifiers` — временные модификаторы (выданное действие
+`grant_action`), НЕ жетоны; `skill_modifiers` — зеркало нетто
+(жетон + временный), его пересчитывает `skill_tokens.sync_modifiers`
+(читает `state.effective_skill`). Операции: `skill_tokens.improve`,
+`worsen`, `lose_improvement`, `improvement_skills`; `improve_skill`/
+`modify_skill`/`reallocate_improvements` работают через них. Старые
+партии мигрируют один раз (`skill_tokens_migrated`): из легаси
+`improvement_tokens` (списки) и/или `skill_modifiers` (нетто).
+`reallocate_improvements` (Лола): тратить с навыка можно ровно величину
+его жетона улучшения («+2» целиком, не разменивается).
 
 Лог применения шага — модель из `log_models` (union `EffectLogEntry` по
 `op`), а не произвольный dict. Вложенные ветки (`branch`, `back_log`,

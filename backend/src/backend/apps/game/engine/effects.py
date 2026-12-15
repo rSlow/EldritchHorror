@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from apps.game.engine import combat, effect_models, log_models, traits
 from apps.game.engine import dice as dice_mod
+from apps.game.engine import skill_tokens
 from apps.game.models import Card, Game
 from apps.game.engine.state import (
     effective_skill,
@@ -68,6 +69,7 @@ OPS = (
     "gain_ticket",
     "modify_skill",
     "improve_skill",
+    "lose_improvement",
     "gain_item",
     "discard_item",
     "gain_condition",
@@ -1036,36 +1038,25 @@ def _op_reallocate_improvements(
     if set(spend) & set(improve):
         return _skip("нельзя одновременно тратить и улучшать один навык")
 
-    # Подбираем ЦЕЛЫЕ жетоны к трате: «+2»-жетон нельзя разменять на
-    # один пункт — он тратится целиком (даёт 2 улучшения).
-    spend_plan: dict[str, list[int]] = {}
+    # Жетон навыка один и знаковый (±1/±2): «+2»-жетон нельзя разменять на
+    # один пункт — он тратится целиком (даёт 2 улучшения). Значит, тратить
+    # с навыка можно ровно величину его жетона улучшения.
     for skill, amount in spend.items():
-        tokens = ensure_improvement_tokens(inv, skill)
-        picked = _pick_whole_tokens(tokens, amount)
-        if picked is None:
+        token = skill_tokens.token_of(inv, skill)
+        if token <= 0 or token != amount:
             return _skip(
                 f"недостаточно жетонов улучшений или «+2» нельзя "
                 f"разменять: {skill}")
-        spend_plan[skill] = picked
 
-    nets = {
-        skill: int(inv.skill_modifiers.get(skill, 0))
-        for skill in set(spend) | set(improve)
-    }
-    for skill, amount in spend.items():
-        nets[skill] = nets.get(skill, 0) - amount
     for skill, amount in improve.items():
-        if nets.get(skill, 0) + amount > 2:
+        if skill_tokens.token_of(inv, skill) + amount > 2:
             return _skip(f"навык нельзя улучшить выше +2: {skill}")
 
-    for skill, picked in spend_plan.items():
-        tokens = ensure_improvement_tokens(inv, skill)
-        inv.improvement_tokens[skill] = _remove_whole_tokens(tokens, picked)
-        inv.skill_modifiers[skill] = (
-            int(inv.skill_modifiers.get(skill, 0)) - sum(picked))
+    for skill in spend:
+        inv.skill_tokens.pop(skill, None)
     for skill, amount in improve.items():
-        for _ in range(amount):
-            _apply_improve_skill(inv, skill, 1)
+        _apply_improve_skill(inv, skill, amount)
+    skill_tokens.sync_modifiers(inv)
     _save_inv(game, pid, inv)
     return log_models.ReallocateImprovementsLog(
         player_id=pid, spent=spend, improved=improve)
@@ -1229,88 +1220,15 @@ def _op_gain_ticket(game, step: effect_models.GainTicketStep, ctx: EffectContext
         player_id=pid, transport=step.transport, count=count)
 
 
-def ensure_improvement_tokens(
-    inv: InvestigatorState, skill: str
-) -> list[int]:
-    """Жетоны улучшений навыка (при отсутствии — из `skill_modifiers`).
-
-    Обратная совместимость: если в state положительный модификатор, но
-    ведомости жетонов ещё нет (старые партии/тесты) — считаем его суммой
-    жетонов «+1» (не больше +2). Отрицательный/нулевой — жетонов нет.
-    """
-    tokens = inv.improvement_tokens.setdefault(skill, [])
-    if not tokens:
-        current = int(inv.skill_modifiers.get(skill, 0))
-        if current > 0:
-            tokens.extend([1] * min(2, current))
-    return tokens
-
-
-def _pick_whole_tokens(tokens: list[int], amount: int) -> list[int] | None:
-    """Подбирает ЦЕЛЫЕ жетоны на сумму `amount` (None — нельзя).
-
-    «+2»-жетон нельзя разменять на два «+1»: он тратится целиком.
-    """
-    amount = int(amount)
-    if amount == 0:
-        return []
-    if amount < 0 or amount > sum(tokens):
-        return None
-    for mask in range(1 << len(tokens)):
-        picked = [tokens[i] for i in range(len(tokens)) if mask & (1 << i)]
-        if sum(picked) == amount:
-            return picked
-    return None
-
-
-def _remove_whole_tokens(tokens: list[int], picked: list[int]) -> list[int]:
-    """Убирает выбранные жетоны (по значениям) из списка."""
-    rest = list(tokens)
-    for value in picked:
-        rest.remove(value)
-    return rest
-
-
-def _remove_improvement_points(
-    inv: InvestigatorState, skill: str, points: int
-) -> None:
-    """Гасит `points` пунктов улучшения (ухудшением/эффектом).
-
-    «+2»-жетон при частичном гашении превращается в «+1» (остаток).
-    """
-    remaining = int(points)
-    if remaining <= 0:
-        return
-    tokens = ensure_improvement_tokens(inv, skill)
-    kept: list[int] = []
-    for token in tokens:
-        if remaining <= 0:
-            kept.append(token)
-        elif token <= remaining:
-            remaining -= token
-        else:
-            kept.append(token - remaining)
-            remaining = 0
-    inv.improvement_tokens[skill] = kept
-
-
 def _apply_improve_skill(inv: InvestigatorState, skill: str, amount: int = 1) -> int:
-    """Улучшает навык с потолком +2 и ведёт ведомость жетонов.
+    """Улучшает навык: жетон навыка +1 за шаг (потолок +2).
 
-    Каждое улучшение добавляет жетон «+1»; отрицательный модификатор
-    (ухудшение) сначала нейтрализуется. Возвращает новое значение
-    `skill_modifiers[skill]`. Выше +2 улучшение не поднимает (правило
-    «Улучшение навыков»).
+    Жетон один и знаковый (`skill_tokens.improve`): «+1» → «+2», ухудшение
+    сначала нейтрализуется. Возвращает нетто-модификатор зеркала
+    `skill_modifiers[skill]`.
     """
-    ensure_improvement_tokens(inv, skill)
-    current = int(inv.skill_modifiers.get(skill, 0))
-    new_value = min(2, current + int(amount))
-    inv.skill_modifiers[skill] = new_value
-    positive_delta = max(0, new_value) - max(0, current)
-    if positive_delta > 0:
-        tokens = inv.improvement_tokens.setdefault(skill, [])
-        tokens.extend([1] * positive_delta)
-    return new_value
+    skill_tokens.improve(inv, skill, amount)
+    return int(inv.skill_modifiers.get(skill, 0) or 0)
 
 
 def _op_improve_skill(game, step: effect_models.ImproveSkillStep, ctx: EffectContext):
@@ -1337,25 +1255,53 @@ def _op_improve_skill(game, step: effect_models.ImproveSkillStep, ctx: EffectCon
 
 
 def _op_modify_skill(game, step: effect_models.ModifySkillStep, ctx: EffectContext):
+    """Изменение навыка: `+N` — улучшения, `−N` — ухудшения (жетоны ±1/±2).
+
+    Улучшение: жетон +1 за шаг, потолок +2. Ухудшение: жетон −1 за шаг;
+    нельзя ухудшить ниже значения 1 и сильнее −2. Жетоны улучшения и
+    ухудшения одного навыка нейтрализуют друг друга (`skill_tokens`).
+    """
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     skill = step.skill
-    amount = _amount(step.amount, ctx)
-    ensure_improvement_tokens(inv, skill)
-    old = int(inv.skill_modifiers.get(skill, 0))
-    new = old + amount
-    inv.skill_modifiers[skill] = new
-    if new > old:
-        delta = max(0, new) - max(0, old)
-        if delta > 0:
-            inv.improvement_tokens.setdefault(skill, []).extend([1] * delta)
-    elif new < old:
-        loss = max(0, old) - max(0, new)
-        if loss > 0:
-            _remove_improvement_points(inv, skill, loss)
+    amount = int(_amount(step.amount, ctx) or 0)
+    if amount > 0:
+        skill_tokens.improve(inv, skill, amount)
+    elif amount < 0:
+        skill_tokens.worsen(inv, skill, -amount)
     _save_inv(game, pid, inv)
     return log_models.ModifySkillLog(
         player_id=pid, skill=skill, amount=amount)
+
+
+def _op_lose_improvement(
+    game, step: effect_models.LoseImprovementStep, ctx: EffectContext
+):
+    """Сбросить 1 жетон улучшения навыка (op=lose_improvement; 1218).
+
+    Без `skill` — игрок выбирает навык среди тех, у кого есть жетон
+    улучшения (`pending kind="skill"`, `skill_action="lose"`).
+    Смягчённо: «+2» → «+1», «+1» → жетон сбрасывается.
+    """
+    from apps.game.engine import reactions
+
+    pid = _target_player_id(step, ctx)
+    inv = _inv(game, pid)
+    if step.skill is None:
+        options = skill_tokens.improvement_skills(inv)
+        if not options:
+            return log_models.LoseImprovementLog(player_id=pid)
+        pending = reactions.build_skill_pending(
+            game, player_id=pid, options=options, amount=1,
+            prompt="Выберите навык, жетон улучшения которого сбросить",
+            action="lose",
+        )
+        return log_models.LoseImprovementLog(
+            player_id=pid, pending=True, pending_id=pending.id)
+    changed = skill_tokens.lose_improvement(inv, step.skill)
+    _save_inv(game, pid, inv)
+    return log_models.LoseImprovementLog(
+        player_id=pid, skill=step.skill, updated=changed)
 
 
 def _resolve_item_card(step, ctx: EffectContext) -> tuple[int | None, Any]:
@@ -4664,6 +4610,7 @@ _HANDLERS = {
     "gain_ticket": _op_gain_ticket,
     "modify_skill": _op_modify_skill,
     "improve_skill": _op_improve_skill,
+    "lose_improvement": _op_lose_improvement,
     "gain_item": _op_gain_item,
     "discard_item": _op_discard_item,
     "gain_condition": _op_gain_condition,

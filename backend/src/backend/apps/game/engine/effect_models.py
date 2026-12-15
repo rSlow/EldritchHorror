@@ -507,11 +507,30 @@ class GainTicketStep(TargetedStep):
 
 
 class ModifySkillStep(TargetedStep):
-    """Изменить навык (op=modify_skill); `amount` может быть ссылкой."""
+    """Изменить навык (op=modify_skill); `amount` может быть ссылкой.
+
+    `+N` — улучшения (жетон навыка шаг за шагом, потолок +2); `−N` —
+    ухудшения (жетон −1 за шаг; нельзя ниже значения 1 и сильнее −2).
+    Жетоны улучшения/ухудшения нейтрализуются (см. `engine/skill_tokens.py`).
+    """
 
     op: Literal["modify_skill"] = "modify_skill"
     skill: Skill
     amount: int | Ref
+
+
+class LoseImprovementStep(TargetedStep):
+    """Сбросить жетон улучшения навыка (op=lose_improvement).
+
+    «Сбросьте 1 жетон улучшения» (1218): без `skill` — игрок выбирает
+    навык среди тех, у кого есть жетон улучшения
+    (`pending kind="skill"`, `skill_action="lose"`, ответ
+    `choice={"skill": "..."}`). Смягчённо: «+2» → «+1» (переворот), «+1» →
+    жетон сбрасывается. Если жетона улучшения нет — шаг ничего не делает.
+    """
+
+    op: Literal["lose_improvement"] = "lose_improvement"
+    skill: Skill | None = None
 
 
 class ImproveSkillStep(TargetedStep):
@@ -1848,6 +1867,7 @@ STEP_MODELS = (
     GainTicketStep,
     ModifySkillStep,
     ImproveSkillStep,
+    LoseImprovementStep,
     GainItemStep,
     DiscardItemStep,
     GainConditionStep,
