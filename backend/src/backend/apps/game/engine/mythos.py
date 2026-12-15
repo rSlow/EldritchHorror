@@ -220,9 +220,16 @@ def modify_doom(game: Game, amount: int) -> DoomResult:
     state.doom = new_doom
     just_awakened = False
     if new_doom <= 0 and not awakened:
-        state.ancient_awakened = True
-        awakened = True
-        just_awakened = True
+        from apps.game.engine import ancients
+
+        if ancients.defeat_on_zero_doom(ancients.ancient_sheet(game)):
+            # Сизигия: безысходность на нуле — сразу поражение (лист не
+            # переворачивается; пробуждение у неё по тайнам/жетонам).
+            state.outcome = "defeat"
+        else:
+            state.ancient_awakened = True
+            awakened = True
+            just_awakened = True
     _save_state(game, state)
     if just_awakened:
         # Древний пробудился: открывается последняя тайна (is_final).
@@ -230,7 +237,26 @@ def modify_doom(game: Game, amount: int) -> DoomResult:
 
         mysteries.on_awakening(game)
 
-    return DoomResult(doom=new_doom, awakened=awakened, delta=amount)
+    # Триггеры листа Древнего: ход безысходности и пробуждение.
+    current = _state(game)
+    effect_hooks.apply_ancient_trigger(
+        game, EffectTrigger.ON_DOOM,
+        ctx=EffectContext(
+            doom=current.doom,
+            doom_delta=amount,
+            doom_elder_tokens=int(
+                current.elder_tokens.doom.get(current.doom, 0)),
+            awakened=awakened,
+        ),
+    )
+    if just_awakened:
+        effect_hooks.apply_ancient_trigger(
+            game, EffectTrigger.ON_AWAKENING,
+            ctx=EffectContext(doom=current.doom, awakened=True),
+        )
+
+    return DoomResult(
+        doom=_state(game).doom, awakened=awakened, delta=amount)
 
 
 # ---------------------------------------------------------------------------
@@ -263,14 +289,24 @@ def advance_omen(game: Game, steps: int = 1) -> OmenResult:
 
     symbol = OMEN_SYMBOLS[idx]
     matching = [g for g in state.gates if g.symbol == symbol]
-    doom_result = DoomResult(doom=state.doom)
     if matching:
-        doom_result = modify_doom(game, len(matching))
+        modify_doom(game, len(matching))
 
+    # Триггер листа Древнего: «Когда жетон знамений передвигается на …»
+    current = _state(game)
+    effect_hooks.apply_ancient_trigger(
+        game, EffectTrigger.ON_OMEN,
+        ctx=EffectContext(
+            omen_index=idx,
+            omen_symbol=symbol,
+            omen_elder_tokens=int(current.elder_tokens.omen.get(idx, 0)),
+            doom=current.doom,
+        ),
+    )
     return OmenResult(
         omen=idx,
         symbol=symbol,
-        doom=doom_result.doom,
+        doom=_state(game).doom,
         gates=len(matching),
     )
 
@@ -402,7 +438,7 @@ def _make_monster(
     from apps.game.engine.state import monster_checks, parse_toughness
     toughness = parse_toughness(meta.get("Стойкость", "1"), game)
     horror, damage = monster_checks(card)
-    return Monster(
+    monster = Monster(
         token_id=token_id,
         card_id=card.id,
         name=card.name,
@@ -411,6 +447,10 @@ def _make_monster(
         horror=horror,
         damage=damage,
     )
+    # Культист использует статы из панели «Культисты» листа Древнего.
+    from apps.game.engine import ancients
+
+    return ancients.apply_cultist_panel(monster, game)
 
 
 # ---------------------------------------------------------------------------

@@ -471,6 +471,8 @@ def start_game(host, game: Game) -> Game:
     # сборки колод/резерва, чтобы `gain_item` честно забирал карты из колод.
     from apps.game.engine import effect_hooks
     effect_hooks.apply_start_effects(game)
+    # Сетап листа Древнего (`on_start`): жетоны Древних, заклинание и т.п.
+    effect_hooks.apply_ancient_start(game)
     game.save(update_fields=["state"])
     log(game, "Игра началась")
     broadcast_game_update(game, {"action": "game_started"})

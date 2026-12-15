@@ -38,5 +38,9 @@ class EffectTrigger(str, Enum):
     ON_SANITY_LOST = "on_sanity_lost"
     ON_EVENT = "on_event"
     ON_START = "on_start"
+    # Лист Древнего: сдвиг знамения / ход безысходности / пробуждение
+    ON_OMEN = "on_omen"
+    ON_DOOM = "on_doom"
+    ON_AWAKENING = "on_awakening"
     PASSIVE = "passive"
     MANUAL = "manual"

@@ -188,6 +188,43 @@ def apply_start_effects(game, *, rng: Any = None) -> list:
     return results
 
 
+def apply_ancient_trigger(
+    game, trigger: EffectTrigger | str, *, ctx: Any = None
+) -> CardEffectRun | None:
+    """Применяет эффект листа Древнего для триггера (`side=0`).
+
+    Триггеры листа: `on_start` (сетап партии), `on_omen` (сдвиг жетона
+    знамений), `on_doom` (ход безысходности), `on_awakening`
+    (пробуждение), `on_reckoning` (Расплата — через `apply_reckoning`).
+    Возвращает `CardEffectRun` или None, если Древнего/эффекта нет.
+    """
+    ancient = getattr(game, "ancient", None)
+    if ancient is None or not ancient.effect:
+        return None
+    if ctx is None:
+        ctx = effects.EffectContext()
+    return apply_card_effect(
+        game, ancient, player_id=0, trigger=trigger, side=0, ctx=ctx)
+
+
+def apply_ancient_start(game, *, rng: Any = None) -> CardEffectRun | None:
+    """Сетап листа Древнего (`on_start`): жетоны Древних, заклинание и т.п.
+
+    Вызывается при старте партии (после `apply_start_effects` сыщиков).
+    В контексте `player_id` — ведущий сыщик: «Ведущий сыщик берёт …» в
+    тексте сетапа размечается `target: "self"`.
+    """
+    from apps.game.engine.state import load_game_state
+
+    state = load_game_state(game)
+    lead_id = getattr(game, "lead_investigator_id", None)
+    if lead_id is None and state.investigators:
+        lead_id = min(state.investigators)
+    ctx = effects.EffectContext(
+        player_id=int(lead_id) if lead_id is not None else None, rng=rng)
+    return apply_ancient_trigger(game, EffectTrigger.ON_START, ctx=ctx)
+
+
 def apply_investigator_passive(
     game,
     player_id: int,

@@ -98,6 +98,9 @@ OPS = (
     "modify_doom",
     "advance_mystery",
     "end_game",
+    "place_elder_token",
+    "discard_elder_token",
+    "modify_sheet_tokens",
     "place_clue",
     "discard_clue",
     "take_clue",
@@ -172,6 +175,14 @@ class EffectContext(BaseModel):
     resume: dict[str, Any] | None = None
     die: int | None = None
     mythos_kind: str | None = None
+    # Триггеры листа Древнего (on_omen / on_doom / on_awakening)
+    omen_index: int | None = None
+    omen_symbol: str | None = None
+    omen_elder_tokens: int = 0
+    doom: int | None = None
+    doom_delta: int = 0
+    doom_elder_tokens: int = 0
+    awakened: bool = False
     # Ключ разметки "$self.x" (не путать с первым аргументом методов).
     self: dict[str, Any] | None = None
 
@@ -1879,6 +1890,10 @@ def _op_spawn_monster(
             epic=base_epic,
             abilities=[],
         )
+        # Культист использует статы из панели «Культисты» листа Древнего.
+        from apps.game.engine import ancients
+
+        monster = ancients.apply_cultist_panel(monster, game)
         monsters.append(monster)
         spawned.append(next_id)
         next_id += 1
@@ -2431,6 +2446,11 @@ def _op_ambush(
             game, token_id, location, rng=ctx.rng)
         monster.ambush = True
 
+    # Культист использует статы из панели «Культисты» листа Древнего.
+    from apps.game.engine import ancients
+
+    monster = ancients.apply_cultist_panel(monster, game)
+
     # Перечитываем state: `_make_monster` мог сдвинуть колоду монстров
     # и сохранить её (нельзя затирать устаревшим снимком).
     state = _state(game)
@@ -2693,12 +2713,116 @@ def _op_trade_anywhere(game, step: effect_models.TradeAnywhereStep, ctx: EffectC
 
 
 def _op_modify_doom(game, step: effect_models.ModifyDoomStep, ctx: EffectContext):
+    """Сдвинуть безысходность (op=modify_doom).
+
+    `amount` может быть ссылкой (`$ctx.omen_elder_tokens` и т.п.) —
+    значение резолвится из контекста. Это НЕ `mythos.modify_doom`:
+    пробуждение/запрет снижения обрабатывает сам шаг (как раньше).
+    """
     state = _state(game)
-    amount = step.amount
+    raw = _resolve(step.amount, ctx)
+    try:
+        amount = int(raw)
+    except (TypeError, ValueError):
+        amount = 0
     state.doom = state.doom + amount
     _save_state(game, state)
     return log_models.ModifyDoomLog(
         amount=amount, doom=state.doom)
+
+
+def _elder_token_kwargs(step, ctx: EffectContext, state) -> dict[str, Any]:
+    """Общие параметры места жетона Древних из шага/условия (с `$ctx.*`)."""
+    place = step.place
+    division = step.division
+    if isinstance(division, str):
+        division = _resolve(division, ctx)
+    doom_value = step.doom_value
+    if isinstance(doom_value, str):
+        doom_value = _resolve(doom_value, ctx)
+    location = ""
+    if place == "location":
+        raw_loc = (
+            _resolve(step.location, ctx) if step.location else None
+        ) or ctx.location
+        location = resolve_location_id(state.world, raw_loc)
+    player_id = None
+    if place == "investigator":
+        raw_pid = (
+            _resolve(step.player_id, ctx)
+            if step.player_id is not None else None
+        )
+        if raw_pid is None:
+            raw_pid = ctx.player_id
+        if raw_pid is not None:
+            try:
+                player_id = int(raw_pid)
+            except (TypeError, ValueError):
+                player_id = None
+    return {
+        "place": place,
+        "division": _to_int(division),
+        "symbol": step.symbol,
+        "doom_value": _to_int(doom_value),
+        "location": location,
+        "player_id": player_id,
+    }
+
+
+def _to_int(value) -> int | None:
+    """Значение → int или None (для опциональных параметров)."""
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _op_place_elder_token(
+    game, step: effect_models.PlaceElderTokenStep, ctx: EffectContext
+):
+    """Положить жетон(ы) Древних (op=place_elder_token)."""
+    from apps.game.engine import ancients as ancients_mod
+
+    state = _state(game)
+    kwargs = _elder_token_kwargs(step, ctx, state)
+    count = _to_int(_resolve(step.count, ctx))
+    placed = ancients_mod.add_elder_tokens(
+        state, count=count if count is not None else 1, **kwargs)
+    _save_state(game, state)
+    return log_models.PlaceElderTokenLog(placed=placed, **kwargs)
+
+
+def _op_discard_elder_token(
+    game, step: effect_models.DiscardElderTokenStep, ctx: EffectContext
+):
+    """Сбросить жетон(ы) Древних (op=discard_elder_token)."""
+    from apps.game.engine import ancients as ancients_mod
+
+    state = _state(game)
+    kwargs = _elder_token_kwargs(step, ctx, state)
+    count = _to_int(_resolve(step.count, ctx))
+    removed = ancients_mod.remove_elder_tokens(
+        state, count=count if count is not None else 1,
+        all=bool(step.all), **kwargs)
+    _save_state(game, state)
+    return log_models.DiscardElderTokenLog(removed=removed, **kwargs)
+
+
+def _op_modify_sheet_tokens(
+    game, step: effect_models.ModifySheetTokensStep, ctx: EffectContext
+):
+    """Изменить жетоны на листе Древнего (op=modify_sheet_tokens)."""
+    from apps.game.engine import ancients as ancients_mod
+
+    state = _state(game)
+    amount = _to_int(_resolve(step.amount, ctx))
+    total = ancients_mod.modify_sheet_tokens(
+        state, kind=step.kind, amount=amount if amount is not None else 0)
+    _save_state(game, state)
+    return log_models.ModifySheetTokensLog(
+        kind=step.kind, amount=amount or 0, total=total)
 
 
 def _op_advance_mystery(
@@ -3181,6 +3305,9 @@ _HANDLERS = {
     "modify_doom": _op_modify_doom,
     "advance_mystery": _op_advance_mystery,
     "end_game": _op_end_game,
+    "place_elder_token": _op_place_elder_token,
+    "discard_elder_token": _op_discard_elder_token,
+    "modify_sheet_tokens": _op_modify_sheet_tokens,
     "place_clue": _op_place_clue,
     "discard_clue": _op_discard_clue,
     "take_clue": _op_take_clue,
@@ -3246,8 +3373,10 @@ def evaluate_condition(
         # Не требует сыщика: проверяем значение поля контекста.
         return bool(_resolve(f"$ctx.{condition.field}", ctx))
     if ctype == "ctx_equals":
-        # Не требует сыщика: сравнение поля контекста (напр. зона контакта).
-        return _resolve(f"$ctx.{condition.field}", ctx) == condition.value
+        # Не требует сыщика: сравнение поля контекста (напр. зона контакта
+        # или значение безысходности). Числа сравниваем и со строками.
+        value = _resolve(f"$ctx.{condition.field}", ctx)
+        return value == condition.value or str(value) == str(condition.value)
     if ctype == "ancient_awakened":
         # Не требует сыщика: пробуждение Древнего (doom дошёл до нуля).
         return bool(_state(game).ancient_awakened)
@@ -3262,6 +3391,45 @@ def evaluate_condition(
         current = ms.current if ms is not None else None
         progress = current.progress if current is not None else 0
         return progress >= condition.amount
+    if ctype == "elder_tokens_at_least":
+        # Не требует сыщика: жетоны Древних на треках/локациях/у сыщиков.
+        from apps.game.engine import ancients as ancients_mod
+
+        state = _state(game)
+        place = condition.place
+        division = condition.division
+        if isinstance(division, str):
+            division = _resolve(division, ctx)
+        doom_value = condition.doom_value
+        if isinstance(doom_value, str):
+            doom_value = _resolve(doom_value, ctx)
+        location = ""
+        if place == "location":
+            raw_loc = (
+                _resolve(condition.location, ctx)
+                if condition.location else None
+            ) or ctx.location
+            location = resolve_location_id(state.world, raw_loc)
+        player_id = None
+        if place == "investigator":
+            raw_pid = (
+                _resolve(condition.player_id, ctx)
+                if condition.player_id is not None else None
+            )
+            if raw_pid is None:
+                try:
+                    raw_pid = _target_player_id(condition, ctx)
+                except EffectError:
+                    raw_pid = None
+            player_id = _to_int(raw_pid)
+        count = ancients_mod.count_elder_tokens(
+            state, place=place, division=_to_int(division),
+            symbol=condition.symbol, doom_value=_to_int(doom_value),
+            location=location, player_id=player_id)
+        return count >= condition.amount
+    if ctype == "sheet_tokens_at_least":
+        # Не требует сыщика: жетоны на листе Древнего (рассудок и т.п.).
+        return _state(game).elder_tokens.sheet_sanity >= condition.amount
 
     pid = _target_player_id(condition, ctx)
     inv = _inv(game, pid)

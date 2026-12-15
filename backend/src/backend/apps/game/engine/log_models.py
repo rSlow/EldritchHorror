@@ -521,6 +521,41 @@ class ModifyDoomLog(LogEntryBase):
     doom: int
 
 
+class PlaceElderTokenLog(LogEntryBase):
+    """op=place_elder_token: жетоны Древних положены."""
+
+    op: Literal["place_elder_token"] = "place_elder_token"
+    place: str = ""
+    placed: int = 0
+    division: int | None = None
+    symbol: str | None = None
+    doom_value: int | None = None
+    location: str = ""
+    player_id: int | None = None
+
+
+class DiscardElderTokenLog(LogEntryBase):
+    """op=discard_elder_token: жетоны Древних сняты."""
+
+    op: Literal["discard_elder_token"] = "discard_elder_token"
+    place: str = ""
+    removed: int = 0
+    division: int | None = None
+    symbol: str | None = None
+    doom_value: int | None = None
+    location: str = ""
+    player_id: int | None = None
+
+
+class ModifySheetTokensLog(LogEntryBase):
+    """op=modify_sheet_tokens: жетоны на листе Древнего изменены."""
+
+    op: Literal["modify_sheet_tokens"] = "modify_sheet_tokens"
+    kind: str = "sanity"
+    amount: int = 0
+    total: int = 0
+
+
 class PlaceClueLog(LogEntryBase):
     """op=place_clue: выставление улик.
 
@@ -730,6 +765,9 @@ LOG_MODELS = (
     AcquireGiftLog,
     TradeAnywhereLog,
     ModifyDoomLog,
+    PlaceElderTokenLog,
+    DiscardElderTokenLog,
+    ModifySheetTokensLog,
     PlaceClueLog,
     DiscardClueLog,
     TakeClueLog,

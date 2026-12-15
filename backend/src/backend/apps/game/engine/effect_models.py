@@ -256,6 +256,34 @@ class AncientAwakenedCondition(ConditionBase):
     type: Literal["ancient_awakened"] = "ancient_awakened"
 
 
+class ElderTokensAtLeastCondition(ConditionBase):
+    """Жетонов Древних не меньше N (type=elder_tokens_at_least).
+
+    `place` — где считаем: "omen" (деление `division` или все деления с
+    символом `symbol`), "doom" (деление шкалы `doom_value`),
+    "location" (`location`, по умолчанию ctx.location), "investigator"
+    (`player_id` или `target` — «ваши жетоны Древних»). Без уточнения
+    места — сумма по всем местам вида.
+    """
+
+    type: Literal["elder_tokens_at_least"] = "elder_tokens_at_least"
+    place: Literal["omen", "doom", "location", "investigator"] = "omen"
+    amount: int
+    division: Ref | None = None
+    symbol: str | None = None
+    doom_value: Ref | None = None
+    location: str | None = None
+    player_id: Ref | None = None
+
+
+class SheetTokensAtLeastCondition(ConditionBase):
+    """Жетонов на листе Древнего не меньше N (type=sheet_tokens_at_least)."""
+
+    type: Literal["sheet_tokens_at_least"] = "sheet_tokens_at_least"
+    kind: Literal["sanity"] = "sanity"
+    amount: int
+
+
 # Условие — union по полю type (см. effects.evaluate_condition).
 CONDITION_MODELS = (
     AllCondition,
@@ -282,6 +310,8 @@ CONDITION_MODELS = (
     MysteryAtLeastCondition,
     MysteryProgressAtLeastCondition,
     AncientAwakenedCondition,
+    ElderTokensAtLeastCondition,
+    SheetTokensAtLeastCondition,
 )
 Condition = Annotated[
     Union[CONDITION_MODELS],
@@ -788,10 +818,66 @@ class StartCombatStep(StepBase):
 
 
 class ModifyDoomStep(StepBase):
-    """Сдвинуть безысходность (op=modify_doom)."""
+    """Сдвинуть безысходность (op=modify_doom).
+
+    `amount` может быть ссылкой (`$ctx.omen_elder_tokens` и т.п.) —
+    динамические количества размечаются через контекст триггеров
+    листа Древнего (`on_omen`/`on_doom`).
+    """
 
     op: Literal["modify_doom"] = "modify_doom"
-    amount: int = 0
+    amount: Ref = 0
+
+
+class PlaceElderTokenStep(StepBase):
+    """Положить жетон(ы) Древних (op=place_elder_token).
+
+    `place`: "omen" — деления круга знамений (`division` — индекс или
+    `symbol` — «зелёный»/«синий»/«красный»: жетоны кладутся на КАЖДОЕ
+    деление с этим символом); "doom" — деление шкалы безысходности
+    (`doom_value`); "location" — локация поля (`location`, по умолчанию
+    ctx.location); "investigator" — сыщик (`player_id`, по умолчанию
+    ctx.player_id — «ваши жетоны Древних»). `count` — сколько жетонов.
+    """
+
+    op: Literal["place_elder_token"] = "place_elder_token"
+    place: Literal["omen", "doom", "location", "investigator"] = "omen"
+    count: Ref = 1
+    division: Ref | None = None
+    symbol: str | None = None
+    doom_value: Ref | None = None
+    location: str | None = None
+    player_id: Ref | None = None
+
+
+class DiscardElderTokenStep(StepBase):
+    """Сбросить жетон(ы) Древних (op=discard_elder_token).
+
+    Параметры те же, что у `place_elder_token`; `count` — сколько снять
+    с каждого подходящего места; `all: true` — снять все.
+    """
+
+    op: Literal["discard_elder_token"] = "discard_elder_token"
+    place: Literal["omen", "doom", "location", "investigator"] = "omen"
+    count: Ref = 1
+    all: bool = False
+    division: Ref | None = None
+    symbol: str | None = None
+    doom_value: Ref | None = None
+    location: str | None = None
+    player_id: Ref | None = None
+
+
+class ModifySheetTokensStep(StepBase):
+    """Изменить жетоны на листе Древнего (op=modify_sheet_tokens).
+
+    `kind`: "sanity" — жетоны рассудка (Незапамятный); `amount` — на
+    сколько изменить (отрицательное — снять; не ниже 0).
+    """
+
+    op: Literal["modify_sheet_tokens"] = "modify_sheet_tokens"
+    kind: Literal["sanity"] = "sanity"
+    amount: Ref = 1
 
 
 class PlaceClueStep(StepBase):
@@ -1181,6 +1267,9 @@ STEP_MODELS = (
     AcquireGiftStep,
     TradeAnywhereStep,
     ModifyDoomStep,
+    PlaceElderTokenStep,
+    DiscardElderTokenStep,
+    ModifySheetTokensStep,
     PlaceClueStep,
     DiscardClueStep,
     TakeClueStep,

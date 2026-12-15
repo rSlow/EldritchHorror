@@ -146,12 +146,15 @@
 | `on_encounter`   | В фазе контактов                                    |
 | `on_spawn`       | Монстр выложен на поле («Когда этот монстр выкладывается…»); НЕ при засаде |
 | `on_defeat`      | Монстр побеждён в боевом контакте («Победив этого монстра…»); `player_id` — победитель |
-| `on_start`       | Старт партии: лист сыщика стороны 0 (`steps` — стартовые предметы/эффекты) |
+| `on_start`       | Старт партии: лист сыщика и лист Древнего (сетап), стороны 0 |
 | `on_horror_fail` / `on_horror_success` | Исход проверки ужаса (способность монстра, ДО потери рассудка) |
 | `on_damage_fail` / `on_damage_success` | Исход проверки ущерба (до потери здоровья/ран) |
 | `on_health_lost` / `on_sanity_lost` | После применения потери здоровья/рассудка в бою |
 | `on_mythos`      | В фазе Мифа (текст карты мифа): `player_id` контекста — ведущий сыщик («Ведущий сыщик …» — `target: "self"`), «Каждый сыщик …» — через `for_each_investigator` |
 | `on_reckoning`   | Расплата (шаг фазы Мифа): монстры, Древний, слухи/процессы, инвентарь (активы, заклинания/ауры, артефакты, состояния) |
+| `on_omen`        | Лист Древнего: жетон знамений передвинулся (`$ctx.omen_index`, `$ctx.omen_symbol`, `$ctx.omen_elder_tokens`, `$ctx.doom`) |
+| `on_doom`        | Лист Древнего: безысходность изменилась (`$ctx.doom`, `$ctx.doom_delta`, `$ctx.doom_elder_tokens`, `$ctx.awakened`) |
+| `on_awakening`   | Лист Древнего: пробуждение (doom дошёл до 0); `$ctx.awakened` |
 | `passive`        | Пассивка листа сыщика (читается действиями: `do_acquire`, `do_trade` и т.п.) |
 | `manual`         | Только по явному запросу (действие «Особое»)        |
 | `on_event`       | Реакция на событие (см. «Реактивные триггеры»)      |
@@ -548,6 +551,13 @@ class EffectContext(BaseModel):
     resume: dict | None = None            # данные продолжения (optional)
     die: int | None = None                # результат roll_die
     mythos_kind: str | None = None        # тип карты Мифа
+    omen_index: int | None = None         # деление знамений после сдвига (on_omen)
+    omen_symbol: str | None = None        # символ деления (зелёный/синий/красный)
+    omen_elder_tokens: int = 0            # жетонов Древних на новом делении
+    doom: int | None = None               # значение безысходности (on_doom)
+    doom_delta: int = 0                   # на сколько изменилась (on_doom)
+    doom_elder_tokens: int = 0            # жетонов Древних на новом делении шкалы
+    awakened: bool = False                # Древний пробудился
     self: dict | None = None              # карта-источник ($self.x)
 ```
 
@@ -658,10 +668,28 @@ clue_rerolls, combat, use_options, rng)`. Он: суммирует бонусы 
 | `modify_doom`     | `amount`                                    | Сдвинуть безысходность              |
 | `advance_mystery` | `amount?`, `solve?`                         | Приоткрыть текущую тайну: прогресс +`amount`; разгадка при достижении `target` (из `mystery_target` карты) или `solve: true`; переход к следующей тайне; при `solved ≥ required` — победа (`state.outcome = "victory"`) |
 | `end_game`        | `result` (`victory`/`defeat`), `reason?`    | Завершить партию по правилу карты (`state.outcome`; сервис переводит игру в `finished` и пишет лог) |
+| `place_elder_token` | `place` (`omen`/`doom`/`location`/`investigator`), `count?`, `division?`/`symbol?` (круг знамений), `doom_value?`, `location?` (по умолчанию ctx.location), `player_id?` (по умолчанию ctx.player_id) | Положить жетон(ы) Древних: на деление круга знамений (`division` — индекс или `symbol` — на КАЖДОЕ деление с символом), на деление шкалы безысходности, в локацию, сыщику («ваши жетоны Древних») |
+| `discard_elder_token` | те же параметры + `count?`, `all?`         | Снять жетон(ы) Древних (по `count` с каждого подходящего места; `all: true` — все) |
+| `modify_sheet_tokens` | `kind` (`sanity`), `amount?`                | Изменить жетоны на листе Древнего (рассудок; отрицательное — снять, не ниже 0) |
 | `place_clue`      | `location?`, `count?`, `from_bank?`         | Выложить улику из банка жетонов: без `location` — в локацию с лица жетона; с `location` — в указанную (лицо игнорируется, но помнится в `token_location_id`); `from_bank: false` — не тянуть жетон (шаги после выбора ведущего); пустой банк/сброс → `pending kind="location"` ведущему |
 | `discard_clue`    | `location?`                                 | Сбросить улику с поля               |
 | `take_clue`       | `target`, `location?`                       | Взять улику с поля в локации (в инвентарь сыщика); нет улики — `taken=False` |
 | `move_clue`       | `from?`, `to`                               | Переместить улику с поля (в занятую локацию можно — по справочнику) |
+
+**Лист Древнего (`on_omen`, `on_doom`, `on_awakening`, `on_start`).**
+Эффект листа Древнего (`Card.effect` карты `game.ancient`) применяется по
+триггерам: `on_start` — сетап партии (после стартовых эффектов сыщиков,
+`player_id` — ведущий сыщик), `on_omen` — при сдвиге жетона знамений
+(`mythos.advance_omen`), `on_doom` — при изменении безысходности
+(`mythos.modify_doom`), `on_awakening` — при пробуждении, `on_reckoning`
+— Расплата. Жетоны Древних хранятся в `Game.state["elder_tokens"]`
+(`ElderTokensState`: `omen`, `doom`, `locations`, `investigators`,
+`sheet_sanity`); операции `place_elder_token`/`discard_elder_token`/
+`modify_sheet_tokens` и условия `elder_tokens_at_least`/
+`sheet_tokens_at_least` работают с ними. `modify_doom` в шаге понимает
+динамическое `amount` (`"$ctx.omen_elder_tokens"`). Пример (Азатот):
+`{"trigger": "on_omen", "steps": [{"op": "modify_doom", "amount":
+"$ctx.omen_elder_tokens"}]}`.
 
 **Тайны (`advance_mystery`, `end_game`).** Активная тайна лежит в
 `Game.state["mysteries"]` (`mysteries.MysteriesState`): `required` —
@@ -885,6 +913,11 @@ pre-flight опции (`engine/options.py`, `pending kind="confirm"`,
 {"type": "mystery_at_least", "amount": 1}          // разгадано ≥ N тайн
 {"type": "mystery_progress_at_least", "amount": 2} // прогресс активной тайны ≥ N
 {"type": "ancient_awakened"}                       // Древний пробудился
+{"type": "elder_tokens_at_least", "place": "omen", "symbol": "красный", "amount": 3}
+{"type": "elder_tokens_at_least", "place": "doom", "doom_value": "$ctx.doom", "amount": 1}
+{"type": "elder_tokens_at_least", "place": "location", "amount": 1}
+{"type": "elder_tokens_at_least", "place": "investigator", "amount": 2}  // target/player_id
+{"type": "sheet_tokens_at_least", "kind": "sanity", "amount": 1}         // жетоны на листе
 {"type": "ctx_set", "field": "victim"}  // в контексте есть непустое поле
 {"type": "ctx_equals", "field": "zone", "value": "Море"}  // поле == значение
 {"type": "all", "of": [ ... ]}   // И

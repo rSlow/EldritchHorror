@@ -949,6 +949,26 @@ class MysteriesState(BaseModel):
     final_active: bool = False
 
 
+class ElderTokensState(BaseModel):
+    """Жетоны Древних и жетоны рассудка на листе (`Game.state["elder_tokens"]`).
+
+    Жетоны Древних кладутся: на деления круга знамений (`omen`: индекс
+    деления OMEN_SYMBOLS → количество), на деления шкалы безысходности
+    (`doom`: значение шкалы → количество), в локации на поле
+    (`locations`: id локации → количество) и «ваши жетоны Древних» у
+    сыщиков (`investigators`: player_id → количество). Жетоны рассудка
+    лежат на листе Древнего (`sheet_sanity`, Незапамятный).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    omen: dict[int, int] = Field(default_factory=dict)
+    doom: dict[int, int] = Field(default_factory=dict)
+    locations: dict[str, int] = Field(default_factory=dict)
+    investigators: dict[int, int] = Field(default_factory=dict)
+    sheet_sanity: int = 0
+
+
 class GameState(BaseModel):
     """Корневая модель состояния партии.
 
@@ -970,6 +990,9 @@ class GameState(BaseModel):
     doom: int = 0
     omen: int = 0
     ancient_awakened: bool = False
+    # Жетоны Древних (знамения/безысходность/локации/сыщики) и жетоны
+    # рассудка на листе Древнего (см. engine/ancients.py).
+    elder_tokens: ElderTokensState = Field(default_factory=ElderTokensState)
 
     # Жетоны (через обобщённый Deck): стопка врат (лицом вниз) + сброс
     # (лицом вверх) и банк улик (лицом вниз) + сброс. None — партия без

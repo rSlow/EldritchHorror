@@ -354,6 +354,53 @@
   перепарсены (105 карт). Блок тайны не считается контактом в `_parse_tc`.
 - Тесты: `test_mysteries.py` (30).
 
+## Лист Древнего (Ancient Sheet)
+
+Система листа Древнего (`engine/ancients.py`; данные —
+`game.ancient.data["ancient"]`):
+
+- **Модель** `AncientSheet` (`ancients.parse_sheet` / `ancient_sheet(game)`):
+  `doom`, `epithet`, `lore`, `abilities` (тексты правил), `setup` (текст
+  сетапа из `panels.setup`), `cultists` (`CultistPanel`: стойкость, две
+  проверки, текст), `awakening` (`AwakeningInfo`: title/text/defeat).
+  `awakening_info(game)` — текст оборота листа.
+- **Культисты**: у всех Древних в колоде монстров только «Культист»
+  (карта 3601 и аналоги: «Используйте информацию в графе «Культисты» на
+  листе Древнего»). `ancients.apply_cultist_panel(monster, game)`
+  подменяет стойкость/ужас/ущерб «Культиста» статами из
+  `panels.cultists`; вызывается при вытягивании монстра
+  (`mythos._make_monster`), `op=spawn_monster` и `op=ambush`. У Азатота
+  на обороте просто текст «Мир уничтожен!» — без особых правил.
+  Проверки панели: «[Навык] ±N» + значение; «—» — проверки нет; «*»
+  (Сизигия/Ньярлатхотеп — динамические статы) пока не числовые (None,
+  размечается текстом панели).
+- **Жетоны Древних**: `GameState.elder_tokens` (`ElderTokensState`):
+  `omen` (индекс деления круга знамений 0..3 → кол-во), `doom` (значение
+  шкалы безысходности → кол-во), `locations` (id локации),
+  `investigators` (player_id — «ваши жетоны Древних»), `sheet_sanity`
+  (жетоны рассудка на листе, Незапамятный). Функции
+  `add_elder_tokens`/`remove_elder_tokens`/`count_elder_tokens`/
+  `modify_sheet_tokens`/`count_sheet_tokens`.
+- **Триггеры листа** (`effect_hooks.apply_ancient_trigger`, эффект карты
+  `game.ancient`): `on_start` (сетап; `services.start_game` →
+  `apply_ancient_start`, `player_id` — ведущий сыщик), `on_omen`
+  (`mythos.advance_omen`: `$ctx.omen_index`, `omen_symbol`,
+  `omen_elder_tokens`, `doom`), `on_doom` (`mythos.modify_doom`:
+  `$ctx.doom`, `doom_delta`, `doom_elder_tokens`, `awakened`),
+  `on_awakening` (`$ctx.awakened`), `on_reckoning` (Расплата, уже был).
+- **Сизигия**: `defeat_on_zero_doom` — в способностях есть «Если
+  безысходность снижается до 0, сыщики проиграли» → `modify_doom` при
+  нуле ставит `outcome="defeat"` и не переворачивает лист (пробуждение
+  у неё — по 2 тайнам / 3 жетонам на красном, разметка).
+- **DSL**: `place_elder_token`, `discard_elder_token`,
+  `modify_sheet_tokens`; условия `elder_tokens_at_least`,
+  `sheet_tokens_at_least`; `modify_doom.amount` — `Ref`
+  (`$ctx.omen_elder_tokens`); `ctx_equals` сравнивает числа и со
+  строками (значение безысходности).
+- **Жетоны Древних на слухах** (активных картах Мифа) — в блоке
+  «Слухи и Процессы» (расширить места жетонов на `OngoingCard`).
+- Тесты: `test_ancients.py` (34).
+
 ## Проверки и кубики
 
 - Кубиков = значение навыка (+ модификаторы от имущества/эффектов),
