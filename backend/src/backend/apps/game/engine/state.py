@@ -310,9 +310,12 @@ def draw_condition(
 
     if code is not None or subtype:
         chosen = None
+        # Карты колоды читаем одним запросом (иначе поиск по коду/подтипу
+        # делает запрос на каждую просмотренную карту)
+        deck_cards = Card.objects.in_bulk([*deck.cards, *deck.discard])
         # 1) колода (сверху вниз)
         for pos, card_id in enumerate(deck.cards):
-            card = Card.objects.filter(id=card_id).first()
+            card = deck_cards.get(card_id)
             if _matches(card):
                 chosen = card
                 deck.cards.pop(pos)
@@ -320,7 +323,7 @@ def draw_condition(
         # 2) сброс
         if chosen is None:
             for pos, card_id in enumerate(deck.discard):
-                card = Card.objects.filter(id=card_id).first()
+                card = deck_cards.get(card_id)
                 if _matches(card):
                     chosen = card
                     deck.discard.pop(pos)
