@@ -71,6 +71,18 @@ class SpellKind(str, Enum):
     RITUAL = "Ритуал"
 
 
+class MythosKind(str, Enum):
+    """Тип карты Мифа (`meta["Признак"]` карт «Карта Мифа»).
+
+    «Событие» — разыгрывается и уходит в сброс; «Процесс — слух» и
+    «Процесс» остаются в игре активной картой Мифа (`ongoing`).
+    """
+
+    EVENT = "Событие"
+    RUMOR = "Процесс — слух"
+    PROCESS = "Процесс"
+
+
 class ItemSubtype(str, Enum):
     """Нормализованные подтипы предметов (после `parse_traits`)."""
 
@@ -97,6 +109,9 @@ SPELL_KINDS = tuple(kind.value for kind in SpellKind)
 
 # Категории состояний (meta.Признак карт «Состояние»)
 CONDITION_CATEGORIES = tuple(category.value for category in ConditionCategory)
+
+# Типы карт Мифа (meta["Признак"] карт «Карта Мифа»)
+MYTHOS_KINDS = tuple(kind.value for kind in MythosKind)
 
 # Нормализация подтипов: префикс в нижнем регистре → каноническое имя
 _SUBTYPE_PREFIXES = (

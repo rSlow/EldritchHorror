@@ -31,10 +31,11 @@ from apps.game.engine.state_models import (
     OngoingCard,
     WorldLocation,
 )
+from apps.game.engine.traits import MythosKind
 from apps.game.models import Card, Game
 
-RUMOR_KIND = "Процесс — слух"
-PROCESS_KIND = "Процесс"
+RUMOR_KIND = MythosKind.RUMOR.value
+PROCESS_KIND = MythosKind.PROCESS.value
 ONGOING_KINDS = (RUMOR_KIND, PROCESS_KIND)
 
 # Виды жетонов на активной карте (OngoingCard.tokens)

@@ -1993,3 +1993,20 @@ any/match, discard_self, once_per_round)/activate (4535 markup, сервис,
 - `traits.py`: категории/подтипы предметов и состояний — русские значения,
   но это канонические значения данных (`meta.Признак`) в enum'ах
   (`ItemCategory`/`ConditionCategory`/`SpellKind`/`ItemSubtype`) — ок.
+
+### Сессия 16.12.2026 (продолжение-17) — `MythosKind`: тип карты Мифа в enum
+
+По просьбе пользователя вынес тип карты Мифа (`meta["Признак"]`) в enum
+(остальные пункты аудита «по имени/тексту» оставлены как есть):
+- `traits.MythosKind` (`EVENT` «Событие», `RUMOR` «Процесс — слух»,
+  `PROCESS` «Процесс») + `MYTHOS_KINDS` (значения из данных: 148 событий,
+  47 слухов, 22 процесса — сверено запросом к БД);
+- `ongoing.RUMOR_KIND`/`PROCESS_KIND`/`ONGOING_KINDS` — из `MythosKind`;
+- `mythos._card_kind`: неизвестное/пустое значение → `MythosKind.EVENT`
+  (раньше `meta.get("Признак", "Событие")`; незнакомое значение больше
+  не считается «слухом/процессом»);
+- `mythos.resolve_mythos`: регистрация активной карты — по
+  `MythosKind.PROCESS/RUMOR`;
+- тесты: `MythosKindTests` в `test_traits.py` (значения enum) и
+  `test_mythos.py` (неизвестный признак → «Событие»; константы `ongoing`
+  из enum). Всего **945 тестов OK** (было 942).

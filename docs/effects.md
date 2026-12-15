@@ -581,7 +581,7 @@ class EffectContext(BaseModel):
     loss_guard: Any = None                # колбэк реакций вне боя
     resume: dict | None = None            # данные продолжения (optional)
     die: int | None = None                # результат roll_die
-    mythos_kind: str | None = None        # тип карты Мифа
+    mythos_kind: str | None = None        # тип карты Мифа (traits.MythosKind: Событие/Процесс/Процесс — слух)
     omen_index: int | None = None         # деление знамений после сдвига (on_omen)
     omen_symbol: str | None = None        # символ деления (зелёный/синий/красный)
     omen_elder_tokens: int = 0            # жетонов Древних на новом делении

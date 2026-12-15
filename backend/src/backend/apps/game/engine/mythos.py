@@ -56,6 +56,7 @@ from apps.game.engine.results import (
     ResolveMythosResult,
     SurgeResult,
 )
+from apps.game.engine.traits import MYTHOS_KINDS, MythosKind
 from apps.game.engine.triggers import EffectTrigger
 
 # Знаки (символы) круга знамений. Порядок — по часовой стрелке.
@@ -744,9 +745,16 @@ def _draw_mythos_card(game: Game) -> MythosCardRef | None:
 
 
 def _card_kind(card: Card) -> str:
-    """Признак карты Мифа: Событие / Процесс / Процесс — слух."""
+    """Тип карты Мифа (`meta["Признак"]`): Событие / Процесс / Процесс — слух.
+
+    Значения — `traits.MythosKind`. Неизвестное или пустое значение
+    трактуется как «Событие» (разовая карта).
+    """
     meta = (card.data or {}).get("meta", {}) or {}
-    return meta.get("Признак", "Событие")
+    raw = str(meta.get("Признак") or "").strip()
+    if raw in MYTHOS_KINDS:
+        return raw
+    return MythosKind.EVENT.value
 
 
 def resolve_mythos(
@@ -832,7 +840,7 @@ def resolve_mythos(
     )
 
     # Слух/Процесс остаются в игре, Событие — в сброс
-    if kind in ("Процесс", "Процесс — слух"):
+    if kind in (MythosKind.PROCESS.value, MythosKind.RUMOR.value):
         _register_ongoing(game, card, kind, rng=rng)
 
     return ResolveMythosResult(

@@ -1019,3 +1019,23 @@ class MythosTextMarkupTests(MythosTestBase):
         self.assertEqual(
             [c["name"] for c in inv["inventory"]["conditions"]],
             ["Благословение"])
+
+
+class MythosKindTests(MythosTestBase):
+    """Тип карты Мифа: enum `MythosKind`, неизвестный признак → «Событие»."""
+
+    def test_unknown_kind_defaults_to_event(self):
+        from apps.game.engine.traits import MythosKind
+
+        self.make_mythos_card("Без признака", kind="")
+        res = mythos.resolve_mythos(self.game, rng=random.Random(1))
+        self.assertEqual(res.card.kind, MythosKind.EVENT.value)
+        self.assertEqual(self.state()["rumors"], [])
+        self.assertEqual(self.state()["processes"], [])
+
+    def test_ongoing_constants_from_enum(self):
+        from apps.game.engine import ongoing
+        from apps.game.engine.traits import MythosKind
+
+        self.assertEqual(ongoing.RUMOR_KIND, MythosKind.RUMOR.value)
+        self.assertEqual(ongoing.PROCESS_KIND, MythosKind.PROCESS.value)

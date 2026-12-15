@@ -108,3 +108,15 @@ class TraitMatchesTests(TestCase):
         self.assertFalse(item_matches(plain, "Союзник"))
         self.assertTrue(item_matches({"subtype": "Вещь — Оружие"}, "оружие"))
         self.assertFalse(item_matches({"name": "Без подтипа"}, "Союзник"))
+
+class MythosKindTests(TestCase):
+    """Тип карты Мифа — enum `MythosKind` (meta["Признак"])."""
+
+    def test_mythos_kind_values(self):
+        from apps.game.engine.traits import MYTHOS_KINDS, MythosKind
+
+        self.assertEqual(
+            set(MYTHOS_KINDS), {"Событие", "Процесс — слух", "Процесс"})
+        self.assertEqual(MythosKind.EVENT.value, "Событие")
+        self.assertEqual(MythosKind.RUMOR.value, "Процесс — слух")
+        self.assertEqual(MythosKind.PROCESS.value, "Процесс")
