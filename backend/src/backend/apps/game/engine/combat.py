@@ -224,6 +224,7 @@ def fight_monster(
             modifier=horror.modifier,
             clue_rerolls=clue_rerolls,
             combat=True,
+            monster_token_id=token_id,
             use_options=use_options or [],
             rng=rng,
         )
@@ -324,6 +325,7 @@ def fight_monster(
             modifier=damage.modifier,
             clue_rerolls=clue_rerolls,
             combat=True,
+            monster_token_id=token_id,
             use_options=use_options or [],
             rng=rng,
         )
@@ -539,6 +541,7 @@ def _continue_damage_phase(
         modifier=damage.modifier,
         clue_rerolls=clue_rerolls,
         combat=True,
+        monster_token_id=int(monster.token_id),
     )
     check = outcome.check
     inv = outcome.inv

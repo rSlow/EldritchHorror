@@ -142,7 +142,7 @@
 | `on_play`        | При розыгрыше карты «Действие:» (Особое действие)   |
 | `on_rest`        | Когда сыщик отдыхает (пассивка состояния)           |
 | `on_check`       | Модификатор проверки (пассивка: переброс, +кубик)   |
-| `on_combat`      | В бою (модификатор ужаса/ущерба)                    |
+| `on_combat`      | В бою: бонусы имущества `bonus_dice` (берётся один максимальный с учётом устойчивости монстра) и прочие эффекты |
 | `on_encounter`   | В фазе контактов                                    |
 | `on_spawn`       | Монстр выложен на поле («Когда этот монстр выкладывается…»); НЕ при засаде |
 | `on_defeat`      | Монстр побеждён в боевом контакте («Победив этого монстра…»); `player_id` — победитель |
@@ -721,6 +721,26 @@ clue_rerolls, combat, use_options, rng)`. Он: суммирует бонусы 
 kind="elder"`); условия `ongoing_at_least`, `card_tokens_at_least`
 (без `card_id` — сумма по всем активным картам).
 
+**Бой: устойчивость монстров, бонусы имущества, панель культистов.**
+- Устойчивость монстра читается из текста оборота карты
+  (`state.monster_resistances`: «Физическое/Магическое сопротивление» или
+  «... устойчивость») и хранится в `Monster.physical_resistance` /
+  `magical_resistance`.
+- Бонусы имущества к боевой проверке считает
+  `effect_hooks.inventory_combat_bonus` (вызывается из
+  `checks.perform_check(combat=True, monster_token_id=...)`): берутся
+  шаги `bonus_dice` (`scope` any/combat, `skill` — любой или нужный;
+  `if` раскрывается) со стороны/extra с триггером `on_combat`; по правилу
+  применяется **только один, наибольший** бонус (числовые бонусы карт не
+  складываются), а свойства без бонуса (перебросы, эффекты `on_combat`)
+  работают как обычно. Устойчивость фильтрует источники: магическая —
+  нельзя бонусы от заклинаний (`spells`) и волшебного имущества
+  (`traits.magical`); физическая — только они.
+- **Панель «Культисты»**: боевые способности монстра «Культист» (проверки
+  `on_horror_*`/`on_damage_*`, `on_defeat` и т.п.) берутся из эффекта
+  карты Древнего (`game.ancient`, сторона 0), а не с карты «Культист»
+  (она одна для всех Древних) — см. `effect_hooks.apply_monster_trigger`.
+
 **Прелюдии, приключения, личные истории, бедствия.**
 - Прелюдия партии (`Game.prelude`, лобби `prelude_id`, `state.prelude`):
   `on_start` — сетап («После подготовки к игре …»), а также `on_omen`/
@@ -828,8 +848,9 @@ kind="elder"`); условия `ongoing_at_least`, `card_tokens_at_least`
 | `clue_reroll`     | `dice_per_clue?` (по умолчанию 2)           | Пассивка Триш: улика, потраченная на переброс кубика, перебрасывает `dice_per_clue` кубиков — читает `effect_hooks.investigator_clue_reroll_dice` (улики тратятся только в проверках, см. `engine/checks.py`) |
 | `roll_die`        | `branches`                                  | Простой бросок d6 (НЕ проверка): ветвление по результату (`min`/`max`; границы могут быть `"half_investigators"` / `"investigators"`) |
 | `optional`        | `cost?`, `steps`, `else?`, `prompt?`        | Необязательный шаг «можете …»: ставит `pending_choice` (kind=optional); цена — улики/собранность/предмет (`item_type`+`subtype`); `else` — «В противном случае» |
-| `choose_location` | `from?`, `adjacent?`, `path_type?`, `any_location?`, `locations?`, `player_id?`, `steps`, `prompt?` | Выбор локации игроком: `pending_choice` (kind=location), шаги с `$choice.location`; `path_type` — соседи только этого типа пути, `any_location` — любая другая локация карты мира |
-| `choose_monster`  | `location?`, `name?`, `gate_location?`, `epic?`, `player_id?`, `steps`, `prompt?` | Выбор монстра игроком: `pending_choice` (kind=monster), шаги с `$choice.monster_token_id`; нет монстров — skipped, один — сразу |
+| `choose_location` | `from?`, `adjacent?`, `path_type?`, `any_location?`, `max_distance?`, `locations?`, `player_id?`, `steps`, `prompt?` | Выбор локации игроком: `pending_choice` (kind=location), шаги с `$choice.location`; `path_type` — соседи только этого типа пути, `any_location` — любая другая локация карты мира, `max_distance` — локации не дальше N шагов от `from` (BFS по графу путей; Бьякхи) |
+| `choose_monster`  | `location?`, `name?`, `gate_location?`, `any_location?`, `epic?`, `player_id?`, `steps`, `prompt?` | Выбор монстра игроком: `pending_choice` (kind=monster), шаги с `$choice.monster_token_id`; `any_location: true` — искать монстров в любой локации поля (Козлиное отродье); нет монстров — skipped, один — сразу |
+| `forbid_encounter` | `player_id?` (по умолчанию ctx.player_id) | Запретить сыщику контакты в этой фазе контактов (`encounters_locked`; Гуг: «вы не можете вступить в другой контакт»); сбрасывается при входе в фазу контактов/новый раунд |
 | `choose_gate_token` | `count?` (по умолчанию 2), `prompt?`, `steps` | Посмотреть верхние жетоны врат и выбрать один: выбранный — наверх стопки, остальные — под низ; при нехватке сброс кладётся под низ; `pending_choice` (kind=gate_token), ответ `choice={"gate_token": N}` |
 | `choose_player`   | `player_id?`, `exclude_self?`, `location_type?`, `steps`, `prompt?` | Выбор сыщика игроком: `pending_choice` (kind=player), шаги с `$choice.player_id`; один вариант — сразу; `location_type` (city/wild/sea) фильтрует варианты |
 | `grant_action`    | `target`, `action?`, `skill?`, `modifier?`  | Выдать сыщику доп. действие (вне очереди, `turn.granted_actions`); `action` ограничивает вид действия; `skill`+`modifier` — временный модификатор навыка на это действие |

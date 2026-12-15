@@ -93,6 +93,7 @@ def perform_check(
     rerolls: int = 0,
     clue_rerolls: int = 0,
     combat: bool = False,
+    monster_token_id: int | None = None,
     use_options=(),
     rng: random.Random | None = None,
 ) -> CheckOutcome:
@@ -107,6 +108,9 @@ def perform_check(
         clue_rerolls: сколько улик игрок готов потратить на перебросы
             (максимум; лишние не тратятся — см. `dice.roll_check`).
         combat: идёт боевой контакт (пассивки со `scope="combat"`).
+        monster_token_id: монстр боя — добавляет бонус имущества
+            (`effect_hooks.inventory_combat_bonus`: один максимальный бонус
+            с учётом устойчивости монстра).
         use_options: выбранные pre-flight опции «можете».
         rng: источник случайности (для тестов).
 
@@ -123,11 +127,16 @@ def perform_check(
         raise effects.EffectError(f"Сыщик {player_id} не найден в партии")
     bonus = effect_hooks.investigator_check_bonus(
         game, player_id, skill, combat=combat, use_options=use_options)
+    item_bonus = 0
+    if combat and monster_token_id is not None:
+        item_bonus = effect_hooks.inventory_combat_bonus(
+            game, player_id, skill, monster_token_id=monster_token_id,
+            use_options=use_options)
     dice_per_clue = effect_hooks.investigator_clue_reroll_dice(game, player_id)
     max_clues = max(0, int(clue_rerolls or 0))
     max_clues = min(max_clues, inv.inventory.clue_count())
     check = roll_check(
-        effective_skill(inv, skill) + bonus,
+        effective_skill(inv, skill) + bonus + item_bonus,
         modifier=modifier,
         rerolls=rerolls,
         clue_rerolls=max_clues,

@@ -783,6 +783,9 @@ class ChooseLocationStep(StepBase):
     adjacent: bool = True
     path_type: Literal["train", "ship", "path", "local"] | None = None
     any_location: bool = False
+    # Варианты — локации на расстоянии НЕ БОЛЬШЕ N шагов от `from`
+    # (BFS по графу путей; напр. Бьякхи: «перейти на расстояние 3 локаций»)
+    max_distance: int | None = None
     locations: list[str] | str = Field(default_factory=list)
     player_id: Ref | None = None
     prompt: str = ""
@@ -814,10 +817,27 @@ class ChooseMonsterStep(StepBase):
     location: str | None = None
     name: str = ""
     gate_location: bool = False
+    # Искать монстров в ЛЮБОЙ локации поля (напр. «сбросьте 1 монстра из
+    # любой локации» — Козлиное отродье 3610); игнорирует `location`.
+    any_location: bool = False
     epic: bool | None = None
     player_id: Ref | None = None
     prompt: str = ""
     steps: list["Step"] = Field(default_factory=list)
+
+
+class ForbidEncounterStep(StepBase):
+    """Запретить сыщику вступать в контакт в этой фазе контактов.
+
+    `op=forbid_encounter`; `player_id` — сыщик (по умолчанию ctx.player_id
+    — победитель боя). Ставит `InvestigatorState.encounters_locked = True`
+    (Гуг 3621: «вы не можете вступить в другой контакт»; Бьякхи 3602:
+    «вместо того, чтобы вступать в другой контакт»). Сбрасывается при
+    входе в новую фазу контактов/новый раунд.
+    """
+
+    op: Literal["forbid_encounter"] = "forbid_encounter"
+    player_id: Ref | None = None
 
 
 class AmbushStep(StepBase):
@@ -1445,6 +1465,7 @@ STEP_MODELS = (
     AmbushStep,
     ChooseLocationStep,
     ChooseMonsterStep,
+    ForbidEncounterStep,
     ChooseGateTokenStep,
     ChoosePlayerStep,
     ModifyCostStep,

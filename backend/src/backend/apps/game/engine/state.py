@@ -1116,6 +1116,40 @@ def monster_checks(
     return make("horror"), make("damage")
 
 
+def monster_resistances(card: Card) -> tuple[bool, bool]:
+    """Устойчивость монстра из текста оборота карты (`sides[*].text`).
+
+    Возвращает `(physical, magical)`:
+    - «Физическое сопротивление» / «Физическая устойчивость» → physical;
+    - «Магическое сопротивление» / «Магическая устойчивость» → magical.
+
+    По правилам устойчивость не уменьшает урон, а ограничивает бонусы в
+    бою (см. `effect_hooks.inventory_combat_bonus`).
+    """
+    sides = (card.data or {}).get("sides") or []
+    physical = False
+    magical = False
+    for side in sides:
+        if not isinstance(side, dict):
+            continue
+        for text in side.get("text") or []:
+            low = str(text).lower()
+            if "физическ" in low and (
+                    "сопротивлен" in low or "устойчивост" in low):
+                physical = True
+            if "магическ" in low and (
+                    "сопротивлен" in low or "устойчивост" in low):
+                magical = True
+    return physical, magical
+
+
+def apply_monster_resistances(monster: Any, card: Card) -> None:
+    """Проставляет устойчивость монстру из карты (`Monster.*_resistance`)."""
+    physical, magical = monster_resistances(card)
+    monster.physical_resistance = physical
+    monster.magical_resistance = magical
+
+
 def parse_toughness(raw: Any, game: Game) -> int:
     """Разбирает стойкость монстра из meta.Стойкость.
 

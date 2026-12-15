@@ -163,6 +163,10 @@ def available_encounters(game: Game, player_id: int) -> list[EncounterOption]:
         return []
 
     state = _state(game)
+    inv = state.investigators.get(int(player_id))
+    if inv is not None and inv.encounters_locked:
+        # Запрет контактов в этой фазе (op=forbid_encounter: Гуг и т.п.)
+        return []
     location = _location(game, player_id)
     world = _world(game)
     place = world.get(location)

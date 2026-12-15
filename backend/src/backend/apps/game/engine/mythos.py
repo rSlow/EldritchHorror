@@ -463,6 +463,10 @@ def _make_monster(
         horror=horror,
         damage=damage,
     )
+    # Устойчивость монстра (текст оборота карты)
+    from apps.game.engine.state import apply_monster_resistances
+
+    apply_monster_resistances(monster, card)
     # Культист использует статы из панели «Культисты» листа Древнего.
     from apps.game.engine import ancients
 

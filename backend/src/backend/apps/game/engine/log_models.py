@@ -641,6 +641,14 @@ class ResolvePersonalStoryLog(LogEntryBase):
     applied: bool = False
 
 
+class ForbidEncounterLog(LogEntryBase):
+    """op=forbid_encounter: сыщику запрещены контакты в этой фазе."""
+
+    op: Literal["forbid_encounter"] = "forbid_encounter"
+    player_id: int | None = None
+    applied: bool = False
+
+
 class ModifySheetTokensLog(LogEntryBase):
     """op=modify_sheet_tokens: жетоны на листе Древнего изменены."""
 
@@ -871,6 +879,7 @@ LOG_MODELS = (
     CompleteAdventureLog,
     SetAdventureLocationLog,
     ResolvePersonalStoryLog,
+    ForbidEncounterLog,
     PlaceClueLog,
     DiscardClueLog,
     TakeClueLog,

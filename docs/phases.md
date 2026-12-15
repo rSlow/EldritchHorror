@@ -489,6 +489,34 @@
 - Тесты: `test_preludes.py` (6), `test_adventures.py` (13),
   `test_personal.py` (6), `test_disasters.py` (7).
 
+## Бой: устойчивость монстров и бонусы имущества
+
+- **Устойчивость** (`state.monster_resistances` / `apply_monster_resistances`;
+  поля `Monster.physical_resistance` / `magical_resistance`): читается из
+  текста оборота карты монстра («Физическое/Магическое сопротивление»,
+  «Физическая/Магическая устойчивость») при появлении монстра (колода,
+  `spawn_monster`, `ambush`). По правилам устойчивость не режет урон, а
+  ограничивает бонусы в бою.
+- **Бонусы имущества** (`effect_hooks.inventory_combat_bonus`, вызывается
+  из `checks.perform_check(combat=True, monster_token_id=...)`): из карт
+  инвентаря берутся шаги `bonus_dice` (`scope` any/combat, `skill`) с
+  триггера `on_combat`. Числовые бонусы НЕ складываются — применяется
+  только один, наибольший (FAQ arkham.town); перебросы и доп. эффекты
+  карт работают как обычно. Фильтр по устойчивости: магическая — нельзя
+  бонусы от заклинаний (`inventory.spells`) и волшебного имущества
+  (`traits.magical`); физическая — только они.
+- **Панель «Культисты»**: способности монстра «Культист» (`on_horror_*`,
+  `on_damage_*`, `on_defeat`, `on_spawn`...) применяются из эффекта карты
+  Древнего (`game.ancient`, сторона 0), а не с карты «Культист» (одна на
+  всех Древних). Статы культиста — `ancients.apply_cultist_panel` (блок 2).
+- **Операции для карт монстров**: `choose_monster.any_location`
+  (Козлиное отродье 3610 — разметка в `core.json`), `choose_location.
+  max_distance` (BFS, Бьякхи 3602), `forbid_encounter` (Гуг 3621,
+  Бьякхи: `InvestigatorState.encounters_locked`, контакты недоступны до
+  новой фазы контактов/раунда). Размечены `3602`, `3610`, `3621` в
+  `data/effects/core.json`.
+- Тесты: `test_combat_traits.py` (22).
+
 ## Проверки и кубики
 
 - Кубиков = значение навыка (+ модификаторы от имущества/эффектов),

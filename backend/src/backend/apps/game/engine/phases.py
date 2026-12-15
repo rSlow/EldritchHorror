@@ -307,10 +307,26 @@ def advance_phase(game: Game) -> TurnState:
         turn.active_player_id = order[0].id if order else None
         _save_turn_state(game, turn)
         game.current_phase = new_phase
+        if new_phase == PHASE_ENCOUNTER:
+            _clear_encounter_locks(game)
         return turn
 
     # После Мифа — новый раунд
     return next_round(game)
+
+
+def _clear_encounter_locks(game: Game) -> None:
+    """Снимает запрет контактов (`encounters_locked`) у всех сыщиков."""
+    from apps.game.engine.state import load_game_state, save_game_state
+
+    state = load_game_state(game)
+    changed = False
+    for inv in state.investigators.values():
+        if inv.encounters_locked:
+            inv.encounters_locked = False
+            changed = True
+    if changed:
+        save_game_state(game, state)
 
 
 def _reset_round_flags(game: Game) -> None:
@@ -318,6 +334,7 @@ def _reset_round_flags(game: Game) -> None:
 
     - local_actions_used (у сыщиков) — местные действия локаций;
     - local_paths_used (у сыщиков) — перемещение по местному пути;
+    - encounters_locked (у сыщиков) — запрет контактов в фазе контактов;
     - special_actions_used (глобально) — особые действия компонентов
       (ограничение «раз в раунд на компонент», а не на сыщика);
     - passive_uses (глобально) — использованные пассивки «раз в раунд»
@@ -332,6 +349,7 @@ def _reset_round_flags(game: Game) -> None:
     for inv in state.investigators.values():
         inv.local_actions_used = []
         inv.local_paths_used = False
+        inv.encounters_locked = False
     state.special_actions_used = []
     state.passive_uses = []
     if state.turn is not None:

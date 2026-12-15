@@ -107,10 +107,23 @@ def apply_monster_trigger(
     `clue_rerolls` — сколько улик можно потратить на перебросы в проверках
     способности (пробрасывается в контекст эффекта).
     """
-    card_id = getattr(monster, "card_id", None)
-    if card_id is None:
-        return CardEffectRun()
-    card = Card.objects.filter(id=card_id).first()
+    from apps.game.engine import ancients as ancients_mod
+
+    card = None
+    side = 1
+    ancient = getattr(game, "ancient", None)
+    if (ancients_mod.is_cultist_name(getattr(monster, "name", ""))
+            and ancient is not None and (ancient.effect or {})):
+        # Способности культистов — панель «Культисты» листа Древнего:
+        # разметка лежит на карте Древнего (сторона 0), а не на карте
+        # «Культист» (она одна для всех Древних).
+        card = ancient
+        side = 0
+    else:
+        card_id = getattr(monster, "card_id", None)
+        if card_id is None:
+            return CardEffectRun()
+        card = Card.objects.filter(id=card_id).first()
     if card is None or not card.effect:
         return CardEffectRun()
     ctx = effects.EffectContext(
@@ -123,7 +136,7 @@ def apply_monster_trigger(
     )
     return apply_card_effect(
         game, card, player_id=player_id, trigger=trigger,
-        side=1, ctx=ctx)
+        side=side, ctx=ctx)
 
 
 def apply_monster_spawn(
@@ -409,6 +422,129 @@ def investigator_check_bonus(
             dict.fromkeys(list(state.passive_uses) + once_keys))
         save_game_state(game, state)
     return total
+
+
+def _item_is_magical(card: Card, bucket: str) -> bool:
+    """Бонус предмета считается «магическим» (заклинание/волшебное)."""
+    if bucket == "spells":
+        return True
+    from apps.game.engine import traits
+
+    try:
+        return bool(traits.parse_traits(card.subtype or "").magical)
+    except Exception:  # noqa: BLE001 — кривой признак не должен ронять бой
+        return False
+
+
+def _collect_bonus_dice(
+    game, steps, ctx, *, skill: str, out: list[int]
+) -> None:
+    """Собирает `bonus_dice` из шагов эффекта (раскрывая ветвления `if`)."""
+    for step in steps:
+        op = getattr(step, "op", "")
+        if op == "bonus_dice":
+            if getattr(step, "scope", "any") not in ("any", "combat"):
+                continue
+            step_skill = getattr(step, "skill", None)
+            if step_skill and step_skill != skill:
+                continue
+            out.append(int(getattr(step, "amount", 0) or 0))
+        elif op == "if":
+            try:
+                ok = effects.evaluate_condition(game, step.condition, ctx)
+            except Exception:  # noqa: BLE001
+                ok = False
+            branch = step.then if ok else step.else_steps
+            _collect_bonus_dice(game, branch, ctx, skill=skill, out=out)
+
+
+def inventory_combat_bonus(
+    game,
+    player_id: int,
+    skill: str,
+    *,
+    monster_token_id: int | None = None,
+    use_options=(),
+) -> int:
+    """Бонус кубиков к боевой проверке от имущества сыщика.
+
+    По правилам (FAQ arkham.town): в бою можно использовать несколько карт,
+    но бонус к проверке даёт ТОЛЬКО ОДНА карта — та, что даёт наибольший
+    бонус (числовые бонусы не складываются); свойства без бонуса
+    (перебросы, эффекты) работают как обычно и применяются отдельно
+    (`on_combat`). Устойчивость монстра фильтрует источники бонуса:
+
+    - `magical_resistance` — нельзя бонусы от заклинаний и волшебного
+      имущества (остаются обычные предметы);
+    - `physical_resistance` — наоборот, только заклинания и волшебное
+      имущество.
+
+    Перебросы и «лишние кубики» пассивок сыщиков идут мимо этого фильтра
+    (см. `investigator_check_bonus`, `checks.perform_check`).
+
+    Читает разметку карт инвентаря: сторона/extra с триггером `on_combat`,
+    шаги `bonus_dice` (`scope` any/combat, `skill` — любой или нужный;
+    `if` раскрывается по условиям). Возвращает максимальный допустимый
+    бонус одной карты (0 — бонусов нет).
+    """
+    from apps.game.engine import effect_models
+
+    state = load_game_state(game)
+    inv = state.investigators.get(int(player_id))
+    if inv is None:
+        return 0
+    monster = None
+    if monster_token_id is not None:
+        monster = next(
+            (m for m in state.monsters
+             if int(m.token_id) == int(monster_token_id)),
+            None,
+        )
+    physical = bool(getattr(monster, "physical_resistance", False))
+    magical = bool(getattr(monster, "magical_resistance", False))
+    ctx = effects.EffectContext(
+        player_id=int(player_id),
+        location=inv.location_id,
+        monster_token_id=(
+            int(monster_token_id) if monster_token_id is not None else None),
+        use_options=list(use_options or ()),
+    )
+    best = 0
+    for bucket in INVENTORY_BUCKETS:
+        for item in list(getattr(inv.inventory, bucket)):
+            card_id = getattr(item, "card_id", None)
+            if card_id is None:
+                continue
+            card = Card.objects.filter(id=card_id).first()
+            if card is None or not card.effect:
+                continue
+            try:
+                parsed = effect_models.parse_effect(card.effect)
+            except Exception:  # noqa: BLE001 — кривая разметка пропускается
+                continue
+            side = int(getattr(item, "side", 0) or 0)
+            side_model = parsed.back if side == 1 else parsed.front
+            if side_model is None:
+                continue
+            steps: list = []
+            if str(side_model.trigger or "") == EffectTrigger.ON_COMBAT.value:
+                steps.extend(side_model.steps)
+            for extra in side_model.extra or []:
+                if str(extra.trigger or "") == EffectTrigger.ON_COMBAT.value:
+                    steps.extend(extra.steps)
+            if not steps:
+                continue
+            amounts: list[int] = []
+            _collect_bonus_dice(game, steps, ctx, skill=skill, out=amounts)
+            if not amounts:
+                continue
+            is_magical = _item_is_magical(card, bucket)
+            if magical and is_magical:
+                continue
+            if physical and not is_magical:
+                continue
+            best = max(best, sum(amounts))
+    return best
 
 
 def investigator_clue_reroll_dice(game, actor_id: int) -> int:

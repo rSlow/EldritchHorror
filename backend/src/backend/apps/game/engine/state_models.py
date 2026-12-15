@@ -456,6 +456,10 @@ class InvestigatorState(BaseModel):
     delayed: bool = False
     local_actions_used: list[str] = Field(default_factory=list)
     local_paths_used: bool = False
+    # Запрет контактов в этой фазе контактов (op=forbid_encounter: Гуг и
+    # т.п. «вы не можете вступить в другой контакт»). Сбрасывается при
+    # входе в новую фазу контактов/новый раунд.
+    encounters_locked: bool = False
     # Личная история (карта «Личное задание» данного сыщика)
     personal_story: PersonalStoryState | None = None
 
@@ -497,6 +501,13 @@ class Monster(BaseModel):
     # Монстр напал из засады (op=ambush): в обычном бою он НЕ остаётся
     # на поле — сбрасывается по окончании боевого контакта (см. combat).
     ambush: bool = False
+    # Устойчивость монстра (текст оборота карты: «Физическое/Магическое
+    # сопротивление» / «... устойчивость»). Влияет на бонусы имущества в
+    # бою (см. effect_hooks.inventory_combat_bonus):
+    # - physical_resistance: работают только бонусы заклинаний/волшебного;
+    # - magical_resistance: нельзя бонусы заклинаний и волшебного имущества.
+    physical_resistance: bool = False
+    magical_resistance: bool = False
 
 
 class GateToken(BaseModel):

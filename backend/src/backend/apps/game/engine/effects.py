@@ -92,6 +92,7 @@ OPS = (
     "choose_monster",
     "choose_gate_token",
     "choose_player",
+    "forbid_encounter",
     "modify_cost",
     "acquire_gift",
     "trade_anywhere",
@@ -1903,6 +1904,11 @@ def _op_spawn_monster(
             epic=base_epic,
             abilities=[],
         )
+        # Устойчивость монстра (текст оборота карты)
+        if card is not None:
+            from apps.game.engine.state import apply_monster_resistances
+
+            apply_monster_resistances(monster, card)
         # Культист использует статы из панели «Культисты» листа Древнего.
         from apps.game.engine import ancients
 
@@ -2459,6 +2465,11 @@ def _op_ambush(
             game, token_id, location, rng=ctx.rng)
         monster.ambush = True
 
+    # Устойчивость монстра (текст оборота карты)
+    if card is not None:
+        from apps.game.engine.state import apply_monster_resistances
+
+        apply_monster_resistances(monster, card)
     # Культист использует статы из панели «Культисты» листа Древнего.
     from apps.game.engine import ancients
 
@@ -2498,6 +2509,36 @@ def _op_ambush(
     )
 
 
+def _locations_within(state, base: str, max_distance: int) -> list[str]:
+    """Локации на расстоянии не больше `max_distance` шагов от `base`.
+
+    BFS по графу путей (`paths.build_graph()`), без самой `base`.
+    Используется `choose_location.max_distance` (напр. Бьякхи: «перейти на
+    расстояние 3 локаций»).
+    """
+    from apps.game.engine import paths
+
+    if max_distance <= 0 or not base:
+        return []
+    graph = paths.build_graph()
+    dist: dict[str, int] = {base: 0}
+    queue = [base]
+    result: list[str] = []
+    while queue:
+        cur = queue.pop(0)
+        depth = dist[cur]
+        if depth >= max_distance:
+            continue
+        for edge in graph.get(cur, []):
+            nxt = edge.get("to")
+            if not nxt or nxt in dist:
+                continue
+            dist[nxt] = depth + 1
+            result.append(nxt)
+            queue.append(nxt)
+    return result
+
+
 def _op_choose_location(
     game, step: effect_models.ChooseLocationStep, ctx: EffectContext
 ):
@@ -2530,6 +2571,8 @@ def _op_choose_location(
         options = [
             resolve_location_id(state.world, loc) for loc in raw_locations
         ]
+    elif step.max_distance is not None and base:
+        options = _locations_within(state, base, int(step.max_distance))
     elif step.path_type and base:
         options = [
             edge["to"] for edge in paths.neighbors(base)
@@ -2602,7 +2645,9 @@ def _op_choose_monster(
 
     candidates = []
     for m in state.monsters:
-        if step.gate_location:
+        if step.any_location:
+            pass  # любая локация поля — не фильтруем по месту
+        elif step.gate_location:
             if m.location_id not in gate_locs:
                 continue
         elif loc:
@@ -2636,7 +2681,8 @@ def _op_choose_monster(
         local.choice = Choice(monster_token_id=token_id)
         local.monster_token_id = token_id
         if not local.location:
-            local.location = loc
+            local.location = (
+                candidates[0].location_id if step.any_location else loc)
         substeps = apply_steps(game, steps, local)
         return log_models.ChooseMonsterLog(
             options=options, pending=False, chosen=token_id, log=substeps)
@@ -3049,6 +3095,25 @@ def _op_resolve_personal_story(game, step: effect_models.ResolvePersonalStorySte
         outcome_card_id=(
             story.outcome_card_id if story is not None else None),
         applied=story is not None)
+
+
+def _op_forbid_encounter(
+    game, step: effect_models.ForbidEncounterStep, ctx: EffectContext
+):
+    """Запретить сыщику контакты в этой фазе (op=forbid_encounter)."""
+    raw_pid = (
+        _resolve(step.player_id, ctx) if step.player_id is not None else None
+    )
+    if raw_pid is None:
+        raw_pid = ctx.player_id
+    pid = _to_int(raw_pid)
+    state = _state(game)
+    inv = state.investigators.get(pid) if pid is not None else None
+    if inv is None:
+        return log_models.ForbidEncounterLog(player_id=pid, applied=False)
+    inv.encounters_locked = True
+    _save_state(game, state)
+    return log_models.ForbidEncounterLog(player_id=pid, applied=True)
 
 
 def _op_advance_mystery(
@@ -3543,6 +3608,7 @@ _HANDLERS = {
     "complete_adventure": _op_complete_adventure,
     "set_adventure_location": _op_set_adventure_location,
     "resolve_personal_story": _op_resolve_personal_story,
+    "forbid_encounter": _op_forbid_encounter,
     "place_clue": _op_place_clue,
     "discard_clue": _op_discard_clue,
     "take_clue": _op_take_clue,

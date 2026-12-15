@@ -2326,5 +2326,78 @@
         "code": "blessing"
       }
     ]
+  },
+  "3610": {
+    "back": {
+      "trigger": "on_defeat",
+      "steps": [
+        {
+          "op": "optional",
+          "prompt": "Взять состояние «Тёмная сделка», чтобы сбросить 1 монстра из любой локации?",
+          "steps": [
+            {
+              "op": "gain_condition",
+              "target": "self",
+              "code": "dark_pact"
+            },
+            {
+              "op": "choose_monster",
+              "any_location": true,
+              "prompt": "Какого монстра сбросить?",
+              "steps": [
+                {
+                  "op": "remove_monster",
+                  "token_id": "$choice.monster_token_id"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3602": {
+    "back": {
+      "trigger": "on_defeat",
+      "steps": [
+        {
+          "op": "optional",
+          "prompt": "Потерять 1 рассудок и перейти на расстояние до 3 локаций вместо другого контакта?",
+          "steps": [
+            {
+              "op": "lose",
+              "target": "self",
+              "sanity": 1
+            },
+            {
+              "op": "forbid_encounter"
+            },
+            {
+              "op": "choose_location",
+              "from": "$ctx.location",
+              "max_distance": 3,
+              "prompt": "Куда перейти?",
+              "steps": [
+                {
+                  "op": "move",
+                  "target": "self",
+                  "to_location": "$choice.location"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "3621": {
+    "back": {
+      "trigger": "on_defeat",
+      "steps": [
+        {
+          "op": "forbid_encounter"
+        }
+      ]
+    }
   }
 }
