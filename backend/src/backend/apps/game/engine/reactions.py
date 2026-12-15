@@ -342,6 +342,40 @@ def build_gate_token_pending(
     return pending
 
 
+def build_gate_tokens_pending(
+    game: Game,
+    *,
+    player_id: int,
+    choices: list[PendingOption],
+    steps: list[dict[str, Any]] | None = None,
+    prompt: str = "",
+    location: str | None = None,
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="gate_tokens") — перекладка верхних
+    жетонов врат (`op=look_gate_tokens`).
+
+    `choices` — просмотренные верхние жетоны стопки (`PendingOption`,
+    id — индекс среди них); `steps` — отложенные шаги с
+    `$choice.gate_tokens_top`/`$choice.gate_tokens_bottom` (id локаций
+    жетонов в новом порядке). Ответ — `/reaction` с
+    `choice={"gate_tokens_top": [...], "gate_tokens_bottom": [...]}`
+    (индексы среди просмотренных).
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="gate_tokens",
+        player_id=player_id,
+        target_player_id=player_id,
+        options=[choice.id for choice in choices],
+        choices=list(choices),
+        steps=list(steps or []),
+        prompt=prompt,
+        location=location,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
 def build_item_pending(
     game: Game,
     *,
@@ -722,6 +756,8 @@ def resolve(
         return _resolve_confirm(game, pending, apply, choice=choice)
     if kind == "gate_token":
         return _resolve_gate_token(game, pending, choice=choice, rng=rng)
+    if kind == "gate_tokens":
+        return _resolve_gate_tokens(game, pending, choice=choice, rng=rng)
     if kind == "item":
         return _resolve_item(game, pending, choice=choice, rng=rng)
     if kind == "grant":
@@ -943,6 +979,77 @@ def _resolve_gate_token(
             gate_token_index=index,
             gate_token_location=token.location_id,
             gate_token_symbol=token.symbol,
+        ),
+        rng=rng,
+    )
+    log: list[log_models.EffectLogEntry] = []
+    if pending.steps:
+        try:
+            log = effects.apply_steps(game, pending.steps, ctx)
+        except effects.EffectError as e:
+            raise ReactionError(str(e))
+    return ReactionResolveResult(pending=pending, applied=True, log=log)
+
+
+def _resolve_gate_tokens(
+    game: Game, pending: PendingChoice, *, rng=None, choice=None
+) -> ReactionResolveResult:
+    """Разрешает перекладку верхних жетонов врат (kind="gate_tokens").
+
+    Ответ — `choice={"gate_tokens_top": [...], "gate_tokens_bottom": [...]}`
+    (индексы среди просмотренных жетонов `pending.options`). Жетоны из
+    `gate_tokens_top` возвращаются наверх стопки в указанном порядке
+    (сверху вниз), из `gate_tokens_bottom` — под низ стопки (первый —
+    ближе к остальной стопке). Если передан только один список —
+    неуказанные жетоны возвращаются наверх в исходном порядке. Затем
+    применяются отложенные шаги с выбором в контексте
+    (`$choice.gate_tokens_top`/`$choice.gate_tokens_bottom` — id локаций).
+    """
+    from apps.game.engine import tokens
+    from apps.game.engine.state import load_game_state, save_game_state
+
+    chosen = Choice.model_validate(choice or {})
+    raw_top = getattr(chosen, "gate_tokens_top", None) or []
+    raw_bottom = getattr(chosen, "gate_tokens_bottom", None) or []
+    if not raw_top and not raw_bottom:
+        raise ReactionError("Не указан порядок жетонов врат")
+    count = len(pending.options)
+    try:
+        top_indices = [int(i) for i in raw_top]
+        bottom_indices = [int(i) for i in raw_bottom]
+    except (TypeError, ValueError):
+        raise ReactionError("Недопустимый порядок жетонов врат")
+    given = top_indices + bottom_indices
+    if any(i < 0 or i >= count for i in given) or len(set(given)) != len(given):
+        raise ReactionError("Недопустимый порядок жетонов врат")
+    if len(given) < count:
+        # Частичный ответ допустим только для ОДНОГО списка: остальные
+        # жетоны возвращаются наверх в исходном порядке.
+        if raw_top and raw_bottom:
+            raise ReactionError("Недопустимый порядок жетонов врат")
+        rest = [i for i in range(count) if i not in given]
+        if raw_top:
+            top_indices = top_indices + rest
+        else:
+            bottom_indices = bottom_indices + rest
+    state = load_game_state(game)
+    if tokens.rearrange_gate_tokens(
+            state, top_indices, bottom_indices, count) is None:
+        raise ReactionError("В стопке врат изменилось число жетонов")
+    cards = state.gate_deck.cards
+    top_locs = [t.location_id for t in cards[:len(top_indices)]]
+    bottom_locs = (
+        [t.location_id for t in cards[-len(bottom_indices):]]
+        if bottom_indices else []
+    )
+    save_game_state(game, state)
+    clear_pending(game, pending.id)
+    ctx = effects.EffectContext(
+        player_id=pending.player_id,
+        location=pending.location,
+        choice=Choice(
+            gate_tokens_top=top_locs,
+            gate_tokens_bottom=bottom_locs,
         ),
         rng=rng,
     )

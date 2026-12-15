@@ -19,7 +19,7 @@ from apps.game.engine.state import (
     resolve_location_id,
     save_game_state,
 )
-from apps.game.engine.state_models import Deck, GameState
+from apps.game.engine.state_models import Deck, GameState, LocationType
 from apps.game.engine.triggers import EffectTrigger
 from apps.game.models import Card, Game
 
@@ -90,7 +90,7 @@ def destroy_city(game: Game, location: str) -> bool:
     if not loc or loc in state.destroyed_cities:
         return False
     place = state.world.get(loc)
-    if place is None or place.type != "city":
+    if place is None or place.type != LocationType.CITY:
         return False
     state.destroyed_cities.append(loc)
     save_game_state(game, state)

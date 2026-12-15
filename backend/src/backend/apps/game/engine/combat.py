@@ -185,6 +185,15 @@ def fight_monster(
     if monster.location_id != inv.location_id:
         raise CombatError("Монстр не в вашей локации")
 
+    # Культист: «*»-статы (Сизигия/Ньярлатхотеп) пересчитываются на
+    # момент боя — с учётом жетонов Древних у сражающегося сыщика.
+    from apps.game.engine import ancients
+
+    if ancients.is_cultist_name(monster.name):
+        monster = ancients.apply_cultist_panel(
+            monster, game, player_id=player_id)
+        _update_monster(game, monster)
+
     result = FightResult(token_id=token_id, monster=monster.name)
 
     # 0. Пассивные эффекты инвентаря в бою (on_combat): модификаторы

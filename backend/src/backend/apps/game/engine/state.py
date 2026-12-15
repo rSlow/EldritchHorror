@@ -951,7 +951,7 @@ def build_initial_state(
     # Бедствия («Разрушенные города») — если дополнение включено
     disaster_deck = disasters_mod.build_disaster_deck(game, rng=rng)
 
-    return GameState(
+    state = GameState(
         mythos_deck=list(mythos_deck),
         mythos_index=0,
         mystery_deck=mystery_deck,
@@ -976,6 +976,11 @@ def build_initial_state(
         unique_deck=unique_deck,
         asset_reserve=reserve_ids,
     )
+    # Подготовка Мира грёз: три портала (если поле «dl» в партии)
+    from apps.game.engine import portals as portals_mod
+
+    portals_mod.setup_portals(state, rng=rng)
+    return state
 
 
 def get_investigator(game: Game, player_id: int) -> "InvestigatorState | None":

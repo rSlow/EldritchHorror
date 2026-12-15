@@ -1670,3 +1670,66 @@ personal/disasters`), `manage.py check` чист, `mark_effects --validate`
 
 **Следующий шаг:** блок 7 (мелочи), затем разметка контента.
 
+
+### Сессия 15.12.2026 (продолжение-11) — Блок 7 (мелочи): enum'ы, порталы Мира грёз, look_gate_tokens, «*»-статы культистов
+
+- **Slice A — `LocationType`/`Phase` (str-enum)** в `state_models.py`
+  (`LocationType`: city/wild/sea; `Phase`: action/encounter/mythos).
+  Типизированы: `LocationTypeCondition.value`, `ForEachInvestigatorStep.
+  location_type`, `ChoosePlayerStep.location_type` (`effect_models.py`),
+  `TurnState.phase` (`Phase | Literal[""]`, `use_enum_values=True`),
+  `WorldLocation.type` (`LocationType | Literal[""]`). В JSON остаются
+  прежние строки; константы `PHASE_*` в `phases.py`; сравнения в
+  `actions.py`/`disasters.py` переведены на enum.
+- **Slice B — переворот жетонов врат и порталы Мира грёз**.
+  `GateToken.face_up` (`exclude_if` — в JSON только при True);
+  `DreamPortal(location_id, dreamlands_location_id)` и `GameState.
+  portals`; `tokens.reveal_gate_tokens` / `shuffle_gate_stack` /
+  `rearrange_gate_tokens`; новый `engine/portals.py`: `spawn_portal`,
+  `setup_portals`, `portal_edges`, `neighbors`, `path_type`,
+  `portal_target`, `has_portal`, `is_dreamlands_location`. Порталы
+  учитываются в `mythos.open_gate` (врата с локации портала — в Мире
+  грёз), `state.build_initial_state`, `actions.do_move`/
+  `do_local_move`, `effects.nearest_location`/`choose_location`/
+  `in_neighbor_location`. Публичный state (`services._public_deck`)
+  отдаёт перевёрнутые жетоны ключом `revealed`.
+- **Slice C — «посмотреть N верхних жетонов» кроме Акачи**:
+  `_op_look_gate_tokens` (`LookGateTokensStep`: `count` по умолчанию 3,
+  `prompt`, `steps`; `LookGateTokensLog`: `tokens`, `pending`,
+  `pending_id`, `skipped`, `log`). Создаёт `PendingOption` на каждый
+  просмотренный жетон (`kind="gate_tokens"`), ответ `/reaction`:
+  `choice={"gate_tokens_top": [...], "gate_tokens_bottom": [...]}`
+  (индексы среди верхних жетонов; только один список может быть неполным —
+  остальные возвращаются наверх в исходном порядке; валидация через
+  `tokens.rearrange_gate_tokens`). `reactions.build_gate_tokens_pending`
+  + `_resolve_gate_tokens`; отложенные `steps` видят
+  `$choice.gate_tokens_top`/`gate_tokens_bottom` (id локаций).
+  Акачи по-прежнему использует свой `choose_gate_token`.
+- **Slice D — динамические «*»-статы культистов** (`ancients.py`):
+  `_parse_cultist_skill`, `_cultist_panel_text`, `red_omen_elder_tokens`,
+  `investigator_elder_tokens`, `syzygy_bonus`, `horror_from_own_elder_
+  tokens`, `_dynamic_cultist_amount`, `_cultist_check_at`, `cultist_checks
+  (game, player_id=None)`, `cultist_toughness` (раскрывает `*`),
+  `apply_cultist_panel(monster, game, *, player_id=None)`. Сизигия:
+  ужас и стойкость = жетоны Древних на красном делении круга знамений
+  + 1. Ньярлатхотеп: ужас = «ваши жетоны Древних» сражающегося сыщика
+  (нужен `player_id`; без него ужас не меняется). `combat.fight_monster`
+  пересчитывает панель культиста перед проверкой ужаса.
+- **DSL-операция `reveal_gate_tokens`** (`RevealGateTokensStep`: `count`
+  по умолчанию 1, `shuffle` по умолчанию False; `RevealGateTokensLog`:
+  `tokens`, `shuffled`, `skipped`) — переворот верхних жетонов врат лицом
+  вверх (`tokens.reveal_gate_tokens`); `shuffle=true` — сначала
+  `tokens.shuffle_gate_stack` (все жетоны снова лицом вниз), как 3158.
+  Закрывает разметку карт Мира грёз про «перевёрнутый верхний жетон врат»
+  (3158, 3161, 4528, 4535, 955, 717–720, 335, 4122).
+- **Тесты**: новый `tests/test_portals.py` (24: `GateRevealTests`,
+  `PortalTests`, `LookGateTokensTests`, `RevealGateTokensOpTests`),
+  `DynamicCultistStatsTests` и `CultistCombatDynamicTests` в
+  `test_ancients.py`, обновлён `test_public_state.py` (`revealed`). Всего
+  **897 OK**, `manage.py check` чистый, `mark_effects --validate` ок.
+- Доки: `docs/effects.md` (`look_gate_tokens`, `reveal_gate_tokens`,
+  `pending kind="gate_tokens"`),
+  `docs/backlog.md` (блок 7 закрыт, порталы/`look_gate_tokens`/«*»-статы),
+  `docs/HANDOFF.md`.
+
+**Следующий шаг:** разметка контента (см. HANDOFF, «Следующий шаг»).

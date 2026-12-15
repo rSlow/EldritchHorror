@@ -23,12 +23,12 @@
 from __future__ import annotations
 
 from apps.game.models import Game, Player
-from apps.game.engine.state_models import TurnState
+from apps.game.engine.state_models import Phase, TurnState
 
-# Фазы раунда в порядке прохождения
-PHASE_ACTION = "action"
-PHASE_ENCOUNTER = "encounter"
-PHASE_MYTHOS = "mythos"
+# Фазы раунда в порядке прохождения (значения — строки из enum `Phase`)
+PHASE_ACTION = Phase.ACTION.value
+PHASE_ENCOUNTER = Phase.ENCOUNTER.value
+PHASE_MYTHOS = Phase.MYTHOS.value
 PHASE_ORDER = (PHASE_ACTION, PHASE_ENCOUNTER, PHASE_MYTHOS)
 
 # Максимум действий за ход в фазе действий

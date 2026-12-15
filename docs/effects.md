@@ -306,6 +306,7 @@
 | `grant`    | Передача действия (Этап 3)                | согласиться/отказаться |
 | `confirm`  | Pre-flight выбор опций «можете» (`engine/options.py`) | `choice={"selected": [id, ...]}` |
 | `gate_token` | Выбор верхнего жетона врат (`op=choose_gate_token`) | `choice={"gate_token": N}` |
+| `gate_tokens` | Перекладка верхних жетонов врат (`op=look_gate_tokens`) | `choice={"gate_tokens_top": [...], "gate_tokens_bottom": [...]}` (индексы среди просмотренных) |
 | `item`     | Выбор карты из резерва (`gain_item` с `from_reserve`, несколько подходящих) | `choice={"card_id": N}` |
 
 Поля модели:
@@ -889,6 +890,8 @@ kind="elder"`); условия `ongoing_at_least`, `card_tokens_at_least`
 | `awaken_ancient`  | —                                           | Перевернуть лист Древнего (`mythos.awaken`: `ancient_awakened`, последняя тайна, триггеры `on_awakening`); идемпотентно, `AwakenAncientLog.awakened` |
 | `resolve_encounter` | `kind?`, `ignore_ambush?`, `player_id?`   | Разыграть контакт (`encounters.resolve_encounter`) — возобновление после засады 3100 (`ignore_ambush` отключает повторную засаду) |
 | `choose_gate_token` | `count?` (по умолчанию 2), `prompt?`, `steps` | Посмотреть верхние жетоны врат и выбрать один: выбранный — наверх стопки, остальные — под низ; при нехватке сброс кладётся под низ; `pending_choice` (kind=gate_token), ответ `choice={"gate_token": N}` |
+| `look_gate_tokens` | `count?` (по умолчанию 3), `prompt?`, `steps` | Посмотреть `count` верхних жетонов врат и разложить заново (328 «Предсказание будущего», 955 «Видения»): любые — под низ стопки, остальные — наверх в любом порядке; `pending_choice` (kind=gate_tokens), ответ `choice={"gate_tokens_top": [...], "gate_tokens_bottom": [...]}` (индексы среди просмотренных; только один список — остальные возвращаются наверх в исходном порядке); в отложенных `steps` — `$choice.gate_tokens_top`/`$choice.gate_tokens_bottom` (id локаций); при <2 жетонах — `skipped`, стопка не меняется |
+| `reveal_gate_tokens` | `count?` (по умолчанию 1), `shuffle?` | Перевернуть верхние `count` жетонов врат лицом вверх в стопке (Мир грёз: `GateToken.face_up`; лежит так, пока жетон не возьмут или стопку не перемешают); `shuffle=true` — сначала перемешать стопку (все жетоны снова лицом вниз), как 3158 «Перемешайте стопку врат и переверните верхний жетон врат»; при нехватке жетонов сброс кладётся под низ (`RevealGateTokensLog`: `tokens`, `shuffled`, `skipped`) |
 | `choose_player`   | `player_id?`, `exclude_self?`, `location_type?`, `steps`, `prompt?` | Выбор сыщика игроком: `pending_choice` (kind=player), шаги с `$choice.player_id`; один вариант — сразу; `location_type` (city/wild/sea) фильтрует варианты |
 | `grant_action`    | `target`, `action?`, `skill?`, `modifier?`  | Выдать сыщику доп. действие (вне очереди, `turn.granted_actions`); `action` ограничивает вид действия; `skill`+`modifier` — временный модификатор навыка на это действие |
 | `modify_cost`     | `amount?`, `min?`                           | Пассивка: изменить цену карт резерва (читает `do_acquire`; Боб: −1, min 1) |

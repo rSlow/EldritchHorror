@@ -445,6 +445,14 @@ def open_gate(
             location = candidates[0]
         symbol = symbol or omen_symbol(game)
 
+    # Портал в Мир грёз: врата с локации с порталом открываются в
+    # локации Мира грёз, указанной на жетоне портала (engine/portals.py).
+    from apps.game.engine import portals
+
+    target = portals.portal_target(state, location)
+    if target:
+        location = target
+
     state.gates.append(Gate(
         location_id=location, symbol=symbol,
         token_location_id=(

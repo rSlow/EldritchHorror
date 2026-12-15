@@ -91,6 +91,8 @@ OPS = (
     "choose_location",
     "choose_monster",
     "choose_gate_token",
+    "look_gate_tokens",
+    "reveal_gate_tokens",
     "choose_player",
     "forbid_encounter",
     "forbid_rest",
@@ -2123,7 +2125,7 @@ def _op_nearest_location(
     Результат кладётся в поле модели с именем store_as (строка/None).
     Возвращает {"op": "nearest_location", "location": ..., "found": bool}.
     """
-    from apps.game.engine import paths
+    from apps.game.engine import paths, portals
 
     state = _state(game)
     kind = step.target_kind
@@ -2170,7 +2172,7 @@ def _op_nearest_location(
         queue = [start]
         while queue:
             loc = queue.pop(0)
-            for edge in paths.neighbors(loc):
+            for edge in portals.neighbors(state, loc):
                 nxt = edge["to"]
                 if nxt in distances:
                     continue
@@ -2347,6 +2349,87 @@ def _op_choose_gate_token(
     )
     return log_models.ChooseGateTokenLog(
         tokens=list(top), pending=True, pending_id=pending.id)
+
+
+def _op_look_gate_tokens(
+    game, step: effect_models.LookGateTokensStep, ctx: EffectContext
+):
+    """Посмотреть N верхних жетонов врат и разложить их заново.
+
+    Показывает `count` верхних жетонов стопки врат; если в стопке не
+    хватает — сброс перемешивается и кладётся под низ стопки
+    (`tokens.ensure_gate_tokens`). Игрок раскладывает их
+    (`pending kind="gate_tokens"`): любые — под низ стопки, остальные —
+    наверх в любом порядке (`tokens.rearrange_gate_tokens`). Если жетонов
+    меньше двух — выбора нет (`skipped`), стопка не меняется.
+    """
+    from apps.game.engine import reactions, tokens
+
+    state = _state(game)
+    if state.gate_deck is None:
+        return log_models.LookGateTokensLog(
+            skipped="стопка жетонов врат не смоделирована")
+    count = max(1, int(step.count or 1))
+    tokens.ensure_gate_tokens(state, count, ctx.rng or random.Random())
+    top = state.gate_deck.peek_top(count)
+    _save_state(game, state)
+    if len(top) < 2:
+        return log_models.LookGateTokensLog(
+            tokens=list(top),
+            skipped="в стопке меньше 2 жетонов врат")
+    pid = _target_player_id(step, ctx)
+    choices: list[PendingOption] = []
+    for index, token in enumerate(top):
+        place = state.world.get(token.location_id)
+        place_name = place.name if place is not None else token.location_id
+        choices.append(PendingOption(
+            id=str(index),
+            owner_id=pid,
+            kind="gate_token",
+            label=f"{place_name} ({token.symbol})",
+            data={
+                "location_id": token.location_id,
+                "symbol": token.symbol,
+                "index": index,
+            },
+        ))
+    bound_steps = [bind_ctx(s.model_dump(), ctx) for s in step.steps]
+    pending = reactions.build_gate_tokens_pending(
+        game, player_id=pid, choices=choices, steps=bound_steps,
+        prompt=step.prompt, location=ctx.location or None,
+    )
+    return log_models.LookGateTokensLog(
+        tokens=list(top), pending=True, pending_id=pending.id)
+
+
+def _op_reveal_gate_tokens(
+    game, step: effect_models.RevealGateTokensStep, ctx: EffectContext
+):
+    """Перевернуть верхние `count` жетонов врат лицом вверх.
+
+    Правило Мира грёз: перевёрнутый в стопке жетон лежит лицом вверх, пока
+    его не возьмут из стопки или не перемешают стопку. `shuffle=True` —
+    сначала перемешать стопку врат (`tokens.shuffle_gate_stack`, все
+    жетоны снова лицом вниз), как «перемешайте стопку врат и переверните
+    верхний жетон врат» (3158). При нехватке жетонов в стопке сброс
+    перемешивается и кладётся под низ (`tokens.reveal_gate_tokens`).
+    """
+    from apps.game.engine import tokens
+
+    state = _state(game)
+    if state.gate_deck is None:
+        return log_models.RevealGateTokensLog(
+            skipped="стопка жетонов врат не смоделирована")
+    rng = ctx.rng or random.Random()
+    if step.shuffle:
+        tokens.shuffle_gate_stack(state, rng)
+    revealed = tokens.reveal_gate_tokens(
+        state, max(1, int(step.count or 1)), rng)
+    _save_state(game, state)
+    return log_models.RevealGateTokensLog(
+        tokens=list(revealed),
+        shuffled=bool(step.shuffle),
+        skipped=None if revealed else "стопка и сброс жетонов врат пусты")
 
 
 def _op_skip_damage(game, step: effect_models.SkipDamageStep, ctx: EffectContext):
@@ -2653,7 +2736,7 @@ def _op_choose_location(
     ctx.player_id; если это не сыщик партии (напр. Расплата с
     player_id=0) — первый сыщик (наименьший id).
     """
-    from apps.game.engine import paths, reactions
+    from apps.game.engine import paths, portals, reactions
 
     state = _state(game)
     base = resolve_location_id(
@@ -2669,13 +2752,13 @@ def _op_choose_location(
         options = _locations_within(state, base, int(step.max_distance))
     elif step.path_type and base:
         options = [
-            edge["to"] for edge in paths.neighbors(base)
+            edge["to"] for edge in portals.neighbors(state, base)
             if edge.get("type") == step.path_type
         ]
     elif step.any_location:
         options = [loc for loc in state.world if loc != base]
     elif step.adjacent and base:
-        options = [edge["to"] for edge in paths.neighbors(base)]
+        options = [edge["to"] for edge in portals.neighbors(state, base)]
     else:
         options = []
     options = [loc for loc in options if loc]
@@ -4211,6 +4294,8 @@ _HANDLERS = {
     "choose_location": _op_choose_location,
     "choose_monster": _op_choose_monster,
     "choose_gate_token": _op_choose_gate_token,
+    "look_gate_tokens": _op_look_gate_tokens,
+    "reveal_gate_tokens": _op_reveal_gate_tokens,
     "choose_player": _op_choose_player,
     "modify_cost": _op_modify_cost,
     "acquire_gift": _op_acquire_gift,
@@ -4476,11 +4561,16 @@ def evaluate_condition(
         )
         return inv.location_id == loc
     if ctype == "in_neighbor_location":
-        from apps.game.engine import paths
+        from apps.game.engine import paths, portals
+        state_cond = _state(game)
         loc = resolve_location_id(
-            _state(game).world, _resolve(condition.location, ctx)
+            state_cond.world, _resolve(condition.location, ctx)
         )
-        return bool(loc) and paths.are_neighbors(inv.location_id, loc)
+        return bool(loc) and (
+            paths.are_neighbors(inv.location_id, loc)
+            or portals.path_type(
+                state_cond, inv.location_id, loc) is not None
+        )
     if ctype == "health_below":
         return inv.health < condition.amount
     if ctype == "sanity_below":

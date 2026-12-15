@@ -1136,12 +1136,24 @@ HIDDEN_DECK_KEYS = (
 
 
 def _public_deck(deck: dict[str, Any]) -> dict[str, Any]:
-    """Публичный вид колоды: остаток и сброс (порядок карт скрыт)."""
-    cards = deck.get("cards") or []
-    return {
+    """Публичный вид колоды: остаток и сброс (порядок карт скрыт).
+
+    Жетоны врат, перевёрнутые лицом вверх в стопке (`face_up`, Мир грёз),
+    открыты по правилам — отдаются списком `revealed` (порядок стопки при
+    этом не раскрывается: остальные жетоны скрыты).
+    """
+    cards = list(deck.get("cards") or [])
+    result: dict[str, Any] = {
         "remaining": len(cards),
         "discard": list(deck.get("discard") or []),
     }
+    revealed = [
+        card for card in cards
+        if isinstance(card, dict) and card.get("face_up")
+    ]
+    if revealed:
+        result["revealed"] = revealed
+    return result
 
 
 def _public_state(state: dict[str, Any]) -> dict[str, Any]:

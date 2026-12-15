@@ -131,6 +131,88 @@ def ensure_gate_tokens(
     state.gate_deck.ensure_cards(count, rng or random.Random())
 
 
+def reveal_gate_tokens(
+    state: GameState, count: int = 1, rng: random.Random | None = None
+) -> list[GateToken]:
+    """Переворачивает верхние `count` жетонов врат в стопке лицом вверх.
+
+    Правило Мира грёз: перевёрнутые в стопке жетоны лежат в стопке лицом
+    вверх, пока их не возьмут из стопки или не перемешают стопку. При
+    нехватке жетонов в стопке сброс перемешивается и кладётся ПОД низ
+    стопки (`ensure_gate_tokens`).
+
+    Возвращает перевёрнутые жетоны (сверху вниз); пустой список — модель
+    жетонов не используется (`gate_deck is None`) или стопка и сброс пусты.
+    """
+    if state.gate_deck is None:
+        return []
+    count = max(1, int(count))
+    ensure_gate_tokens(state, count, rng or random.Random())
+    top = state.gate_deck.peek_top(count)
+    for token in top:
+        token.face_up = True
+    return top
+
+
+def shuffle_gate_stack(
+    state: GameState, rng: random.Random | None = None
+) -> None:
+    """Перемешивает стопку жетонов врат (правило Мира грёз).
+
+    Все перевёрнутые лицом вверх жетоны снова ложатся лицом вниз; сброс
+    со стопкой не смешивается (если стопка пуста — сброс перемешивается
+    и становится стопкой лицом вниз, как `Deck.reshuffle`).
+    """
+    deck = state.gate_deck
+    if deck is None:
+        return
+    rng = rng or random.Random()
+    if deck.cards:
+        rng.shuffle(deck.cards)
+    else:
+        deck.reshuffle(rng)
+    for token in deck.cards:
+        token.face_up = False
+
+
+def rearrange_gate_tokens(
+    state: GameState,
+    top_indices: list[int],
+    bottom_indices: list[int],
+    count: int,
+) -> list[GateToken] | None:
+    """Раскладывает просмотренные верхние жетоны врат заново.
+
+    Правило карт «посмотрите N верхних жетонов врат; положите любые из
+    них под низ стопки, остальные верните наверх стопки в любом порядке»:
+        top_indices    — индексы среди верхних `count` жетонов, которые
+                         возвращаются на верх стопки (порядок сверху вниз);
+        bottom_indices — индексы жетонов, которые кладутся под низ стопки
+                         (порядок сверху вниз: первый — ближе к стопке).
+    Все индексы 0..count-1 должны быть перечислены ровно по одному разу.
+    Флаги `face_up` у жетонов сохраняются.
+
+    Возвращает новые верхние жетоны (сверху вниз) или None — при неверных
+    индексах / нехватке жетонов в стопке / отсутствии модели жетонов.
+    """
+    deck = state.gate_deck
+    if deck is None:
+        return None
+    count = int(count)
+    top = list(deck.cards[:count])
+    if count <= 0 or len(top) < count:
+        return None
+    top_indices = [int(i) for i in top_indices]
+    bottom_indices = [int(i) for i in bottom_indices]
+    if sorted(top_indices + bottom_indices) != list(range(count)):
+        return None
+    new_top = [top[i] for i in top_indices]
+    new_bottom = [top[i] for i in bottom_indices]
+    rest = list(deck.cards[count:])
+    deck.cards = new_top + rest + new_bottom
+    return new_top
+
+
 def return_gate_token(
     state: GameState,
     *,

@@ -514,6 +514,35 @@ class ChooseGateTokenLog(LogEntryBase):
     log: list["EffectLogEntry"] = Field(default_factory=list)
 
 
+class LookGateTokensLog(LogEntryBase):
+    """op=look_gate_tokens: просмотр N верхних жетонов врат и перекладка.
+
+    `tokens` — верхние жетоны (что игрок увидел); `pending=True` — задан
+    вопрос (`choice={"gate_tokens_top": [...], "gate_tokens_bottom":
+    [...]}`); `skipped` — почему пропущено.
+    """
+
+    op: Literal["look_gate_tokens"] = "look_gate_tokens"
+    tokens: list[GateToken] = Field(default_factory=list)
+    pending: bool = False
+    pending_id: str | None = None
+    skipped: str | None = None
+    log: list["EffectLogEntry"] = Field(default_factory=list)
+
+
+class RevealGateTokensLog(LogEntryBase):
+    """op=reveal_gate_tokens: верхние жетоны врат перевёрнуты лицом вверх.
+
+    `tokens` — перевёрнутые жетоны (сверху вниз); `shuffled` — перед этим
+    стопка врат перемешана; `skipped` — почему пропущено.
+    """
+
+    op: Literal["reveal_gate_tokens"] = "reveal_gate_tokens"
+    tokens: list[GateToken] = Field(default_factory=list)
+    shuffled: bool = False
+    skipped: str | None = None
+
+
 class ModifyDoomLog(LogEntryBase):
     """op=modify_doom: изменение безысходности.
 
@@ -998,6 +1027,8 @@ LOG_MODELS = (
     ChooseLocationLog,
     ChooseMonsterLog,
     ChooseGateTokenLog,
+    LookGateTokensLog,
+    RevealGateTokensLog,
     ChoosePlayerLog,
     ModifyCostLog,
     AcquireGiftLog,
@@ -1068,6 +1099,8 @@ for _model in (
     ChooseLocationLog,
     ChooseMonsterLog,
     ChooseGateTokenLog,
+    LookGateTokensLog,
+    RevealGateTokensLog,
     ChoosePlayerLog,
     OptionalLog,
     CloseGateLog,

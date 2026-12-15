@@ -52,6 +52,31 @@ ItemType = Literal["asset", "spell", "artifact", "condition", "unique"]
 # Итог партии по правилам (`GameState.outcome`): победа/поражение сыщиков.
 GameOutcome = Literal["victory", "defeat"]
 
+
+class LocationType(str, Enum):
+    """Тип локации поля (world.json: city/wild/sea).
+
+    Наследуется от str: в JSON (`Game.state`, разметка) остаются прежние
+    строки, сравнения со строками работают. `use_enum_values=True` у
+    моделей-потребителей (`WorldLocation`, DSL-шаги) пишет строку.
+    """
+
+    CITY = "city"
+    WILD = "wild"
+    SEA = "sea"
+
+
+class Phase(str, Enum):
+    """Фаза раунда (`TurnState.phase`, `Game.current_phase`).
+
+    Порядок фаз — `phases.PHASE_ORDER` (действия → контакты → миф).
+    """
+
+    ACTION = "action"
+    ENCOUNTER = "encounter"
+    MYTHOS = "mythos"
+
+
 class Choice(BaseModel):
     """Произвольный выбор игрока (ключи задаёт разметка карты).
 
@@ -514,12 +539,32 @@ class GateToken(BaseModel):
     """Жетон врат (стопка/сброс): локация на лице и знак знамения.
 
     `location_id` — локация, указанная на лицевой стороне жетона.
+    `face_up` — жетон перевёрнут лицом вверх прямо в стопке (эффекты
+    Мира грёз): лежит так, пока жетон не возьмут из стопки или стопку
+    не перемешают (`tokens.shuffle_gate_stack`).
     """
 
     model_config = ConfigDict(extra="allow")
 
     location_id: str
     symbol: str = ""
+    # В JSON пишется только при True (лицом вверх в стопке Мира грёз)
+    face_up: bool = Field(default=False, exclude_if=lambda v: not v)
+
+
+class DreamPortal(BaseModel):
+    """Жетон портала в Мир грёз (`GameState.portals`).
+
+    `location_id` — локация основного поля, где лежит портал;
+    `dreamlands_location_id` — локация Мира грёз, указанная на жетоне
+    портала: связана с `location_id` местным путём, а врата с локации
+    портала открываются именно там (см. engine/portals.py).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    location_id: str
+    dreamlands_location_id: str
 
 
 class ClueToken(BaseModel):
@@ -580,9 +625,9 @@ class GrantedAction(BaseModel):
 class TurnState(BaseModel):
     """Прогресс фаз/ходов (Game.state["turn"])."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", use_enum_values=True)
 
-    phase: str = ""
+    phase: Phase | Literal[""] = ""
     active_player_id: int | None = None
     actions_done: list[str] = Field(default_factory=list)
     passed: list[int] = Field(default_factory=list)
@@ -833,6 +878,10 @@ class PendingChoice(BaseModel):
       (`op=choose_gate_token`, Акачи): `choices` (`PendingOption`,
       id — индекс среди верхних жетонов), ответ `/reaction` с
       `choice={"gate_token": N}`.
+    - `kind="gate_tokens"` — перекладка просмотренных верхних жетонов
+      врат (`op=look_gate_tokens`): `choices` (`PendingOption`, id —
+      индекс среди верхних жетонов), ответ `/reaction` с
+      `choice={"gate_tokens_top": [...], "gate_tokens_bottom": [...]}`.
     - `kind="item"` — выбор карты из резерва («возьмите актив из
       резерва», `gain_item` с `from_reserve`): `options` (id карт
       строками), `choices` (`PendingOption` с названием/ценой), `steps`
@@ -852,7 +901,7 @@ class PendingChoice(BaseModel):
     id: str
     kind: Literal[
         "reaction", "optional", "grant", "combat", "location", "skill",
-        "player", "monster", "confirm", "gate_token", "item",
+        "player", "monster", "confirm", "gate_token", "gate_tokens", "item",
     ] = "reaction"
     player_id: int
     card_id: int | None = None
@@ -900,12 +949,12 @@ class WorldLocation(BaseModel):
     Ключ карты — стабильный id локации (lookup по хэшу).
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", use_enum_values=True)
 
     id: str = ""
     name: str = ""
     kind: str = ""          # city | wild | space | mark
-    type: str = ""          # city | wild | sea | ""
+    type: LocationType | Literal[""] = ""   # city | wild | sea | ""
     decks: list[str] = Field(default_factory=list)
     linked_cards: list[int] = Field(default_factory=list)
     field: str = ""
@@ -1066,6 +1115,8 @@ class GameState(BaseModel):
     investigators: dict[int, InvestigatorState] = Field(default_factory=dict)
     monsters: list[Monster] = Field(default_factory=list)
     gates: list[Gate] = Field(default_factory=list)
+    # Порталы в Мир грёз (дополнение dl): локация поля ↔ локация Мира грёз
+    portals: list[DreamPortal] = Field(default_factory=list)
     clues_on_board: list[ClueOnBoard] = Field(default_factory=list)
     rumors: list[OngoingCard] = Field(default_factory=list)
     processes: list[OngoingCard] = Field(default_factory=list)

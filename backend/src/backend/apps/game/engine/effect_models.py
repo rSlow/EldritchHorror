@@ -39,6 +39,7 @@ from pydantic import (
 from apps.game.engine.state_models import (
     ConditionCode,
     ItemType,
+    LocationType,
     MonsterCheck,
     OptionalCost,
     Skill,
@@ -131,7 +132,7 @@ class LocationTypeCondition(ConditionBase):
     """Локация сыщика указанного типа: city/wild/sea (type=location_type)."""
 
     type: Literal["location_type"] = "location_type"
-    value: Literal["city", "wild", "sea"]
+    value: LocationType
 
 
 class InLocationCondition(ConditionBase):
@@ -1266,7 +1267,7 @@ class ForEachInvestigatorStep(StepBase):
 
     op: Literal["for_each_investigator"] = "for_each_investigator"
     same_location: bool = False
-    location_type: Literal["city", "wild", "sea"] | None = None
+    location_type: LocationType | None = None
     steps: list["Step"] = Field(default_factory=list)
 
 
@@ -1452,6 +1453,46 @@ class ChooseGateTokenStep(StepBase):
     steps: list["Step"] = Field(default_factory=list)
 
 
+class LookGateTokensStep(StepBase):
+    """Посмотреть верхние жетоны врат и разложить их заново
+    (op=look_gate_tokens).
+
+    Верхние `count` жетонов стопки врат показываются игроку (лог
+    `LookGateTokensLog.tokens`); он раскладывает их заново: любые —
+    под низ стопки (`gate_tokens_bottom`, первый — ближе к остальной
+    стопке), остальные — наверх в любом порядке (`gate_tokens_top`,
+    сверху вниз). Ответ — `/reaction` с `choice={"gate_tokens_top":
+    [...], "gate_tokens_bottom": [...]}` (индексы среди верхних жетонов);
+    если передан только один список — остальные жетоны возвращаются
+    наверх в исходном порядке. Если в стопке не хватает жетонов, сброс
+    перемешивается и кладётся под низ стопки. В отложенных `steps`
+    доступны `$choice.gate_tokens_top` и `$choice.gate_tokens_bottom`
+    (списки id локаций жетонов в новом порядке).
+    """
+
+    op: Literal["look_gate_tokens"] = "look_gate_tokens"
+    count: int = 3
+    prompt: str = ""
+    steps: list["Step"] = Field(default_factory=list)
+
+
+class RevealGateTokensStep(StepBase):
+    """Перевернуть верхние жетоны врат лицом вверх (op=reveal_gate_tokens).
+
+    Правило Мира грёз: перевёрнутый в стопке жетон лежит лицом вверх,
+    пока его не возьмут из стопки или не перемешают стопку
+    (`tokens.reveal_gate_tokens`). `count` — сколько верхних жетонов
+    перевернуть (по умолчанию 1). `shuffle=True` — сначала перемешать
+    стопку врат (все жетоны снова лицом вниз), как «перемешайте стопку
+    врат и переверните верхний жетон врат» (3158). При нехватке жетонов
+    в стопке сброс перемешивается и кладётся под низ стопки.
+    """
+
+    op: Literal["reveal_gate_tokens"] = "reveal_gate_tokens"
+    count: int = 1
+    shuffle: bool = False
+
+
 class ChoosePlayerStep(StepBase):
     """Выбор сыщика игроком (op=choose_player).
 
@@ -1464,7 +1505,7 @@ class ChoosePlayerStep(StepBase):
     op: Literal["choose_player"] = "choose_player"
     player_id: Ref | None = None
     exclude_self: bool = True
-    location_type: Literal["city", "wild", "sea"] | None = None
+    location_type: LocationType | None = None
     steps: list["Step"] = Field(default_factory=list)
     prompt: str = ""
 
@@ -1736,6 +1777,8 @@ STEP_MODELS = (
     AwakenAncientStep,
     ResolveEncounterStep,
     ChooseGateTokenStep,
+    LookGateTokensStep,
+    RevealGateTokensStep,
     ChoosePlayerStep,
     ModifyCostStep,
     AcquireGiftStep,
@@ -1881,6 +1924,7 @@ for _model in (
     ChooseLocationStep,
     ChooseMonsterStep,
     ChooseGateTokenStep,
+    LookGateTokensStep,
     AmbushStep,
     ExtraEffect,
 ):

@@ -43,6 +43,20 @@ CULTIST_NAME = "Культист"
 _CULTIST_CHECK_RE = re.compile(
     r"\[\s*([^\]]+?)\s*\]\s*([+−-]\s*\d+)?"
 )
+# Динамические «*»-статы культиста, Сизигия: «Ужас и стойкость равны
+# количеству жетонов Древних на красном делении круга знамений + 1».
+_RED_OMEN_STATS_RE = re.compile(
+    r"ужас\s+и\s+стойкость\s+равн\w*\s+количеству\s+жетонов\s+Древних"
+    r"\s+на\s+красном\s+делении\s+круга\s+знамений\s*\+\s*(\d+)",
+    re.IGNORECASE,
+)
+# Динамический «*»-ужас культиста, Ньярлатхотеп: «Ужас равен числу
+# имеющихся у вас жетонов Древних».
+_OWN_TOKENS_HORROR_RE = re.compile(
+    r"ужас\s+равен\s+(?:числу|количеству)\s+(?:имеющихся\s+у\s+вас\s+)?"
+    r"жетонов\s+Древних",
+    re.IGNORECASE,
+)
 # Правило Сизигии: «Если безысходность снижается до 0, сыщики проиграли.»
 _DEFEAT_ON_ZERO_RE = re.compile(
     r"безысходност\w*\s+снижается\s+до\s+0,\s*сыщики\s+проиграли",
@@ -163,19 +177,12 @@ def defeat_on_zero_doom(sheet: AncientSheet | None) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _parse_cultist_check(
-    raw_check: str, raw_value: str
-) -> MonsterCheck | None:
-    """Разбирает строку проверки культиста в `MonsterCheck`.
+def _parse_cultist_skill(raw_check: str) -> tuple[str, int] | None:
+    """Навык и модификатор проверки культиста: («Воля», −1).
 
-    Формат панели: `{"check": "[Воля] −1", "value": "2"}` — навык с
-    модификатором и количество потери при провале. Возвращает None:
-    - «—» — проверки нет;
-    - «*» — динамическая величина (панель Сизигии/Ньярлатхотепа,
-      размечается текстом панели, а не числом).
+    Возвращает None для «—» (проверки нет) и нераспознанных строк.
     """
     check = (raw_check or "").strip()
-    value = (raw_value or "").strip()
     if not check or check in ("—", "-", "–"):
         return None
     match = _CULTIST_CHECK_RE.search(check)
@@ -191,41 +198,160 @@ def _parse_cultist_check(
             modifier = int(raw_mod)
         except ValueError:
             modifier = 0
-    if not re.fullmatch(r"-?\d+", value):
-        # «*» — динамическая величина (ужас равен числу жетонов Древних и т.п.)
+    return skill, modifier
+
+
+def _parse_cultist_check(
+    raw_check: str, raw_value: str
+) -> MonsterCheck | None:
+    """Разбирает строку проверки культиста в `MonsterCheck`.
+
+    Формат панели: `{"check": "[Воля] −1", "value": "2"}` — навык с
+    модификатором и количество потери при провале. Возвращает None:
+    - «—» — проверки нет;
+    - «*» — динамическая величина (вычисляется `_dynamic_cultist_amount`
+      по тексту панели).
+    """
+    parsed = _parse_cultist_skill(raw_check)
+    if parsed is None:
         return None
+    value = (raw_value or "").strip()
+    if not re.fullmatch(r"-?\d+", value):
+        return None
+    skill, modifier = parsed
     return MonsterCheck(skill=skill, modifier=modifier, amount=int(value))
 
 
-def cultist_checks(
+def _cultist_panel_text(game: Game) -> str:
+    """Текст панели «Культисты» листа Древнего ("" если панели нет)."""
+    sheet = ancient_sheet(game)
+    if sheet is None or sheet.cultists is None:
+        return ""
+    return sheet.cultists.text or ""
+
+
+def red_omen_elder_tokens(game: Game) -> int:
+    """Сколько жетонов Древних лежит на красном делении круга знамений."""
+    from apps.game.engine import state as state_mod
+
+    state = state_mod.load_game_state(game)
+    return sum(
+        int(state.elder_tokens.omen.get(idx, 0))
+        for idx in omen_indices_for_symbol("красный")
+    )
+
+
+def investigator_elder_tokens(game: Game, player_id: int | None) -> int:
+    """«Ваши жетоны Древних» сыщика `player_id` (0, если нет)."""
+    from apps.game.engine import state as state_mod
+
+    if player_id is None:
+        return 0
+    state = state_mod.load_game_state(game)
+    return int(state.elder_tokens.investigators.get(int(player_id), 0))
+
+
+def syzygy_bonus(game: Game) -> int | None:
+    """Правило «*» Сизигии: (жетоны на красном делении круга) + N.
+
+    Возвращает N из текста панели «Культисты» («Ужас и стойкость равны
+    количеству жетонов Древних на красном делении круга знамений + 1»)
+    или None, если правила нет.
+    """
+    match = _RED_OMEN_STATS_RE.search(_cultist_panel_text(game))
+    return int(match.group(1)) if match else None
+
+
+def horror_from_own_elder_tokens(game: Game) -> bool:
+    """Правило «*» Ньярлатхотепа: «Ужас равен числу имеющихся у вас
+    жетонов Древних»."""
+    return bool(_OWN_TOKENS_HORROR_RE.search(_cultist_panel_text(game)))
+
+
+def _dynamic_cultist_amount(
+    game: Game, *, kind: str, player_id: int | None = None
+) -> int | None:
+    """Динамическая «*»-величина культиста (`kind` — "toughness"/
+    "horror"/"damage").
+
+    - Сизигия: ужас и стойкость = жетоны Древних на красном делении
+      круга знамений + N (N из текста панели, обычно 1);
+    - Ньярлатхотеп: ужас = «ваши жетоны Древних» у сыщика `player_id`
+      (если сыщик не известен — None, величина выяснится в бою).
+
+    Возвращает None, если правило для панели не распознано.
+    """
+    bonus = syzygy_bonus(game)
+    if bonus is not None:
+        return red_omen_elder_tokens(game) + bonus
+    if kind == "horror" and horror_from_own_elder_tokens(game):
+        if player_id is None:
+            return None
+        return investigator_elder_tokens(game, player_id)
+    return None
+
+
+def _cultist_check_at(
     game: Game,
+    checks: list[CultistCheck],
+    index: int,
+    *,
+    kind: str,
+    player_id: int | None = None,
+) -> MonsterCheck | None:
+    """Строка панели `index` как `MonsterCheck` (с раскрытием «*»)."""
+    if len(checks) <= index:
+        return None
+    raw_check, raw_value = checks[index].check, checks[index].value
+    parsed = _parse_cultist_check(raw_check, raw_value)
+    if parsed is not None:
+        return parsed
+    if (raw_value or "").strip() != "*":
+        return None
+    skill = _parse_cultist_skill(raw_check)
+    if skill is None:
+        return None
+    amount = _dynamic_cultist_amount(game, kind=kind, player_id=player_id)
+    if amount is None:
+        return None
+    return MonsterCheck(skill=skill[0], modifier=skill[1], amount=amount)
+
+
+def cultist_checks(
+    game: Game, player_id: int | None = None
 ) -> tuple[MonsterCheck | None, MonsterCheck | None]:
     """Проверки ужаса/ущерба культиста из панели листа Древнего.
 
-    Возвращает `(horror, damage)`; None — проверки нет («—» или «*»).
+    Возвращает `(horror, damage)`. None — проверки нет («—») или
+    «*»-величина не раскрывается (неизвестное правило / не передан
+    сыщик для правила «ваши жетоны Древних»). `player_id` — сыщик,
+    проходящий проверку ужаса (нужен для Ньярлатхотепа).
     """
     sheet = ancient_sheet(game)
     if sheet is None or sheet.cultists is None:
         return None, None
     checks = sheet.cultists.checks
-    horror = (
-        _parse_cultist_check(checks[0].check, checks[0].value)
-        if len(checks) > 0 else None
-    )
-    damage = (
-        _parse_cultist_check(checks[1].check, checks[1].value)
-        if len(checks) > 1 else None
-    )
+    horror = _cultist_check_at(
+        game, checks, 0, kind="horror", player_id=player_id)
+    damage = _cultist_check_at(game, checks, 1, kind="damage")
     return horror, damage
 
 
 def cultist_toughness(game: Game) -> int:
-    """Стойкость культиста из панели листа Древнего (`parse_toughness`)."""
+    """Стойкость культиста из панели листа Древнего (`parse_toughness`).
+
+    «*» раскрывается по тексту панели (Сизигия — жетоны Древних на
+    красном делении круга знамений + N); нераспознанное — `parse_toughness`.
+    """
     from apps.game.engine.state import parse_toughness
 
     sheet = ancient_sheet(game)
     raw = sheet.cultists.toughness if (
         sheet is not None and sheet.cultists is not None) else "1"
+    if str(raw).strip() == "*":
+        amount = _dynamic_cultist_amount(game, kind="toughness")
+        if amount is not None:
+            return amount
     return parse_toughness(raw, game)
 
 
@@ -234,17 +360,21 @@ def is_cultist_name(name: str) -> bool:
     return (name or "").strip().lower() == CULTIST_NAME.lower()
 
 
-def apply_cultist_panel(monster: Monster, game: Game) -> Monster:
+def apply_cultist_panel(
+    monster: Monster, game: Game, *, player_id: int | None = None
+) -> Monster:
     """Подменяет статы монстра «Культист» панелью листа Древнего.
 
     У всех Древних в колоде монстров есть только «Культист»; его
     стойкость/ужас/ущерб указаны на листе Древнего (панель «Культисты»).
-    Не-культист возвращается без изменений.
+    Динамические «*»-статы (Сизигия/Ньярлатхотеп) пересчитываются здесь;
+    `player_id` — сыщик в бою (для ужаса Ньярлатхотепа). Не-культист
+    возвращается без изменений.
     """
     if not is_cultist_name(monster.name):
         return monster
     monster.toughness = cultist_toughness(game)
-    horror, damage = cultist_checks(game)
+    horror, damage = cultist_checks(game, player_id=player_id)
     monster.horror = horror
     monster.damage = damage
     return monster

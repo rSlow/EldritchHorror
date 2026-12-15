@@ -29,6 +29,23 @@ class PublicStateTests(TestCase):
         }
         self.game.save(update_fields=["state"])
 
+    def test_gate_face_up_tokens_exposed_as_revealed(self):
+        self.game.state["gate_deck"] = {
+            "cards": [
+                {"location_id": "arkham", "symbol": "синий",
+                 "face_up": True},
+                {"location_id": "london", "symbol": "красный"},
+            ],
+            "discard": [],
+        }
+        self.game.save(update_fields=["state"])
+        state = services.get_game_state(self.game)["state"]
+        deck = state["gate_deck"]
+        self.assertEqual(deck["remaining"], 2)
+        self.assertNotIn("cards", deck)
+        self.assertEqual(deck["revealed"], [{
+            "location_id": "arkham", "symbol": "синий", "face_up": True}])
+
     def test_hides_deck_order_keeps_open_info(self):
         state = services.get_game_state(self.game)["state"]
         asset = state["asset_deck"]

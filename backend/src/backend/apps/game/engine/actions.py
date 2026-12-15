@@ -41,6 +41,7 @@ from apps.game.engine.state_models import (
     make_card_item,
     Choice,
     InvestigatorState,
+    LocationType,
     Monster,
     WorldLocation,
 )
@@ -732,7 +733,7 @@ def _is_city(game: Game, location: str) -> bool:
     """
     state = load_game_state(game)
     place = state.world.get(location)
-    if place is None or place.type != "city":
+    if place is None or place.type != LocationType.CITY:
         return False
     return location not in state.destroyed_cities
 
@@ -915,14 +916,15 @@ def do_travel(
     Проверяется, что локации соседние и тип пути соответствует способу
     перемещения.
     """
-    from apps.game.engine import paths
+    from apps.game.engine import paths, portals
 
     inv = _inv(game, player_id)
     if not to_location:
         raise ActionError("Не указана целевая локация")
 
     old = inv.location_id
-    world = load_game_state(game).world
+    state = load_game_state(game)
+    world = state.world
     to_id = _location_id(world, to_location)
     if not to_id:
         raise ActionError("Неизвестная локация")
@@ -932,7 +934,8 @@ def do_travel(
     if not old_id:
         raise ActionError("Неизвестная локация")
 
-    ptype = paths.path_type(old_id, to_id)
+    ptype = paths.path_type(old_id, to_id) or portals.path_type(
+        state, old_id, to_id)
     if ptype is None:
         raise ActionError("Локация не является соседней")
 
@@ -981,7 +984,7 @@ def do_local_move(
     расходует лимит действий. Учёт — в inv["local_paths_used"]
     (сбрасывается в начале раунда, phases._reset_round_flags).
     """
-    from apps.game.engine import paths
+    from apps.game.engine import paths, portals
 
     inv = _inv(game, player_id)
     if inv.delayed:
@@ -990,7 +993,8 @@ def do_local_move(
         raise ActionError("Не указана целевая локация")
 
     old = inv.location_id
-    world = load_game_state(game).world
+    state = load_game_state(game)
+    world = state.world
     to_id = _location_id(world, to_location)
     if not to_id:
         raise ActionError("Неизвестная локация")
@@ -1000,7 +1004,8 @@ def do_local_move(
     if not old_id:
         raise ActionError("Неизвестная локация")
 
-    ptype = paths.path_type(old_id, to_id)
+    ptype = paths.path_type(old_id, to_id) or portals.path_type(
+        state, old_id, to_id)
     if ptype != paths.PATH_LOCAL:
         raise ActionError("Локации не связаны местным путём")
 

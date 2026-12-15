@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 from django.test import TestCase
 
 from apps.game.engine import ancients, effect_hooks, effects, mythos, state
@@ -524,6 +526,135 @@ class AncientTriggerTests(AncientBase):
             self.game, "on_omen"))
         res = mythos.modify_doom(self.game, -1)
         self.assertEqual(res.doom, 14)
+
+
+class DynamicCultistStatsTests(AncientBase):
+    """Динамические «*»-статы культистов (Сизигия / Ньярлатхотеп)."""
+
+    SYZYGY = {
+        "toughness": "*",
+        "checks": [
+            {"check": "[Воля]", "value": "*"},
+            {"check": "[Сила]", "value": "2"},
+        ],
+        "text": "∗ Ужас и стойкость равны количеству жетонов Древних на "
+                "красном делении круга знамений + 1.",
+    }
+    NYARLATHOTEP = {
+        "toughness": "1",
+        "checks": [
+            {"check": "[Воля] −1", "value": "*"},
+            {"check": "[Сила]", "value": "2"},
+        ],
+        "text": "Ужас равен числу имеющихся у вас жетонов Древних.",
+    }
+
+    def test_syzygy_dynamic_toughness_and_horror(self):
+        self.make_ancient(name="Сизигия", cultists=self.SYZYGY)
+        # Красное деление круга знамений — индекс 2 (OMEN_SYMBOLS)
+        self.update_state(elder_tokens={"omen": {"2": 2}})
+        self.assertEqual(ancients.syzygy_bonus(self.game), 1)
+        self.assertEqual(ancients.red_omen_elder_tokens(self.game), 2)
+        self.assertEqual(ancients.cultist_toughness(self.game), 3)
+        horror, damage = ancients.cultist_checks(self.game)
+        self.assertEqual(horror, MonsterCheck(skill="Воля", modifier=0,
+                                              amount=3))
+        self.assertEqual(damage.amount, 2)
+        cultist = Monster(token_id=1, name="Культист", toughness=1)
+        ancients.apply_cultist_panel(cultist, self.game)
+        self.assertEqual(cultist.toughness, 3)
+        self.assertEqual(cultist.horror.amount, 3)
+
+    def test_syzygy_without_red_tokens(self):
+        self.make_ancient(name="Сизигия", cultists=self.SYZYGY)
+        # Жетоны на синем делении (индекс 1) не считаются
+        self.update_state(elder_tokens={"omen": {"1": 3}})
+        self.assertEqual(ancients.cultist_toughness(self.game), 1)
+        horror, _ = ancients.cultist_checks(self.game)
+        self.assertEqual(horror.amount, 1)
+
+    def test_nyarlathotep_horror_uses_investigator_tokens(self):
+        self.make_ancient(name="Ньярлатхотеп", cultists=self.NYARLATHOTEP)
+        self.assertTrue(ancients.horror_from_own_elder_tokens(self.game))
+        self.assertIsNone(ancients.syzygy_bonus(self.game))
+        self.update_state(elder_tokens={"investigators": {"7": 3}})
+        # Без сыщика «*»-ужас не раскрывается
+        horror, damage = ancients.cultist_checks(self.game)
+        self.assertIsNone(horror)
+        self.assertEqual(damage.amount, 2)
+        horror, _ = ancients.cultist_checks(self.game, player_id=7)
+        self.assertEqual(horror, MonsterCheck(skill="Воля", modifier=-1,
+                                              amount=3))
+        horror_0, _ = ancients.cultist_checks(self.game, player_id=8)
+        self.assertEqual(horror_0.amount, 0)
+        cultist = Monster(token_id=1, name="Культист", toughness=1)
+        ancients.apply_cultist_panel(cultist, self.game, player_id=7)
+        self.assertEqual(cultist.horror.amount, 3)
+        self.assertEqual(cultist.horror.modifier, -1)
+        self.assertEqual(cultist.toughness, 1)
+
+
+class CultistCombatDynamicTests(AncientBase):
+    """Бой с культистом: «*»-статы пересчитываются с учётом сыщика."""
+
+    def setUp(self):
+        super().setUp()
+        from apps.game.models import Player
+
+        self.users = []
+        self.players = []
+        for i in range(2):
+            u = User.objects.create_user(
+                email=f"dyn{i}@test.ru", password="x")
+            self.users.append(u)
+            self.players.append(Player.objects.create(
+                game=self.game, user=u, seat_order=i))
+        inv = {
+            "card_id": None, "name": "Test", "location_id": "arkham",
+            "health": 5, "max_health": 5, "sanity": 5, "max_sanity": 5,
+            "skills": {"Знания": 2, "Общение": 2, "Внимание": 2,
+                       "Сила": 3, "Воля": 3},
+            "skill_modifiers": {"Знания": 0, "Общение": 0, "Внимание": 0,
+                                "Сила": 0, "Воля": 0},
+            "inventory": {"assets": [], "spells": [], "artifacts": [],
+                          "conditions": [], "tickets": [], "clues": [],
+                          "focus": []},
+            "defeated": False, "delayed": False, "local_actions_used": [],
+        }
+        self.update_state(
+            investigators={
+                str(self.players[0].id): dict(inv),
+                str(self.players[1].id): dict(inv),
+            },
+            elder_tokens={"investigators": {str(self.players[0].id): 2}},
+        )
+
+    def test_combat_recomputes_nyarlathotep_horror_for_fighter(self):
+        from apps.game.engine import combat
+
+        self.make_ancient(name="Ньярлатхотеп", cultists={
+            "toughness": "1",
+            "checks": [
+                {"check": "[Воля] −1", "value": "*"},
+                {"check": "—", "value": "—"},
+            ],
+            "text": "Ужас равен числу имеющихся у вас жетонов Древних.",
+        })
+        self.update_state(monsters=[{
+            "token_id": 1, "name": "Культист", "location_id": "arkham",
+            "toughness": 1, "current_health": 0,
+            "horror": {"skill": "Воля", "modifier": -1, "amount": 0},
+            "damage": {"skill": "Сила", "modifier": 0, "amount": 2},
+            "epic": False, "abilities": [],
+        }])
+        res = combat.fight_monster(
+            self.game, self.players[0].id, 1, rng=random.Random(4))
+        # У сыщика 2 жетона Древних → ужас 2 (а не 0 из панели)
+        self.assertIsNotNone(res.horror)
+        self.assertEqual(
+            res.horror.sanity_lost, max(0, 2 - res.horror.successes))
+        monster = self.load_state().monsters[0]
+        self.assertEqual(monster.horror.amount, 2)
 
 
 
