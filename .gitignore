@@ -321,3 +321,5 @@ backend/data/*
 !backend/data/tokens.json
 backend/media/
 backend/staticfiles/
+# Настройки IDE (PyCharm/IntelliJ) — у каждого разработчика свои
+.idea/
