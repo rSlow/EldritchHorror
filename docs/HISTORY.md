@@ -1581,3 +1581,60 @@ personal/disasters`), `manage.py check` чист, `mark_effects --validate`
 повышение безысходности и т.п. — см. backlog «Тексты карт Мифа»); затем
 блок 7 (мелочи: enum'ы LocationType/Phase, переворот жетонов врат,
 «посмотреть N верхних жетонов»). После каркаса — разметка контента.
+
+### Сессия 15.12.2026 (продолжение-9) — блок 6 каркаса, часть 1: операции DSL
+
+Блок 6 (операции DSL под разметку), часть 1. **850 тестов OK** (+19:
+`test_effects.py`), `manage.py check` чист, `mark_effects --validate`
+120/0. Коммиты: `cda3533` (код + доки), `c0778f6` (хеш в HANDOFF).
+
+- **Динамические количества**:
+  - `count` (op) — считает объекты и кладёт число в `ctx.<store_as>`
+    (`CountStep`: `what` — `gates`/`monsters`/`clues`/`rumors`/`processes`/
+    `ongoing`/`investigators`/`defeated`/`delayed`/`elder_tokens`/
+    `card_tokens`/`conditions`/`tickets`/`clues_inventory`/
+    `destroyed_cities`/`adventures`; фильтры `location`/`symbol`/`kind`/
+    `card_id`/`name`/`subtype`/`place`/`division`/`doom_value`/`target`;
+    `symbol` для врат: `"omen"` — текущий знак или конкретный знак);
+    лог `CountLog`;
+  - числовые поля `restore`/`lose` (`health`/`sanity`), `gain`/`spend`
+    (`clues`/`focus`/`resources`), `gain_ticket.count`,
+    `modify_skill.amount`, `improve_skill.amount` и др. типизированы
+    `int | Ref` — принимают ссылки `$ctx.count`;
+  - `Ref = int | Annotated[str, Field(pattern=r"^\$")]` — строка-ссылка
+    обязана начинаться с `$` (произвольный текст «много» — ошибка
+    валидации); это вернуло зелёными старые тесты валидации
+    (`test_field_type_error`, `test_apply_effect_rejects_invalid_step`).
+- **`advance_omen`** (`AdvanceOmenStep`: `steps`, может быть ссылкой и
+  отрицательным) — `mythos.advance_omen`; `mythos.normalize_symbol`
+  (`green`/`blue`/`red`/«зеленый», `omen`, `any`) + `AdvanceOmenLog`.
+- **`reckoning`** (`times?`, ссылка допустима) — `effect_hooks.
+  apply_reckoning`, записи собираются в `ReckoningLog.log`.
+- **`discard_gates`** (`symbol?`) — врата с поля в сброс врат
+  (`tokens.return_gate_token`), `DiscardGatesLog`.
+- **`discard_defeated`** (`remove?`) — имущество побеждённых сыщиков:
+  карты возвращаются `state.return_card_to_deck`, жетоны (билеты/улики/
+  собранность/ресурсы) обнуляются (`_INVENTORY_BUCKETS`); `remove: true`
+  — удалить самих побеждённых из `state.investigators`.
+- **`discard_tickets`** (`transport?`, `target?`=`all`) — билеты в коробку.
+- **`remove_encounter_cards`** (`deck?`=`expedition`, `location?`,
+  `shuffle?`) — изъять карты локации из колоды контактов (и из сброса),
+  затем перемешать; `_card_matches_location` сравнивает имя карты
+  («Лондон #1») и заголовок стороны («Лондон») с именем/id локации.
+- **Спец-локации** `expedition`/`ruins`/`gate`/`gate:<знак>` — через
+  `_board_location` работают в `place_clue`, `spawn_monster`, `count`,
+  `nearest_location` и др.
+- **Тесты** (+19 в `test_effects.py`): `CountDynamicTests` (count gates /
+  `symbol: "omen"` / монстры в экспедиции / улики в руинах / `place_clue`
+  в экспедиции / defeated / tickets по транспорту), `AdvanceOmenStepTests`
+  (в т.ч. отрицательный шаг), `ReckoningStepTests`, `DiscardGatesTests`,
+  `DiscardDefeatedTests`, `DiscardTicketsTests`,
+  `RemoveEncounterCardsTests`.
+- Доки: `docs/effects.md` (описания операций, абзац «Динамические
+  количества»), `docs/backlog.md` (п. 6 каркаса, «Тексты карт Мифа»),
+  `docs/HANDOFF.md` (статус, следующий шаг).
+
+**Следующий шаг:** остаток блока 6 — реакции на повышение безысходности
+(3192), пассивные правила активных карт (3024/3040/3043/3100), связки
+Ми-го и Сизигии; затем блок 7 (мелочи) и разметка контента.
+
