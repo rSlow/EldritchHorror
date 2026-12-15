@@ -1733,3 +1733,37 @@ personal/disasters`), `manage.py check` чист, `mark_effects --validate`
   `docs/HANDOFF.md`.
 
 **Следующий шаг:** разметка контента (см. HANDOFF, «Следующий шаг»).
+
+### Сессия 15.12.2026 (продолжение-12) — Закрытие бэклога: bucket'ы инвентаря, актуализация статусов
+
+- **Централизация bucket'ов инвентаря** (последний кодовый хвост блока 7):
+  в `state_models.py` рядом с `ITEM_CLASSES` добавлены единые константы:
+  `ITEM_BUCKETS` (`asset→assets`, `unique→uniques`, `spell→spells`,
+  `artifact→artifacts`, `condition→conditions`), `INVENTORY_BUCKETS`
+  (кортеж значений, порядок сохраняется) и `INVENTORY_ALL_BUCKETS`
+  (карты + жетоны: `tickets`, `clues`, `focus`, `resources`).
+  Убраны дубли: `effects._item_bucket` (теперь читает `ITEM_BUCKETS`,
+  ошибка — по-прежнему `EffectError`), `effects._INVENTORY_BUCKETS`,
+  `effect_hooks.INVENTORY_BUCKETS`, `reactions.INVENTORY_BUCKETS`,
+  `state.INVENTORY_CARD_BUCKETS` (алиас на `INVENTORY_BUCKETS`),
+  литеральные кортежи в `actions.py` (снятие карты, `_find_inventory_item`,
+  обмен — `ITEM_BUCKETS[itype]`) и `effects.py` (переворот своей карты).
+- **Тесты:** `InventoryBucketTests` в `test_state_models.py` (3: ключи
+  `ITEM_BUCKETS` = `ItemType` = `ITEM_CLASSES`; все корзины — поля
+  `Inventory`; `_item_bucket` маппит и кидает `EffectError`). Всего
+  **900 OK** (было 897), `manage.py check` чистый, `mark_effects
+  --validate` ок.
+- **Актуализация `docs/backlog.md`** (закрыты устаревшие статусы):
+  - «Каркас, п.7 Мелочи» — блок 7 закрыт полностью (bucket'ы);
+  - «Рефакторинг строк → Enum» — ВЫПОЛНЕНО (`LocationType`/`Phase` — блок 7,
+    bucket'ы — эта сессия);
+  - «Связи локаций» — ВЫПОЛНЕНО (`data/paths.json` 80 рёбер,
+    `engine/paths.py`, `portals.py` поверх графа);
+  - «Тексты карт Мифа» — убран устаревший блокер про слухи/процессы
+    (`ongoing.register_ongoing` + `apply_ongoing_trigger` +
+    `ongoing_passive_steps` + `on_mythos_end` уже смоделированы);
+  - «Боевые способности монстров» / «Пассивные свойства» — механики
+    ВЫПОЛНЕНЫ, осталась разметка по мере контента.
+
+**Следующий шаг:** разметка контента (Мир грёз: 328, 955, 3158, 3161,
+4528, 4535).

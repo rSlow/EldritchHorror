@@ -38,6 +38,8 @@ from apps.game.engine.state import (
     save_game_state,
 )
 from apps.game.engine.state_models import (
+    INVENTORY_BUCKETS,
+    ITEM_BUCKETS,
     make_card_item,
     Choice,
     InvestigatorState,
@@ -359,7 +361,7 @@ def _remove_from_inventory(game: Game, player_id: int, card_id: int) -> None:
     if inv is None:
         return
     removed = None
-    for bucket in ("assets", "uniques", "spells", "artifacts", "conditions"):
+    for bucket in INVENTORY_BUCKETS:
         lst = getattr(inv.inventory, bucket)
         for i, item in enumerate(lst):
             if item.card_id == card_id:
@@ -847,9 +849,8 @@ def _transfer_item(
     src = from_inv.inventory
     dst = to_inv.inventory
 
-    if itype in ("asset", "unique", "spell", "artifact", "condition"):
-        bucket = {"asset": "assets", "unique": "uniques", "spell": "spells",
-                  "artifact": "artifacts", "condition": "conditions"}[itype]
+    if itype in ITEM_BUCKETS:
+        bucket = ITEM_BUCKETS[itype]
         if bucket not in TRADEABLE_DEFAULT and not allow_restricted:
             raise ActionError(f"Передача «{itype}» требует особого свойства")
         lst = getattr(src, bucket)
@@ -1187,7 +1188,7 @@ def do_special(
 
 def _find_inventory_item(inv: InvestigatorState, card_id: int):
     """Ищет предмет (CardItem) в инвентаре сыщика по card_id."""
-    for bucket in ("assets", "uniques", "spells", "artifacts", "conditions"):
+    for bucket in INVENTORY_BUCKETS:
         for item in getattr(inv.inventory, bucket):
             if item.card_id == card_id:
                 return item

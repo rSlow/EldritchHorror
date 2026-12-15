@@ -49,6 +49,7 @@ from apps.game.engine import effect_models, effects, log_models
 from apps.game.models import Card, Game
 from apps.game.engine.results import ReactionResolveResult
 from apps.game.engine.state_models import (
+    INVENTORY_BUCKETS,
     Choice,
     CombatResume,
     OptionalCost,
@@ -61,8 +62,6 @@ from apps.game.engine.triggers import EffectTrigger
 # Типы событий
 EVENT_HEALTH_LOST = "health_lost"
 EVENT_SANITY_LOST = "sanity_lost"
-
-INVENTORY_BUCKETS = ("assets", "uniques", "spells", "artifacts", "conditions")
 
 
 class ReactionOption(BaseModel):

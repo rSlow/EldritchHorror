@@ -45,7 +45,7 @@ SKILL_NAMES = tuple(skill.value for skill in Skill)
 # Виды транспорта для билетов (жетон `TicketItem.transport`).
 # Базовые: поезд/корабль; дополнения добавляют дирижабль/караван.
 Transport = Literal["train", "ship", "airship", "caravan"]
-# Виды предметов инвентаря (корзины Inventory; совпадает с effects._item_bucket)
+# Виды предметов инвентаря (корзины Inventory; соответствие — ITEM_BUCKETS)
 # `unique` — уникальные активы/задачи: отдельная колода `unique_deck` и
 # отдельная корзина `Inventory.uniques` (не смешиваются с обычными активами).
 ItemType = Literal["asset", "spell", "artifact", "condition", "unique"]
@@ -263,6 +263,24 @@ ITEM_CLASSES: dict[str, type[CardItem]] = {
     "artifact": ArtifactItem,
     "condition": ConditionItem,
 }
+
+# Вид предмета → корзина инвентаря (`Inventory`). Единый источник для
+# `actions`/`effects`/`effect_hooks`/`reactions` (раньше словарь
+# дублировался в каждом модуле).
+ITEM_BUCKETS: dict[str, str] = {
+    "asset": "assets",
+    "unique": "uniques",
+    "spell": "spells",
+    "artifact": "artifacts",
+    "condition": "conditions",
+}
+# Корзины карт инвентаря (в порядке `ITEM_BUCKETS`) — для обхода/передачи.
+INVENTORY_BUCKETS: tuple[str, ...] = tuple(ITEM_BUCKETS.values())
+# Все корзины инвентаря, обнуляемые при сбросе имущества сыщика
+# (карты + жетоны: билеты, улики, собранность, ресурсы).
+INVENTORY_ALL_BUCKETS: tuple[str, ...] = INVENTORY_BUCKETS + (
+    "tickets", "clues", "focus", "resources",
+)
 
 
 def make_card_item(

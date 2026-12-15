@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from typing import get_args
+
 from django.test import TestCase
 from pydantic import ValidationError
 
@@ -18,11 +20,17 @@ from apps.game.engine.state import (
     save_investigator,
 )
 from apps.game.engine.state_models import (
+    INVENTORY_ALL_BUCKETS,
+    INVENTORY_BUCKETS,
+    ITEM_BUCKETS,
+    ITEM_CLASSES,
     Choice,
     Deck,
     EncounterDeck,
     GameState,
+    Inventory,
     InvestigatorState,
+    ItemType,
     Monster,
     WorldLocation,
 )
@@ -115,3 +123,27 @@ class CollectionKeyTests(TestCase):
         raw = self.game.state["investigators"]["1"]
         self.assertEqual(raw["location_id"], "london")
         self.assertNotIn("location", raw)
+
+
+class InventoryBucketTests(TestCase):
+    """Корзины инвентаря: единый источник (`ITEM_BUCKETS`/`INVENTORY_BUCKETS`)."""
+
+    def test_item_types_match_buckets_and_classes(self):
+        """Ключи `ITEM_BUCKETS` = `ItemType` = ключи `ITEM_CLASSES`."""
+        self.assertEqual(set(ITEM_BUCKETS), set(get_args(ItemType)))
+        self.assertEqual(set(ITEM_BUCKETS), set(ITEM_CLASSES))
+
+    def test_buckets_are_inventory_fields(self):
+        """Все корзины — поля модели `Inventory` (карты + жетоны)."""
+        fields = set(Inventory.model_fields)
+        self.assertEqual(set(INVENTORY_BUCKETS), set(ITEM_BUCKETS.values()))
+        self.assertTrue(set(INVENTORY_ALL_BUCKETS) <= fields)
+
+    def test_item_bucket_maps_and_errors(self):
+        """`effects._item_bucket` берёт корзину из `ITEM_BUCKETS`."""
+        from apps.game.engine.effects import EffectError, _item_bucket
+
+        self.assertEqual(_item_bucket("asset"), "assets")
+        self.assertEqual(_item_bucket("condition"), "conditions")
+        with self.assertRaises(EffectError):
+            _item_bucket("unknown")

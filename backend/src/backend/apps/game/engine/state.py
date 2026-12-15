@@ -73,6 +73,7 @@ from apps.game.engine import traits
 from apps.game.engine import world as world_mod
 from apps.game.models import Card, Game, Player
 from apps.game.engine.state_models import (
+    INVENTORY_BUCKETS,
     ClueOnBoard,
     Deck,
     EncounterDeck,
@@ -362,9 +363,9 @@ def _card_matches(
 
 
 # Корзины инвентаря, в которых лежат КАРТЫ (для поиска владельца/деталей).
-INVENTORY_CARD_BUCKETS = (
-    "assets", "uniques", "spells", "artifacts", "conditions",
-)
+# Единый источник — `state_models.INVENTORY_BUCKETS`; имя оставлено для
+# совместимости (используется в `find_card_owner`).
+INVENTORY_CARD_BUCKETS = INVENTORY_BUCKETS
 
 
 def _remove_card_from_deck(deck: Deck, card_id: int) -> bool:

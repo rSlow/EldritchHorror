@@ -35,6 +35,9 @@ from apps.game.engine.state import (
 )
 from apps.game.engine.state_models import (
     SKILL_NAMES,
+    INVENTORY_ALL_BUCKETS,
+    INVENTORY_BUCKETS,
+    ITEM_BUCKETS,
     Choice,
     ClueOnBoard,
     GameState,
@@ -1574,16 +1577,11 @@ def _op_discard_item(game, step: effect_models.DiscardItemStep, ctx: EffectConte
 
 
 def _item_bucket(item_type: str) -> str:
-    mapping = {
-        "asset": "assets",
-        "unique": "uniques",
-        "spell": "spells",
-        "artifact": "artifacts",
-        "condition": "conditions",
-    }
-    if item_type not in mapping:
+    """Корзина инвентаря для вида предмета (`state_models.ITEM_BUCKETS`)."""
+    bucket = ITEM_BUCKETS.get(item_type)
+    if bucket is None:
         raise EffectError(f"Неизвестный тип предмета: {item_type}")
-    return mapping[item_type]
+    return bucket
 
 
 def _op_gain_condition(game, step: effect_models.GainConditionStep, ctx: EffectContext):
@@ -3693,11 +3691,8 @@ def _op_discard_gates(
         symbol=symbol, locations=locations, count=len(locations))
 
 
-# Корзины инвентаря, которые обнуляются при сбросе имущества сыщика.
-_INVENTORY_BUCKETS = (
-    "assets", "uniques", "spells", "artifacts", "conditions",
-    "tickets", "clues", "focus", "resources",
-)
+# Корзины инвентаря, которые обнуляются при сбросе имущества сыщика
+# (`state_models.INVENTORY_ALL_BUCKETS` — карты + жетоны).
 
 
 def _op_discard_defeated(
@@ -3724,7 +3719,7 @@ def _op_discard_defeated(
     card_ids: list[int] = []
     for pid in defeated_keys:
         inv = state.investigators[pid]
-        for bucket in _INVENTORY_BUCKETS:
+        for bucket in INVENTORY_ALL_BUCKETS:
             items = list(getattr(inv.inventory, bucket))
             if not items:
                 continue
@@ -4050,7 +4045,7 @@ def _op_flip_self(game, step: effect_models.FlipSelfStep, ctx: EffectContext):
     if pid is None or card_id is None:
         return log_models.FlipSelfLog(flipped=False)
     inv = _inv(game, int(pid))
-    for bucket in ("assets", "uniques", "spells", "artifacts", "conditions"):
+    for bucket in INVENTORY_BUCKETS:
         for item in getattr(inv.inventory, bucket):
             if item.card_id == card_id:
                 item.side = 1 - int(item.side)
