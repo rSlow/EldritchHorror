@@ -105,11 +105,17 @@ class EncounterCardInfo(ResultBase):
 
 
 class EncounterResult(ResultBase):
-    """Результат розыгрыша контакта (`encounters.resolve_encounter`)."""
+    """Результат розыгрыша контакта (`encounters.resolve_encounter`).
 
-    card: EncounterCardInfo
+    `card` — вытянутая карта (None — контакт заменён засадой, 3100
+    «Тщательно оберегаемые секреты»); `ambushed` — вместо контакта монстр
+    напал из засады (контакт разыгрывается после победы).
+    """
+
+    card: EncounterCardInfo | None = None
     text: str = ""
     zone: str | None = None
+    ambushed: bool = False
     log: list[EffectLogEntry] = Field(default_factory=list)
     effect_errors: list[str] = Field(default_factory=list)
 
@@ -351,6 +357,12 @@ class MysteryResult(ResultBase):
     required: int = 3
     victory: bool = False
     is_final: bool = False
+    # Приключение вместо тайны (Ми-го 117: «Вместо того чтобы открыть новую
+    # тайну, откройте и разыграйте карту приключений «Дыра во вселенной — I»).
+    adventure_card_id: int | None = None
+    adventure_name: str = ""
+    adventure_stage: str = ""
+    adventure_elder_tokens: int = 0
     skipped: str | None = None
 
 

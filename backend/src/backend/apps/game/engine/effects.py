@@ -93,6 +93,13 @@ OPS = (
     "choose_gate_token",
     "choose_player",
     "forbid_encounter",
+    "forbid_rest",
+    "forbid_close_gate",
+    "forbid_expedition",
+    "search_ambush",
+    "replace_doom_increase",
+    "awaken_ancient",
+    "resolve_encounter",
     "modify_cost",
     "acquire_gift",
     "trade_anywhere",
@@ -2238,6 +2245,11 @@ def _op_close_gate(game, step: effect_models.CloseGateStep, ctx: EffectContext):
     state = _state(game)
     location = _board_location(
         state, _resolve(step.location, ctx), ctx.location)
+    from apps.game.engine import effect_hooks
+
+    if effect_hooks.ongoing_has_passive_op(game, "forbid_close_gate"):
+        # Правило «Врата не могут быть закрыты» (3040 «Таинственное сияние»).
+        return log_models.CloseGateLog(location=location, forbidden=True)
     gates = list(state.gates)
     removed = False
     closed_gate = None
@@ -2853,12 +2865,126 @@ def _op_trade_anywhere(game, step: effect_models.TradeAnywhereStep, ctx: EffectC
         player_id=int(ctx.player_id or 0), items=step.items)
 
 
+def _op_forbid_rest(game, step: effect_models.ForbidRestStep, ctx: EffectContext):
+    """Пассивный запрет отдыха (op=forbid_rest; 3024 «Под наблюдением»).
+
+    Шаг-маркер пассивной стороны карты Мифа (`trigger=passive`): действия
+    движка читают его через `effect_hooks.ongoing_passive_steps`
+    (`actions.do_rest`). Состояние не меняет.
+    """
+    return log_models.ForbidRestLog()
+
+
+def _op_forbid_close_gate(
+    game, step: effect_models.ForbidCloseGateStep, ctx: EffectContext
+):
+    """Пассивный запрет закрывать врата (op=forbid_close_gate; 3040).
+
+    Шаг-маркер (`trigger=passive`, «Таинственное сияние»): читается
+    `effects._op_close_gate` через `effect_hooks.ongoing_passive_steps`.
+    Состояние не меняет.
+    """
+    return log_models.ForbidCloseGateLog()
+
+
+def _op_forbid_expedition(
+    game, step: effect_models.ForbidExpeditionStep, ctx: EffectContext
+):
+    """Пассивный запрет экспедиционных контактов (op=forbid_expedition).
+
+    Шаг-маркер (`trigger=passive`, 3043 «Тайны прошлого»): читается
+    `encounters.available_encounters` через
+    `effect_hooks.ongoing_passive_steps`. Состояние не меняет.
+    """
+    return log_models.ForbidExpeditionLog()
+
+
+def _op_search_ambush(
+    game, step: effect_models.SearchAmbushStep, ctx: EffectContext
+):
+    """Засада вместо поискового контакта (op=search_ambush; 3100).
+
+    Шаг-маркер (`trigger=passive`, «Тщательно оберегаемые секреты»):
+    читается `encounters.resolve_encounter` через
+    `effect_hooks.ongoing_passive_steps`. Состояние не меняет.
+    """
+    return log_models.SearchAmbushLog()
+
+
+def _op_replace_doom_increase(
+    game, step: effect_models.ReplaceDoomIncreaseStep, ctx: EffectContext
+):
+    """Пассивная замена повышения безысходности (op=replace_doom_increase).
+
+    Шаг-маркер (`trigger=passive`, 3192 «Земля содрогнётся»): при
+    `amount > 0` `_op_modify_doom` находит его через
+    `effect_hooks.ongoing_passive_steps` и выполняет вложенные `steps`
+    вместо сдвига безысходности. Состояние не меняет.
+    """
+    return log_models.ReplaceDoomIncreaseLog(active=True)
+
+
+def _op_awaken_ancient(
+    game, step: effect_models.AwakenAncientStep, ctx: EffectContext
+):
+    """Перевернуть лист Древнего (op=awaken_ancient; Сизигия).
+
+    Вызывает `mythos.awaken`: флаг `ancient_awakened`, последняя тайна
+    (`mysteries.on_awakening`) и триггеры `on_awakening` листа и прелюдии.
+    """
+    from apps.game.engine import mythos
+
+    awakened = mythos.awaken(game)
+    return log_models.AwakenAncientLog(awakened=awakened)
+
+
+def _op_resolve_encounter(
+    game, step: effect_models.ResolveEncounterStep, ctx: EffectContext
+):
+    """Разыграть контакт (op=resolve_encounter; возобновление после засады).
+
+    Вызывает `encounters.resolve_encounter` для сыщика контекста
+    (`ctx.player_id`) и колоды `kind` (пусто — `ctx.encounter_kind`).
+    `ignore_ambush` отключает повторную засаду (3100: «Если сыщик победил
+    его, он разыгрывает поисковый контакт как обычно»). Ошибка контакта
+    не роняет эффект — фиксируется в `ResolveEncounterLog.skipped`.
+    """
+    from apps.game.engine import encounters
+
+    kind = step.kind or (ctx.encounter_kind or "")
+    if ctx.player_id is None:
+        return log_models.ResolveEncounterLog(
+            kind=kind, skipped="нет сыщика в контексте")
+    try:
+        res = encounters.resolve_encounter(
+            game, int(ctx.player_id), kind,
+            zone=step.zone or ctx.zone, choice=ctx.choice,
+            use_options=list(ctx.use_options or []),
+            clue_rerolls=int(ctx.clue_rerolls or 0), rng=ctx.rng,
+            ignore_ambush=bool(step.ignore_ambush))
+    except encounters.EncounterError as exc:
+        return log_models.ResolveEncounterLog(kind=kind, skipped=str(exc))
+    card = res.card
+    return log_models.ResolveEncounterLog(
+        kind=kind,
+        card_id=card.id if card is not None else None,
+        name=card.name if card is not None else "",
+        skipped=None if card is not None else "засада",
+    )
+
+
 def _op_modify_doom(game, step: effect_models.ModifyDoomStep, ctx: EffectContext):
     """Сдвинуть безысходность (op=modify_doom).
 
     `amount` может быть ссылкой (`$ctx.omen_elder_tokens` и т.п.) —
     значение резолвится из контекста. Это НЕ `mythos.modify_doom`:
     пробуждение/запрет снижения обрабатывает сам шаг (как раньше).
+
+    Повышение (`amount > 0`) может быть заменено пассивным правилом
+    активной карты Мифа (`replace_doom_increase`; 3192 «Земля содрогнётся»:
+    «Когда должна повыситься безысходность, вместо этого разыграйте карту
+    бедствия. Затем сбросьте эту карту») — тогда вместо сдвига выполняются
+    вложенные шаги правила, `ModifyDoomLog.replaced = True`.
     """
     state = _state(game)
     raw = _resolve(step.amount, ctx)
@@ -2866,6 +2992,22 @@ def _op_modify_doom(game, step: effect_models.ModifyDoomStep, ctx: EffectContext
         amount = int(raw)
     except (TypeError, ValueError):
         amount = 0
+    if amount > 0:
+        from apps.game.engine import effect_hooks
+
+        replacements = effect_hooks.ongoing_passive_steps(
+            game, "replace_doom_increase")
+        if replacements:
+            card_id, marker = replacements[0]
+            rule_ctx = EffectContext.from_any(ctx)
+            rule_ctx.ongoing_card_id = card_id
+            rule_ctx.source_card_id = card_id
+            sub_log = apply_steps(
+                game, list(getattr(marker, "steps", None) or []), rule_ctx)
+            return log_models.ModifyDoomLog(
+                amount=0, doom=_state(game).doom,
+                replaced=True, log=sub_log)
+    state = _state(game)
     state.doom = state.doom + amount
     _save_state(game, state)
     return log_models.ModifyDoomLog(
@@ -3221,6 +3363,10 @@ def _op_advance_mystery(
         card_id=res.card_id, name=res.name, progress=res.progress,
         target=res.target, solved=res.solved,
         solved_count=res.solved_count, required=res.required,
+        adventure_card_id=res.adventure_card_id,
+        adventure_name=res.adventure_name,
+        adventure_stage=res.adventure_stage,
+        adventure_elder_tokens=res.adventure_elder_tokens,
         victory=res.victory, is_final=res.is_final, skipped=res.skipped)
 
 
@@ -4086,6 +4232,13 @@ _HANDLERS = {
     "place_card_token": _op_place_card_token,
     "discard_card_token": _op_discard_card_token,
     "play_disaster": _op_play_disaster,
+    "forbid_rest": _op_forbid_rest,
+    "forbid_close_gate": _op_forbid_close_gate,
+    "forbid_expedition": _op_forbid_expedition,
+    "search_ambush": _op_search_ambush,
+    "replace_doom_increase": _op_replace_doom_increase,
+    "awaken_ancient": _op_awaken_ancient,
+    "resolve_encounter": _op_resolve_encounter,
     "destroy_city": _op_destroy_city,
     "start_adventure": _op_start_adventure,
     "complete_adventure": _op_complete_adventure,

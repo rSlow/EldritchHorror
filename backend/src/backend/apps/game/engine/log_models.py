@@ -411,6 +411,7 @@ class CloseGateLog(LogEntryBase):
     op: Literal["close_gate"] = "close_gate"
     location: str = ""
     removed: bool = False
+    forbidden: bool = False
     log: list["EffectLogEntry"] = Field(default_factory=list)
 
 
@@ -514,11 +515,18 @@ class ChooseGateTokenLog(LogEntryBase):
 
 
 class ModifyDoomLog(LogEntryBase):
-    """op=modify_doom: изменение безысходности."""
+    """op=modify_doom: изменение безысходности.
+
+    `replaced` — повышение заменено правилом «вместо этого …» (3192
+    «Земля содрогнётся»: разыграна карта бедствия); `log` — вложенный
+    лог шагов замены.
+    """
 
     op: Literal["modify_doom"] = "modify_doom"
     amount: int
     doom: int
+    replaced: bool = False
+    log: list["EffectLogEntry"] = Field(default_factory=list)
 
 
 class PlaceElderTokenLog(LogEntryBase):
@@ -647,6 +655,65 @@ class ForbidEncounterLog(LogEntryBase):
     op: Literal["forbid_encounter"] = "forbid_encounter"
     player_id: int | None = None
     applied: bool = False
+
+
+class ForbidRestLog(LogEntryBase):
+    """op=forbid_rest: пассивный запрет отдыха (3024 «Под наблюдением»)."""
+
+    op: Literal["forbid_rest"] = "forbid_rest"
+    active: bool = True
+
+
+class ForbidCloseGateLog(LogEntryBase):
+    """op=forbid_close_gate: запрет закрывать врата (3040)."""
+
+    op: Literal["forbid_close_gate"] = "forbid_close_gate"
+    active: bool = True
+
+
+class ForbidExpeditionLog(LogEntryBase):
+    """op=forbid_expedition: запрет экспедиционных контактов (3043)."""
+
+    op: Literal["forbid_expedition"] = "forbid_expedition"
+    active: bool = True
+
+
+class SearchAmbushLog(LogEntryBase):
+    """op=search_ambush: поисковый контакт заменён засадой (3100)."""
+
+    op: Literal["search_ambush"] = "search_ambush"
+    active: bool = True
+
+
+class ReplaceDoomIncreaseLog(LogEntryBase):
+    """op=replace_doom_increase: пассивная замена повышения doom (3192)."""
+
+    op: Literal["replace_doom_increase"] = "replace_doom_increase"
+    active: bool = True
+
+
+class AwakenAncientLog(LogEntryBase):
+    """op=awaken_ancient: лист Древнего перевёрнут (Сизигия).
+
+    `awakened` — лист перевёрнут этим шагом (False — Древний уже пробуждён).
+    """
+
+    op: Literal["awaken_ancient"] = "awaken_ancient"
+    awakened: bool = False
+
+
+class ResolveEncounterLog(LogEntryBase):
+    """op=resolve_encounter: контакт разыгран (возобновление после засады).
+
+    `card_id`/`name` — вытянутая карта контакта; `kind` — код колоды;
+    `skipped` — причина, по которой контакт не разыгран.
+    """
+
+    op: Literal["resolve_encounter"] = "resolve_encounter"
+    kind: str = ""
+    card_id: int | None = None
+    name: str = ""
+    skipped: str | None = None
 
 
 class ModifySheetTokensLog(LogEntryBase):
@@ -812,6 +879,11 @@ class AdvanceMysteryLog(LogEntryBase):
     solved: bool = False
     solved_count: int = 0
     required: int = 3
+    # Ми-го: вместо тайны продвинуто приключение (см. MysteryResult)
+    adventure_card_id: int | None = None
+    adventure_name: str = ""
+    adventure_stage: str = ""
+    adventure_elder_tokens: int = 0
     victory: bool = False
     is_final: bool = False
     skipped: str | None = None
@@ -974,6 +1046,13 @@ LOG_MODELS = (
     DiscardTicketsLog,
     RemoveEncounterCardsLog,
     LogLog,
+    ForbidRestLog,
+    ForbidCloseGateLog,
+    ForbidExpeditionLog,
+    SearchAmbushLog,
+    ReplaceDoomIncreaseLog,
+    AwakenAncientLog,
+    ResolveEncounterLog,
 )
 
 EffectLogEntry = Annotated[Union[LOG_MODELS], Field(discriminator="op")]
@@ -992,6 +1071,7 @@ for _model in (
     ChoosePlayerLog,
     OptionalLog,
     CloseGateLog,
+    ModifyDoomLog,
     SpawnMonsterLog,
     PlayDisasterLog,
     ReckoningLog,

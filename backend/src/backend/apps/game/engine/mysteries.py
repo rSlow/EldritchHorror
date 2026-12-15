@@ -153,6 +153,75 @@ def _draw_next(
     return current
 
 
+def adventure_instead_rule(game: Game):
+    """Правило листа Древнего «вместо новой тайны — приключение» (Ми-го).
+
+    Читает `adventure_instead_of_mystery` из разметки листа (`Card.effect`,
+    сторона 0). Возвращает `AdventureInsteadRule` или None, если правила нет
+    или разметка битая.
+    """
+    from apps.game.engine import effect_models as emodels
+
+    ancient = game.ancient
+    if ancient is None or not ancient.effect:
+        return None
+    meta = emodels.read_side_meta(ancient.effect, 0)
+    if meta is None:
+        return None
+    raw = getattr(meta, "adventure_instead_of_mystery", None)
+    if not raw:
+        return None
+    try:
+        return emodels.AdventureInsteadRule.model_validate(raw)
+    except emodels.ValidationError:
+        return None
+
+
+def _advance_adventure(
+    game: Game, rule, *, amount: int, solve: bool, rng: random.Random
+) -> MysteryResult | None:
+    """Продвинуть приключение вместо тайны (Ми-го 117).
+
+    Если приключения серии `rule.series` ещё нет — открывает его
+    (`adventures.start_adventure`, этап `rule.stage`), иначе продвигает:
+    `solve=True` — завершить этап (`adventures.complete_adventure`),
+    `amount` — положить столько жетонов Древних на карту приключения
+    («Любые эффекты «приоткрыть текущую тайну» вместо этого так же
+    продвигают текущее приключение»).
+
+    Возвращает `MysteryResult` с полями `adventure_*` или None, если карт
+    приключения серии нет (тогда `advance_mystery` пойдёт обычным путём).
+    """
+    from apps.game.engine import adventures
+
+    state = load_game_state(game)
+    adventure = adventures.find_adventure(state, series=rule.series)
+    if adventure is None:
+        if adventures.start_adventure(
+                game, rule.series, rule.stage, rng=rng) is None:
+            return None
+    elif solve:
+        adventures.complete_adventure(game, series=rule.series, rng=rng)
+    elif amount:
+        adventure.tokens.elder = int(adventure.tokens.elder or 0) + amount
+        save_game_state(game, state)
+
+    state = load_game_state(game)
+    adventure = adventures.find_adventure(state, series=rule.series)
+    ms = state.mysteries
+    return MysteryResult(
+        solved_count=len(ms.solved) if ms is not None else 0,
+        required=ms.required if ms is not None else 3,
+        adventure_card_id=(
+            adventure.card_id if adventure is not None else None),
+        adventure_name=adventure.name if adventure is not None else "",
+        adventure_stage=adventure.stage if adventure is not None else "",
+        adventure_elder_tokens=(
+            int(adventure.tokens.elder or 0)
+            if adventure is not None else 0),
+    )
+
+
 def advance_mystery(
     game: Game,
     amount: int = 1,
@@ -185,8 +254,24 @@ def advance_mystery(
             solved_count=len(ms.solved), required=ms.required,
             skipped="game_over")
 
+    try:
+        delta = int(amount)
+    except (TypeError, ValueError):
+        delta = 0
+
+    # Правило листа Древнего «вместо новой тайны — приключение» (Ми-го 117):
+    # после `after_solved` разгаданных тайн тайны не открываются, а эффекты
+    # «приоткрыть текущую тайну» продвигают текущее приключение.
+    rule = adventure_instead_rule(game)
+    use_adventure = rule is not None and len(ms.solved) >= rule.after_solved
+
     current = ms.current
     if current is None:
+        if use_adventure:
+            res = _advance_adventure(
+                game, rule, amount=delta, solve=bool(solve), rng=rng)
+            if res is not None:
+                return res
         # Активной тайны нет — открываем следующую из колоды (если есть).
         current = _draw_next(state, rng=rng)
     if current is None:
@@ -195,10 +280,6 @@ def advance_mystery(
             solved_count=len(ms.solved), required=ms.required,
             skipped="no_mystery")
 
-    try:
-        delta = int(amount)
-    except (TypeError, ValueError):
-        delta = 0
     current.progress = max(0, current.progress + delta)
 
     solved = bool(solve) or (
@@ -214,9 +295,26 @@ def advance_mystery(
             victory = True
             state.outcome = "victory"
         else:
-            _draw_next(state, rng=rng)
+            rule = adventure_instead_rule(game)
+            if rule is not None and len(ms.solved) >= rule.after_solved:
+                # Ми-го: «Вместо того чтобы открыть новую тайну, откройте и
+                # разыграйте карту приключений «Дыра во вселенной — I».
+                save_game_state(game, state)
+                from apps.game.engine import adventures
+
+                adventures.start_adventure(
+                    game, rule.series, rule.stage, rng=rng)
+                state = load_game_state(game)
+                ms = state.mysteries or ms
+            else:
+                _draw_next(state, rng=rng)
 
     save_game_state(game, state)
+    adventure = None
+    if rule is not None:
+        from apps.game.engine import adventures
+
+        adventure = adventures.find_adventure(state, series=rule.series)
     return MysteryResult(
         card_id=current.card_id,
         name=current.name,
@@ -225,6 +323,13 @@ def advance_mystery(
         solved=solved,
         solved_count=len(ms.solved),
         required=ms.required,
+        adventure_card_id=(
+            adventure.card_id if adventure is not None else None),
+        adventure_name=adventure.name if adventure is not None else "",
+        adventure_stage=adventure.stage if adventure is not None else "",
+        adventure_elder_tokens=(
+            int(adventure.tokens.elder or 0)
+            if adventure is not None else 0),
         victory=victory,
         is_final=current.is_final,
     )

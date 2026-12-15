@@ -253,14 +253,49 @@ def modify_doom(game: Game, amount: int) -> DoomResult:
     preludes.apply_prelude_trigger(
         game, EffectTrigger.ON_DOOM, ctx=doom_ctx)
     if just_awakened:
-        awakening_ctx = EffectContext(doom=current.doom, awakened=True)
-        effect_hooks.apply_ancient_trigger(
-            game, EffectTrigger.ON_AWAKENING, ctx=awakening_ctx)
-        preludes.apply_prelude_trigger(
-            game, EffectTrigger.ON_AWAKENING, ctx=awakening_ctx)
+        _fire_awakening_triggers(game)
 
     return DoomResult(
         doom=_state(game).doom, awakened=awakened, delta=amount)
+
+
+def _fire_awakening_triggers(game: Game) -> None:
+    """Триггеры пробуждения: лист Древнего и прелюдия партии (on_awakening).
+
+    Контекст: `$ctx.doom` (текущая безысходность), `$ctx.awakened = True`.
+    """
+    from apps.game.engine import preludes
+
+    current = _state(game)
+    awakening_ctx = EffectContext(doom=current.doom, awakened=True)
+    effect_hooks.apply_ancient_trigger(
+        game, EffectTrigger.ON_AWAKENING, ctx=awakening_ctx)
+    preludes.apply_prelude_trigger(
+        game, EffectTrigger.ON_AWAKENING, ctx=awakening_ctx)
+
+
+def awaken(game: Game) -> bool:
+    """Переворачивает лист Древнего (op=awaken_ancient; Сизигия).
+
+    Сизигия: «Если в конце фазы Мифа разгаданы 2 тайны или на красном
+    делении круга знамений 3 жетона Древних, переверните этот лист и
+    выполните то, что описано в разделе «Портал открывается!».
+
+    Ставит `ancient_awakened`, открывает последнюю тайну
+    (`mysteries.on_awakening`) и применяет триггеры `on_awakening` листа и
+    прелюдии. Возвращает True, если лист перевёрнут этим вызовом; False —
+    если Древний уже пробуждён или партия завершена.
+    """
+    state = _state(game)
+    if state.ancient_awakened or state.outcome:
+        return False
+    state.ancient_awakened = True
+    _save_state(game, state)
+    from apps.game.engine import mysteries
+
+    mysteries.on_awakening(game)
+    _fire_awakening_triggers(game)
+    return True
 
 
 # ---------------------------------------------------------------------------

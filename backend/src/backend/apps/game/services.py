@@ -726,7 +726,12 @@ def _execute_encounter(
     game.save(update_fields=["state"])
     actor_user = actor_user or _actor_user(game, actor_id)
     name = actor_user.name if actor_user is not None else f"Игрок {actor_id}"
-    log(game, f"{name}: контакт «{result.card.name}»")
+    if result.card is not None:
+        log(game, f"{name}: контакт «{result.card.name}»")
+    else:
+        # 3100 «Тщательно оберегаемые секреты»: вместо поискового контакта
+        # монстр нападает из засады.
+        log(game, f"{name}: монстр нападает из засады")
     data = result.model_dump(by_alias=True)
     broadcast_game_update(game, {"action": "encounter_resolved", "result": data})
     _apply_outcome(game)

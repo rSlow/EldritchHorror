@@ -372,6 +372,86 @@ def investigator_has_passive_op(game, player_id: int, op: str) -> bool:
     return op in investigator_passive_ops(game, player_id)
 
 
+def _iter_effect_steps(steps):
+    """Рекурсивный обход шагов эффекта (включая вложенные ветки/циклы)."""
+    for step in steps or ():
+        yield step
+        for name in type(step).model_fields:
+            sub = getattr(step, name, None)
+            if isinstance(sub, list) and sub and hasattr(sub[0], "op"):
+                yield from _iter_effect_steps(sub)
+
+
+def ongoing_passive_steps(game, op: str) -> list[tuple[int, Any]]:
+    """Активные карты Мифа с пассивным шагом `op` (`trigger=passive`).
+
+    Обходит `ongoing.ongoing_entries(state)` (слухи + процессы) и читает
+    разметку карты (`Card.effect`, сторона 0): если `trigger=passive` —
+    рекурсивно ищет шаги с этим `op`. Возвращает пары `(card_id, step)`
+    (например, 3192 «Земля содрогнётся» — `replace_doom_increase` с
+    вложенными `steps` замены; 3024 «Под наблюдением» — маркер
+    `forbid_rest` для `actions.do_rest`).
+
+    Битые/неразмеченные карты пропускаются (ошибку разметки сообщит
+    `mark_effects --validate`).
+    """
+    from apps.game.engine import effect_models as emodels
+    from apps.game.engine import ongoing as ongoing_mod
+
+    state = load_game_state(game)
+    out: list[tuple[int, Any]] = []
+    for entry in ongoing_mod.ongoing_entries(state):
+        card = Card.objects.filter(id=entry.card_id).first()
+        if card is None or not card.effect:
+            continue
+        data = card.effect
+        meta = emodels.read_side_meta(data, 0)
+        if meta is None or meta.trigger != EffectTrigger.PASSIVE:
+            continue
+        raw = (
+            data.get("front")
+            if isinstance(data, dict) and ("front" in data or "back" in data)
+            else data
+        )
+        if not isinstance(raw, dict):
+            continue
+        try:
+            side = emodels.EffectSide.model_validate(raw)
+        except emodels.ValidationError:
+            continue
+        for step in _iter_effect_steps(side.steps):
+            if getattr(step, "op", None) == op:
+                out.append((entry.card_id, step))
+    return out
+
+
+def ongoing_has_passive_op(game, op: str) -> bool:
+    """Есть ли у активных карт Мифа пассивный шаг с данным `op`."""
+    return bool(ongoing_passive_steps(game, op))
+
+
+def apply_mythos_end(game, *, rng: Any = None) -> list[CardEffectRun]:
+    """Конец фазы Мифа: триггеры `on_mythos_end` листа Древнего и прелюдии.
+
+    Вызывается `phases.advance_phase` при переходе от фазы Мифа к новому
+    раунду (Сизигия: «Если в конце фазы Мифа разгаданы 2 тайны или на
+    красном делении круга знамений 3 жетона Древних, переверните этот
+    лист»). Контекст: `$ctx.doom`, `$ctx.awakened`. Возвращает список
+    запусков с эффектом (пустой — если эффектов нет).
+    """
+    from apps.game.engine import preludes
+
+    state = load_game_state(game)
+    ctx = effects.EffectContext(
+        rng=rng, doom=int(state.doom), awakened=bool(state.ancient_awakened))
+    runs = [
+        apply_ancient_trigger(game, EffectTrigger.ON_MYTHOS_END, ctx=ctx),
+        preludes.apply_prelude_trigger(
+            game, EffectTrigger.ON_MYTHOS_END, ctx=ctx),
+    ]
+    return [run for run in runs if run is not None]
+
+
 def investigator_check_bonus(
     game, actor_id: int, skill: str, *, combat: bool = False,
     use_options=(),

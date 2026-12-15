@@ -311,7 +311,12 @@ def advance_phase(game: Game) -> TurnState:
             _clear_encounter_locks(game)
         return turn
 
-    # После Мифа — новый раунд
+    # После Мифа — новый раунд: сначала триггеры конца фазы Мифа
+    # (Сизигия: «Если в конце фазы Мифа разгаданы 2 тайны или на красном
+    # делении круга знамений 3 жетона Древних, переверните этот лист»).
+    from apps.game.engine import effect_hooks
+
+    effect_hooks.apply_mythos_end(game)
     return next_round(game)
 
 

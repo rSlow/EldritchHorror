@@ -42,9 +42,13 @@ class EffectTrigger(str, Enum):
     ON_OMEN = "on_omen"
     ON_DOOM = "on_doom"
     ON_AWAKENING = "on_awakening"
-    # Активные карты Мифа (слухи/процессы): вход в игру, открытие врат
+    # Лист Древнего: конец фазы Мифа (Сизигия, «Парад светил»)
+    ON_MYTHOS_END = "on_mythos_end"
+    # Активные карты Мифа (слухи/процессы): вход в игру, открытие врат,
+    # замена повышения безысходности (3192 «Земля содрогнётся»)
     ON_ENTER = "on_enter"
     ON_GATE_OPEN = "on_gate_open"
+    ON_DOOM_INCREASE = "on_doom_increase"
     # Бедствие (колода «Разрушенные города»)
     ON_DISASTER = "on_disaster"
     PASSIVE = "passive"

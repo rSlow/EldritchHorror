@@ -204,7 +204,8 @@ def available_encounters(game: Game, player_id: int) -> list[EncounterOption]:
         field = place.field if place is not None else ""
         add(FIELD_SEARCH_DECKS.get(field, EncounterDeck.SEARCH), "clue")
     if _expedition_location(state) == location:
-        add(EncounterDeck.EXPEDITION, "expedition")
+        if not effect_hooks.ongoing_has_passive_op(game, "forbid_expedition"):
+            add(EncounterDeck.EXPEDITION, "expedition")
     if _has_ruins(state, location):
         add(EncounterDeck.RUINS, "ruins")
     if _has_rumor(state, location):
@@ -247,6 +248,55 @@ def _draw_card(
     return int(card_id)
 
 
+def _is_search_kind(kind: str) -> bool:
+    """Поисковая ли колода контактов (`search` / `antarctica`)."""
+    try:
+        return EncounterDeck(kind) in SEARCH_DECKS
+    except ValueError:
+        return False
+
+
+def _ambush_instead_of_search(
+    game: Game,
+    player_id: int,
+    kind: str,
+    *,
+    zone: str | None = None,
+    choice: Choice | None = None,
+    rng: random.Random | None = None,
+) -> EncounterResult:
+    """Засада вместо поискового контакта (3100 «Тщательно оберегаемые секреты»).
+
+    «Если сыщик должен разыграть поисковый контакт, вместо этого Монстр
+    нападает из засады! Если сыщик победил его, он разыгрывает поисковый
+    контакт как обычно». Собирает `AmbushStep` (монстр вслепую из колоды
+    обычных монстров; после победы — `ResolveEncounterStep` с
+    `ignore_ambush=True`) и применяет через `effects.apply_steps`: монстр
+    встаёт в очередь засад (`pending_choice`, kind="combat").
+
+    Возвращает `EncounterResult` без карты (`card=None`, `ambushed=True`).
+    """
+    from apps.game.engine import effect_models, effects
+
+    location = _location(game, player_id)
+    ctx = EffectContext(
+        player_id=player_id,
+        location=location,
+        zone=zone,
+        encounter_kind=kind,
+        choice=choice or {},
+        rng=rng,
+    )
+    step = effect_models.AmbushStep(
+        player_id=player_id,
+        victory_steps=[effect_models.ResolveEncounterStep(
+            kind=kind, zone=zone, ignore_ambush=True)],
+    )
+    log = effects.apply_steps(game, [step], ctx)
+    return EncounterResult(
+        card=None, text="", zone=zone, log=log, ambushed=True)
+
+
 def resolve_encounter(
     game: Game,
     player_id: int,
@@ -257,6 +307,7 @@ def resolve_encounter(
     use_options: list[str] | None = None,
     clue_rerolls: int = 0,
     rng: random.Random | None = None,
+    ignore_ambush: bool = False,
 ) -> EncounterResult:
     """Разыгрывает контакт указанного вида (код колоды) для сыщика.
 
@@ -278,6 +329,13 @@ def resolve_encounter(
     """
     if not is_encounter_available(game, player_id, kind):
         raise EncounterError(f"Контакт «{kind}» недоступен в этой локации")
+
+    if not ignore_ambush and effect_hooks.ongoing_has_passive_op(
+            game, "search_ambush") and _is_search_kind(kind):
+        # «Если сыщик должен разыграть поисковый контакт, вместо этого
+        # Монстр нападает из засады!» (3100 «Тщательно оберегаемые секреты»)
+        return _ambush_instead_of_search(
+            game, player_id, kind, zone=zone, choice=choice, rng=rng)
 
     location = _location(game, player_id)
     card_id = _draw_card(game, kind, rng=rng)

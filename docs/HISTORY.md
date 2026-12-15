@@ -1638,3 +1638,35 @@ personal/disasters`), `manage.py check` чист, `mark_effects --validate`
 (3192), пассивные правила активных карт (3024/3040/3043/3100), связки
 Ми-го и Сизигии; затем блок 7 (мелочи) и разметка контента.
 
+### Сессия 15.12.2026 (продолжение-10) — Блок 6 (часть 2): пассивные правила, засада, Ми-го/Сизигия
+
+- **`replace_doom_increase`** (3192 «Земля содрогнётся», шаг-маркер +
+  `steps`): `_op_modify_doom` при `amount > 0` ищет активный маркер через
+  `effect_hooks.ongoing_passive_steps(game, "replace_doom_increase")` и
+  выполняет вложенные `steps` с `ongoing_card_id` вместо сдвига doom;
+  `ModifyDoomLog.replaced=True`, вложенный лог — в `.log`.
+- **`forbid_rest`** (3024) — `actions.do_rest` бросает `ActionError`;
+  **`forbid_close_gate`** (3040) — `_op_close_gate` возвращает
+  `CloseGateLog(forbidden=True)`; **`forbid_expedition`** (3043) —
+  `encounters.available_encounters` пропускает экспедиционный контакт;
+  **`search_ambush`** (3100) — `resolve_encounter` вместо поисковой карты
+  запускает засаду (`AmbushStep`, `EncounterResult.ambushed=True`,
+  `card=None`), после победы `ResolveEncounterStep(ignore_ambush=True)`
+  разыгрывает поисковый контакт как обычно.
+- **`awaken_ancient`** — `mythos.awaken` (идемпотентно, `AwakenAncientLog`);
+  `effect_hooks.apply_mythos_end` (триггер `on_mythos_end` листа Древнего
+  и прелюдии) вызывается из `phases.advance_phase`.
+- **Ми-го (108)**: `EffectSide.adventure_instead_of_mystery`
+  (`AdventureInsteadRule`: `series`, `stage`, `after_solved`);
+  `mysteries.adventure_instead_rule` + `_advance_adventure` — после
+  `after_solved` разгаданных тайн `advance_mystery` открывает/двигает
+  приключение (`AdvanceMysteryLog.adventure_*`).
+- **Тесты** (+18, новый `tests/test_passive_rules.py`): замена doom,
+  запреты отдыха/закрытия врат/экспедиции, засада вместо поиска,
+  `awaken_ancient`, `apply_mythos_end`, правило Ми-го. Всего 868 OK.
+- Доки: `docs/effects.md` (`trigger: passive` активных карт Мифа,
+  `on_mythos_end`, новые операции), `docs/backlog.md` (блок 6 закрыт),
+  `docs/HANDOFF.md`.
+
+**Следующий шаг:** блок 7 (мелочи), затем разметка контента.
+

@@ -155,10 +155,11 @@
 | `on_omen`        | Лист Древнего: жетон знамений передвинулся (`$ctx.omen_index`, `$ctx.omen_symbol`, `$ctx.omen_elder_tokens`, `$ctx.doom`) |
 | `on_doom`        | Лист Древнего: безысходность изменилась (`$ctx.doom`, `$ctx.doom_delta`, `$ctx.doom_elder_tokens`, `$ctx.awakened`) |
 | `on_awakening`   | Лист Древнего: пробуждение (doom дошёл до 0); `$ctx.awakened` |
+| `on_mythos_end`  | Конец фазы Мифа (`phases.advance_phase` → `effect_hooks.apply_mythos_end`): лист Древнего и прелюдия (Сизигия: 2 тайны / 3 жетона Древних на красном) |
 | `on_enter`       | Активная карта (слух/процесс или приключение) вошла в игру («Когда эта карта входит в игру, …») |
 | `on_gate_open`   | Открылись врата (`mythos.open_gate`); `$ctx.location`, `$ctx.symbol`, `$ctx.doom` |
 | `on_disaster`    | Карта бедствия разыграна (`disasters.play_disaster`, колода «Разрушенные города») |
-| `passive`        | Пассивка листа сыщика (читается действиями: `do_acquire`, `do_trade` и т.п.) |
+| `passive`        | Пассивка листа сыщика (читается действиями: `do_acquire`, `do_trade` и т.п.) и пассивное правило активной карты Мифа (см. ниже) |
 | `manual`         | Только по явному запросу (действие «Особое»)        |
 | `on_event`       | Реакция на событие (см. «Реактивные триггеры»)      |
 
@@ -191,6 +192,16 @@
 продолжение боя — `resume.defeat_effects`. Урон эффектом вне боя этот
 триггер не вызывает. Важно: эффект применяется ПОСЛЕ сохранения сыщика
 (иначе устаревшая копия состояния затрёт его изменения).
+
+**Пассивные правила активных карт Мифа.** Слух/процесс с `trigger: passive`
+на стороне 0 (`Card.effect`) читается через
+`effect_hooks.ongoing_passive_steps(game, op)` / `ongoing_has_passive_op`:
+обход `ongoing.ongoing_entries(state)` и рекурсивный поиск шага `op`
+(включая вложенные `steps`). Так работают: 3192 «Земля содрогнётся»
+(`replace_doom_increase`), 3024 «Под наблюдением» (`forbid_rest`),
+3040 «Таинственное сияние» (`forbid_close_gate`), 3043 (`forbid_expedition`),
+3100 (`search_ambush`). Конец фазы Мифа — `effect_hooks.apply_mythos_end`
+(триггер `on_mythos_end` листа Древнего и прелюдии).
 
 **Боевые способности монстров.** Триггеры `on_horror_fail`/
 `on_horror_success`/`on_damage_fail`/`on_damage_success` — текст на
@@ -788,7 +799,12 @@ kind="elder"`); условия `ongoing_at_least`, `card_tokens_at_least`
 или `solve: true`, открывает следующую тайну из `mystery_deck`; при
 `len(solved) >= required` ставит `state.outcome = "victory"`. После
 пробуждения Древнего (`mythos.modify_doom`, doom → 0) тайны получают
-`is_final`/`final_active`. `end_game` ставит `state.outcome`
+`is_final`/`final_active`. Правило листа Древнего «приключение вместо
+новой тайны» (Ми-го) — поле стороны `adventure_instead_of_mystery`
+(`series`, `stage`, `after_solved`): после `after_solved` разгаданных
+тайн вместо новой тайны открывается приключение серии, а `advance_mystery`
+продвигает приключение (`mysteries.adventure_instead_rule`). `end_game`
+ставит `state.outcome`
 (`"victory"`/`"defeat"`) для разметки правил поражения. Партию в
 `Game.Status.FINISHED` переводит сервис (`services._apply_outcome`)
 после сохранения state.
@@ -865,6 +881,13 @@ kind="elder"`); условия `ongoing_at_least`, `card_tokens_at_least`
 | `choose_location` | `from?`, `adjacent?`, `path_type?`, `any_location?`, `max_distance?`, `locations?`, `player_id?`, `steps`, `prompt?` | Выбор локации игроком: `pending_choice` (kind=location), шаги с `$choice.location`; `path_type` — соседи только этого типа пути, `any_location` — любая другая локация карты мира, `max_distance` — локации не дальше N шагов от `from` (BFS по графу путей; Бьякхи) |
 | `choose_monster`  | `location?`, `name?`, `gate_location?`, `any_location?`, `epic?`, `player_id?`, `steps`, `prompt?` | Выбор монстра игроком: `pending_choice` (kind=monster), шаги с `$choice.monster_token_id`; `any_location: true` — искать монстров в любой локации поля (Козлиное отродье); нет монстров — skipped, один — сразу |
 | `forbid_encounter` | `player_id?` (по умолчанию ctx.player_id) | Запретить сыщику контакты в этой фазе контактов (`encounters_locked`; Гуг: «вы не можете вступить в другой контакт»); сбрасывается при входе в фазу контактов/новый раунд |
+| `forbid_rest`     | —                                           | Пассивка активной карты Мифа (3024 «Под наблюдением»): `actions.do_rest` бросает `ActionError` — сыщики не могут отдыхать |
+| `forbid_close_gate` | —                                         | Пассивка (3040 «Таинственное сияние»): `close_gate` возвращает `CloseGateLog(forbidden=True)`, врата остаются на поле |
+| `forbid_expedition` | —                                         | Пассивка (3043 «Тайны прошлого»): `encounters.available_encounters` не предлагает экспедиционный контакт |
+| `search_ambush`   | `player_id?`, `prompt?`                     | Пассивка (3100): вместо поискового контакта — засада (`AmbushStep` без карты, монстр вслепую из колоды); после победы — `resolve_encounter(ignore_ambush=True)` |
+| `replace_doom_increase` | `steps`                               | Пассивка (3192 «Земля содрогнётся»): при `modify_doom` с `amount > 0` вместо сдвига безысходности выполняются вложенные `steps` (`ModifyDoomLog.replaced=True`, вложенный лог — в `.log`) |
+| `awaken_ancient`  | —                                           | Перевернуть лист Древнего (`mythos.awaken`: `ancient_awakened`, последняя тайна, триггеры `on_awakening`); идемпотентно, `AwakenAncientLog.awakened` |
+| `resolve_encounter` | `kind?`, `ignore_ambush?`, `player_id?`   | Разыграть контакт (`encounters.resolve_encounter`) — возобновление после засады 3100 (`ignore_ambush` отключает повторную засаду) |
 | `choose_gate_token` | `count?` (по умолчанию 2), `prompt?`, `steps` | Посмотреть верхние жетоны врат и выбрать один: выбранный — наверх стопки, остальные — под низ; при нехватке сброс кладётся под низ; `pending_choice` (kind=gate_token), ответ `choice={"gate_token": N}` |
 | `choose_player`   | `player_id?`, `exclude_self?`, `location_type?`, `steps`, `prompt?` | Выбор сыщика игроком: `pending_choice` (kind=player), шаги с `$choice.player_id`; один вариант — сразу; `location_type` (city/wild/sea) фильтрует варианты |
 | `grant_action`    | `target`, `action?`, `skill?`, `modifier?`  | Выдать сыщику доп. действие (вне очереди, `turn.granted_actions`); `action` ограничивает вид действия; `skill`+`modifier` — временный модификатор навыка на это действие |

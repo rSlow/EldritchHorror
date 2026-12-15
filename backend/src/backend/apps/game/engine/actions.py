@@ -395,6 +395,11 @@ def do_rest(
 
     Возвращает результат (для лога/UI).
     """
+    from apps.game.engine import effect_hooks
+
+    if effect_hooks.ongoing_has_passive_op(game, "forbid_rest"):
+        # «Сыщики не могут отдыхать» (3024 «Под наблюдением»).
+        raise ActionError("Сыщики не могут отдыхать")
     inv = _inv(game, player_id)
     result = RestResult()
 

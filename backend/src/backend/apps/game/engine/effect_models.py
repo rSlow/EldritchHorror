@@ -342,6 +342,18 @@ class AdventureActiveCondition(ConditionBase):
     series: str | None = None
 
 
+class EncounterDeckEmptyCondition(ConditionBase):
+    """Колода контактов пуста (type=encounter_deck_empty).
+
+    `deck` — код колоды контактов (по умолчанию `"expedition"`).
+    «Тайны прошлого» (3043): [Расплата] изымает карты экспедиционных
+    контактов текущей экспедиции, и если колода пуста — поражение.
+    """
+
+    type: Literal["encounter_deck_empty"] = "encounter_deck_empty"
+    deck: str = "expedition"
+
+
 class PersonalStoryResolvedCondition(ConditionBase):
     """Личная история сыщика разрешена (type=personal_story_resolved).
 
@@ -385,6 +397,7 @@ CONDITION_MODELS = (
     CardTokensAtLeastCondition,
     CityDestroyedCondition,
     AdventureActiveCondition,
+    EncounterDeckEmptyCondition,
     PersonalStoryResolvedCondition,
 )
 Condition = Annotated[
@@ -860,6 +873,96 @@ class ForbidEncounterStep(StepBase):
 
     op: Literal["forbid_encounter"] = "forbid_encounter"
     player_id: Ref | None = None
+
+
+class ForbidRestStep(StepBase):
+    """Запретить сыщикам отдыхать (op=forbid_rest).
+
+    Пассивное правило активной карты Мифа (`trigger=passive`, 3024
+    «Под наблюдением»: «Сыщики не могут отдыхать»). Шаг-объявление:
+    его `op` читают действия движка через
+    `effect_hooks.ongoing_has_passive_op` (`actions.do_rest`).
+    """
+
+    op: Literal["forbid_rest"] = "forbid_rest"
+
+
+class ForbidCloseGateStep(StepBase):
+    """Запретить закрывать врата (op=forbid_close_gate).
+
+    Пассивное правило активной карты Мифа (`trigger=passive`, 3040
+    «Таинственное сияние»: «Врата не могут быть закрыты»). Читается
+    `effects._op_close_gate` через `effect_hooks.ongoing_has_passive_op`.
+    """
+
+    op: Literal["forbid_close_gate"] = "forbid_close_gate"
+
+
+class ForbidExpeditionStep(StepBase):
+    """Запретить экспедиционные контакты (op=forbid_expedition).
+
+    Пассивное правило активной карты Мифа (`trigger=passive`, 3043
+    «Тайны прошлого»: «Сыщики не могут разыгрывать экспедиционные
+    контакты»). Читается `encounters.available_encounters`.
+    """
+
+    op: Literal["forbid_expedition"] = "forbid_expedition"
+
+
+class ReplaceDoomIncreaseStep(StepBase):
+    """Повышение безысходности заменяется шагами `steps` (op=replace_doom_increase).
+
+    Пассивное правило активной карты Мифа (`trigger=passive`, 3192 «Земля
+    содрогнётся»: «Когда должна повыситься безысходность, вместо этого
+    разыграйте карту бедствия. Затем сбросьте эту карту»). Читается
+    `effects._op_modify_doom` через `effect_hooks.ongoing_passive_steps`:
+    при `amount > 0` вместо сдвига безысходности выполняются `steps` в
+    контексте этой карты (`ongoing_card_id` = карта-источник правила).
+    """
+
+    op: Literal["replace_doom_increase"] = "replace_doom_increase"
+    steps: list["Step"] = Field(default_factory=list)
+
+
+class SearchAmbushStep(StepBase):
+    """Поисковый контакт заменяется засадой (op=search_ambush).
+
+    Пассивное правило активной карты Мифа (`trigger=passive`, 3100
+    «Тщательно оберегаемые секреты»: «Если сыщик должен разыграть
+    поисковый контакт, вместо этого Монстр нападает из засады! Если
+    сыщик победил его, он разыгрывает поисковый контакт как обычно»).
+    Читается `encounters.resolve_encounter` через
+    `effect_hooks.ongoing_has_passive_op`.
+    """
+
+    op: Literal["search_ambush"] = "search_ambush"
+
+
+class AwakenAncientStep(StepBase):
+    """Пробудить Древнего (op=awaken_ancient).
+
+    Переворачивает лист Древнего: флаг `ancient_awakened`, последняя
+    тайна (`mysteries.on_awakening`) и триггеры `on_awakening` листа и
+    прелюдии (`mythos.awaken`). Сизигия: «переверните этот лист и
+    выполните то, что описано в разделе «Портал открывается!».
+    """
+
+    op: Literal["awaken_ancient"] = "awaken_ancient"
+
+
+class ResolveEncounterStep(StepBase):
+    """Разыграть контакт (op=resolve_encounter).
+
+    Возобновление контакта после засады («если сыщик победил его, он
+    разыгрывает поисковый контакт как обычно», 3100). `kind` — код
+    колоды контактов, `zone` — выбранная зона; `ignore_ambush: true`
+    отключает повторную засаду (иначе зацикливание).
+    """
+
+    op: Literal["resolve_encounter"] = "resolve_encounter"
+    kind: str = ""
+    zone: str | None = None
+    ignore_ambush: bool = True
 
 
 class AmbushStep(StepBase):
@@ -1625,6 +1728,13 @@ STEP_MODELS = (
     ChooseLocationStep,
     ChooseMonsterStep,
     ForbidEncounterStep,
+    ForbidRestStep,
+    ForbidCloseGateStep,
+    ForbidExpeditionStep,
+    ReplaceDoomIncreaseStep,
+    SearchAmbushStep,
+    AwakenAncientStep,
+    ResolveEncounterStep,
     ChooseGateTokenStep,
     ChoosePlayerStep,
     ModifyCostStep,
@@ -1699,6 +1809,25 @@ class ExtraEffect(BaseModel):
     steps: list["Step"] = Field(default_factory=list)
 
 
+class AdventureInsteadRule(BaseModel):
+    """Правило листа Древнего «приключение вместо новой тайны» (Ми-го).
+
+    Читается `mysteries.adventure_instead_rule` из разметки листа
+    (`Card.effect`, поле стороны `adventure_instead_of_mystery`).
+    `series`/`stage` — приключение, которое открывается вместо новой
+    тайны; `after_solved` — после скольки разгаданных тайн это правило
+    включается («Когда две тайны разгаданы, ... вместо того чтобы открыть
+    новую тайну, откройте ... Любые эффекты «приоткрыть текущую тайну»
+    вместо этого так же продвигают текущее приключение»).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    series: str
+    stage: str = "I"
+    after_solved: int = 2
+
+
 class EffectSide(BaseModel):
     """Одна сторона эффекта карты (или плоский эффект).
 
@@ -1720,6 +1849,8 @@ class EffectSide(BaseModel):
     steps: list[Step] = Field(default_factory=list)
     extra: list[ExtraEffect] = Field(default_factory=list)
     mystery_target: int | None = None
+    # Правило листа Древнего «вместо новой тайны — приключение» (Ми-го)
+    adventure_instead_of_mystery: AdventureInsteadRule | None = None
 
 
 class CardEffect(BaseModel):

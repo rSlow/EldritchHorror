@@ -193,9 +193,15 @@
    `discard_defeated(remove?)`, `discard_tickets(transport?, target?)`,
    `remove_encounter_cards` (бедствие 6112), спец-локации `expedition`/
    `ruins`/`gate`/`gate:<знак>` в `_board_location` (`place_clue`,
-   `spawn_monster`, `count`, `nearest_location`). Осталось: реакции на
-   повышение безысходности (3192), пассивные правила активных карт
-   (3024/3040/3043/3100), связки Ми-го и Сизигии.
+   `spawn_monster`, `count`, `nearest_location`).
+   **Часть 2 (15.12.2026):** `replace_doom_increase` (3192 — страж в
+   `_op_modify_doom`), `forbid_rest` (3024 — `actions.do_rest`),
+   `forbid_close_gate` (3040 — `_op_close_gate`), `forbid_expedition`
+   (3043 — `encounters.available_encounters`), `search_ambush` (3100 —
+   засада вместо поискового контакта + `resolve_encounter` после победы),
+   `awaken_ancient` (Сизигия), `on_mythos_end` (`apply_mythos_end`),
+   Ми-го: `adventure_instead_of_mystery` (приключение вместо тайны).
+   **Блок 6 закрыт.**
 7. **Мелочи**: `LocationType`/`Phase` enum, централизовать bucket'ы,
    переворот жетонов врат (Мир грёз/порталы), «посмотреть N верхних
    жетонов» кроме Акачи.
@@ -216,12 +222,17 @@
   - розыгрыш **активных слухов/процессов** в фазе Мифа (сейчас
     `OngoingCard` только складывается в `state.rumors/processes`,
     локация из текста не парсится);
-  - реакции на повышение безысходности (3192), пассивные правила активных
-    карт (3024/3040/3043/3100), связки Ми-го и Сизигии.
+  - ~~реакции на повышение безысходности (3192), пассивные правила активных
+    карт (3024/3040/3043/3100), связки Ми-го и Сизигии~~ — СДЕЛАНО
+    (15.12.2026, см. п.6 «Каркас: оставшиеся механики»).
 - Уже есть в DSL (15.12.2026): `count` + `$ctx.count` (динамические
   количества), `advance_omen` (в т.ч. против часовой), `reckoning`,
   `discard_gates`, `discard_defeated`, `discard_tickets`,
-  `remove_encounter_cards`, спец-локации `expedition`/`ruins`/`gate`.
+  `remove_encounter_cards`, спец-локации `expedition`/`ruins`/`gate`,
+  `replace_doom_increase`, `forbid_rest`, `forbid_close_gate`,
+  `forbid_expedition`, `search_ambush`, `awaken_ancient`,
+  `resolve_encounter`, `trigger: passive` активных карт Мифа и
+  `trigger: on_mythos_end`.
 
 ## Колоды активов/артефактов/заклинаний/состояний и резерв
 
