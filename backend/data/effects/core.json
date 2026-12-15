@@ -1,11 +1,2968 @@
 {
+  "1201": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "delay",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "item_type": "asset",
+                "op": "gain_item",
+                "subtype": "Вещь",
+                "target": "self"
+              },
+              {
+                "op": "lose",
+                "sanity": 1,
+                "target": "self"
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "imprisonment",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Внимание",
+            "then": [
+              {
+                "op": "choose_effect",
+                "variants": [
+                  {
+                    "label": "Взять вещь из резерва",
+                    "steps": [
+                      {
+                        "from_reserve": true,
+                        "item_type": "asset",
+                        "op": "gain_item",
+                        "subtype": "Вещь",
+                        "target": "self"
+                      }
+                    ]
+                  },
+                  {
+                    "label": "Взять случайную вещь из колоды активов",
+                    "steps": [
+                      {
+                        "item_type": "asset",
+                        "op": "gain_item",
+                        "subtype": "Вещь",
+                        "target": "self"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1202": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "op": "choose_location",
+                "prompt": "Выберите соседнюю локацию",
+                "steps": [
+                  {
+                    "op": "move",
+                    "target": "self",
+                    "to_location": "$choice.location"
+                  },
+                  {
+                    "op": "lose",
+                    "sanity": 1,
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "code": "curse",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Воля",
+                "then": [
+                  {
+                    "op": "choose_effect",
+                    "variants": [
+                      {
+                        "label": "Получить 1 улику",
+                        "steps": [
+                          {
+                            "clues": 1,
+                            "op": "gain",
+                            "target": "self"
+                          }
+                        ]
+                      },
+                      {
+                        "label": "Улучшить Знания",
+                        "steps": [
+                          {
+                            "op": "improve_skill",
+                            "skill": "Знания",
+                            "target": "self"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "debt",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "count": 1,
+                "op": "place_clue"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1203": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "modifier": -1,
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "code": "blessing",
+                    "op": "gain_condition",
+                    "target": "self"
+                  },
+                  {
+                    "health": 1,
+                    "op": "restore",
+                    "sanity": 1,
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "op": "choose_effect",
+                    "variants": [
+                      {
+                        "label": "Получить 1 улику",
+                        "steps": [
+                          {
+                            "clues": 1,
+                            "op": "gain",
+                            "target": "self"
+                          }
+                        ]
+                      },
+                      {
+                        "label": "Взять 1 заклинание",
+                        "steps": [
+                          {
+                            "item_type": "spell",
+                            "op": "gain_item",
+                            "target": "self"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "health": 1,
+                "op": "lose",
+                "target": "self"
+              },
+              {
+                "item_type": "asset",
+                "op": "discard_item",
+                "subtype": "Вещь",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Сила",
+            "then": [
+              {
+                "op": "choose_effect",
+                "variants": [
+                  {
+                    "label": "Взять вещь из резерва",
+                    "steps": [
+                      {
+                        "from_reserve": true,
+                        "item_type": "asset",
+                        "op": "gain_item",
+                        "subtype": "Вещь",
+                        "target": "self"
+                      }
+                    ]
+                  },
+                  {
+                    "label": "Взять случайную вещь из колоды активов",
+                    "steps": [
+                      {
+                        "item_type": "asset",
+                        "op": "gain_item",
+                        "subtype": "Вещь",
+                        "target": "self"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1206": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "code": "curse",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "op": "choose_effect",
+                    "variants": [
+                      {
+                        "label": "Получить 1 улику",
+                        "steps": [
+                          {
+                            "clues": 1,
+                            "op": "gain",
+                            "target": "self"
+                          }
+                        ]
+                      },
+                      {
+                        "label": "Улучшить Волю",
+                        "steps": [
+                          {
+                            "op": "improve_skill",
+                            "skill": "Воля",
+                            "target": "self"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "subtype": "книга",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "modifier": -1,
+            "op": "check",
+            "skill": "Знания",
+            "then": [
+              {
+                "item_type": "artifact",
+                "op": "gain_item",
+                "subtype": "книга",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1207": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "op": "lose",
+                "sanity": 1,
+                "target": "self"
+              },
+              {
+                "code": "back_injury",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "op": "gain_condition",
+                    "subtype": "Безумие",
+                    "target": "self"
+                  },
+                  {
+                    "op": "delay",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "op": "choose_location",
+                    "prompt": "Выберите соседнюю локацию",
+                    "steps": [
+                      {
+                        "op": "move",
+                        "target": "self",
+                        "to_location": "$choice.location"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "debt",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "item_type": "asset",
+                "op": "gain_item",
+                "subtype": "Союзник",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1208": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "op": "check",
+                "skill": "Общение",
+                "then": [
+                  {
+                    "clues": 1,
+                    "op": "gain",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "code": "curse",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "op": "choose_effect",
+                    "variants": [
+                      {
+                        "label": "Получить 1 улику",
+                        "steps": [
+                          {
+                            "clues": 1,
+                            "op": "gain",
+                            "target": "self"
+                          }
+                        ]
+                      },
+                      {
+                        "label": "Улучшить Общение",
+                        "steps": [
+                          {
+                            "op": "improve_skill",
+                            "skill": "Общение",
+                            "target": "self"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "op": "restore",
+            "sanity": 2,
+            "target": "self"
+          },
+          {
+            "else": [
+              {
+                "item_type": "asset",
+                "op": "discard_item",
+                "subtype": "Вещь",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Внимание",
+            "then": []
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1209": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "op": "check",
+                "skill": "Общение",
+                "then": [
+                  {
+                    "count": 1,
+                    "op": "place_clue"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "health": 1,
+                    "op": "lose",
+                    "target": "self"
+                  },
+                  {
+                    "code": "leg_injury",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "op": "improve_skill",
+                    "skill": "Воля",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "health": 1,
+                "op": "lose",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Сила",
+            "then": [
+              {
+                "item_type": "asset",
+                "op": "gain_item",
+                "subtype": "Союзник",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1214": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "choose_effect",
+                    "variants": [
+                      {
+                        "label": "Сбросить 2 вещи",
+                        "steps": [
+                          {
+                            "item_type": "asset",
+                            "op": "discard_item",
+                            "subtype": "Вещь",
+                            "target": "self"
+                          },
+                          {
+                            "item_type": "asset",
+                            "op": "discard_item",
+                            "subtype": "Вещь",
+                            "target": "self"
+                          }
+                        ]
+                      },
+                      {
+                        "label": "Сбросить вещь и безделушку",
+                        "steps": [
+                          {
+                            "item_type": "asset",
+                            "op": "discard_item",
+                            "subtype": "Вещь",
+                            "target": "self"
+                          },
+                          {
+                            "item_type": "asset",
+                            "op": "discard_item",
+                            "subtype": "Безделушка",
+                            "target": "self"
+                          }
+                        ]
+                      },
+                      {
+                        "label": "Сбросить 2 безделушки",
+                        "steps": [
+                          {
+                            "item_type": "asset",
+                            "op": "discard_item",
+                            "subtype": "Безделушка",
+                            "target": "self"
+                          },
+                          {
+                            "item_type": "asset",
+                            "op": "discard_item",
+                            "subtype": "Безделушка",
+                            "target": "self"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "op": "improve_skill",
+                    "skill": "Общение",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 1,
+                    "target": "self"
+                  },
+                  {
+                    "code": "poisoning",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Воля",
+                "then": []
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "modifier": -1,
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "op": "gain_ticket",
+                "target": "self",
+                "transport": "train"
+              },
+              {
+                "op": "gain_ticket",
+                "target": "self",
+                "transport": "ship"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1215": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 1,
+                    "target": "self"
+                  },
+                  {
+                    "code": "paranoia",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Воля",
+                "then": []
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "item_type": "asset",
+                    "op": "discard_item",
+                    "subtype": "Безделушка",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -2,
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "subtype": "эликсир",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "item_type": "asset",
+                "op": "discard_item",
+                "subtype": "Вещь",
+                "target": "self"
+              },
+              {
+                "item_type": "asset",
+                "op": "discard_item",
+                "subtype": "Безделушка",
+                "target": "self"
+              }
+            ],
+            "modifier": -1,
+            "op": "check",
+            "skill": "Внимание",
+            "then": [
+              {
+                "op": "improve_skill",
+                "skill": "Общение",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1216": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "op": "optional",
+                "prompt": "Провести ночь на этом месте?",
+                "steps": [
+                  {
+                    "count": 2,
+                    "op": "place_clue"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "code": "poisoning",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "health": 2,
+                    "op": "restore",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "op": "lose",
+                "sanity": 2,
+                "target": "self"
+              }
+            ],
+            "modifier": -2,
+            "op": "check",
+            "skill": "Знания",
+            "then": [
+              {
+                "item_type": "artifact",
+                "op": "gain_item",
+                "subtype": "книга",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1217": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "health": 1,
+                    "op": "lose",
+                    "target": "self"
+                  },
+                  {
+                    "code": "leg_injury",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": []
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "code": "infection",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "name": "Старый дневник",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "op": "optional",
+            "prompt": "Взять состояние «Долг»?",
+            "steps": [
+              {
+                "code": "debt",
+                "op": "gain_condition",
+                "target": "self"
+              },
+              {
+                "item_type": "unique",
+                "op": "gain_item",
+                "subtype": "Задача",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1220": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 1,
+                    "target": "self"
+                  },
+                  {
+                    "op": "gain_condition",
+                    "subtype": "Болезнь",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": []
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 1,
+                    "target": "self"
+                  },
+                  {
+                    "from": "$ctx.location",
+                    "op": "nearest_location",
+                    "store_as": "target_location",
+                    "store_ties_as": "target_options",
+                    "target_kind": "gate"
+                  },
+                  {
+                    "locations": "$ctx.target_options",
+                    "op": "choose_location",
+                    "prompt": "Выберите ближайшую локацию с вратами",
+                    "steps": [
+                      {
+                        "op": "move",
+                        "target": "self",
+                        "to_location": "$choice.location"
+                      }
+                    ]
+                  }
+                ],
+                "op": "check",
+                "skill": "Воля",
+                "then": [
+                  {
+                    "item_type": "asset",
+                    "op": "gain_item",
+                    "subtype": "волшебный",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "health": 1,
+                "op": "lose",
+                "target": "self"
+              },
+              {
+                "code": "internal_injury",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "modifier": -1,
+            "op": "check",
+            "skill": "Сила",
+            "then": [
+              {
+                "item_type": "unique",
+                "op": "gain_item",
+                "subtype": "персонаж",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1228": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "op": "check",
+                "skill": "Воля",
+                "then": [
+                  {
+                    "item_type": "asset",
+                    "op": "gain_item",
+                    "subtype": "Союзник",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "amount": -1,
+                    "op": "modify_skill",
+                    "skill": "Внимание",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Общение",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "name": "Карта сокровищ",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "illness",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Внимание",
+            "then": [
+              {
+                "item_type": "unique",
+                "op": "gain_item",
+                "subtype": "книга",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1235": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "else": [
+                      {
+                        "op": "lose",
+                        "sanity": 2,
+                        "target": "self"
+                      }
+                    ],
+                    "op": "optional",
+                    "prompt": "Взять состояние «Галлюцинации» (иначе потеряете 2 рассудка)?",
+                    "steps": [
+                      {
+                        "code": "hallucinations",
+                        "op": "gain_condition",
+                        "target": "self"
+                      }
+                    ]
+                  }
+                ],
+                "op": "check",
+                "skill": "Воля",
+                "then": [
+                  {
+                    "clues": 1,
+                    "op": "gain",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "cost": {
+                  "focus": 1
+                },
+                "op": "optional",
+                "prompt": "Потратить 1 собранность, чтобы улучшить 1 навык на свой выбор?",
+                "steps": [
+                  {
+                    "op": "improve_skill",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "op": "gain_condition",
+                "subtype": "Травма",
+                "target": "self"
+              },
+              {
+                "op": "delay",
+                "target": "self"
+              }
+            ],
+            "modifier": -1,
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "focus": 1,
+                "op": "gain",
+                "target": "self"
+              },
+              {
+                "op": "gain_condition",
+                "subtype": "Талант",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1238": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "health": 1,
+                    "op": "lose",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Воля",
+                "then": [
+                  {
+                    "op": "gain_condition",
+                    "subtype": "Талант",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 1,
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "op": "gain_item",
+                    "subtype": "Задача",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "imprisonment",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "item_type": "unique",
+                "name": "Агент Каллахан",
+                "op": "gain_item",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1239": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 2,
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "op": "gain_item",
+                    "subtype": "персонаж",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "health": 1,
+                    "op": "lose",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "op": "gain_condition",
+                    "subtype": "Талант",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "debt",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "item_type": "unique",
+                "op": "gain_item",
+                "subtype": "Задача",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1241": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "health": 1,
+                    "op": "lose",
+                    "target": "self"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "health": 1,
+                    "op": "lose",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "clues": 1,
+                    "op": "gain",
+                    "target": "self"
+                  },
+                  {
+                    "op": "gain",
+                    "resources": 1,
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "paranoia",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Знания",
+            "then": [
+              {
+                "item_type": "asset",
+                "op": "gain_item",
+                "subtype": "волшебный",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1243": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "from": "$ctx.location",
+                    "op": "nearest_location",
+                    "store_as": "target_location",
+                    "store_ties_as": "target_options",
+                    "target_kind": "city"
+                  },
+                  {
+                    "locations": "$ctx.target_options",
+                    "op": "choose_location",
+                    "prompt": "Выберите ближайший город",
+                    "steps": [
+                      {
+                        "op": "move",
+                        "target": "self",
+                        "to_location": "$choice.location"
+                      },
+                      {
+                        "code": "imprisonment",
+                        "op": "gain_condition",
+                        "target": "self"
+                      }
+                    ]
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Общение",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "op": "gain_item",
+                    "subtype": "персонаж",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "op": "ambush"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "item_type": "unique",
+                    "op": "gain_item",
+                    "subtype": "реликвия",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "possession",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Знания",
+            "then": [
+              {
+                "op": "improve_skill",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "1246": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "health": 1,
+                    "op": "lose",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "clues": 1,
+                    "op": "gain",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "from": "$ctx.location",
+                    "op": "nearest_location",
+                    "store_as": "target_location",
+                    "store_ties_as": "target_options",
+                    "target_kind": "city"
+                  },
+                  {
+                    "locations": "$ctx.target_options",
+                    "op": "choose_location",
+                    "prompt": "Выберите ближайший город",
+                    "steps": [
+                      {
+                        "op": "move",
+                        "target": "self",
+                        "to_location": "$choice.location"
+                      },
+                      {
+                        "code": "imprisonment",
+                        "op": "gain_condition",
+                        "target": "self"
+                      }
+                    ]
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "op": "gain_condition",
+                    "subtype": "Талант",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "health": 1,
+            "op": "restore",
+            "target": "self"
+          },
+          {
+            "op": "restore",
+            "sanity": 1,
+            "target": "self"
+          },
+          {
+            "else": [
+              {
+                "code": "debt",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Общение",
+            "then": [
+              {
+                "op": "gain",
+                "resources": 1,
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "2009": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "condition": {
+                      "item_type": "spell",
+                      "type": "has_item"
+                    },
+                    "else": [
+                      {
+                        "location": "$ctx.location",
+                        "op": "discard_clue"
+                      }
+                    ],
+                    "op": "if",
+                    "then": [
+                      {
+                        "cost": {
+                          "item_type": "spell"
+                        },
+                        "else": [
+                          {
+                            "location": "$ctx.location",
+                            "op": "discard_clue"
+                          }
+                        ],
+                        "op": "optional",
+                        "prompt": "Сбросить заклинание, чтобы сохранить улику?",
+                        "steps": []
+                      }
+                    ]
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "card_external_id": 3601,
+                "op": "ambush",
+                "victory_steps": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "imprisonment",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Внимание",
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              },
+              {
+                "cost": {
+                  "item_type": "spell"
+                },
+                "op": "optional",
+                "prompt": "Сбросить заклинание, чтобы взять артефакт?",
+                "steps": [
+                  {
+                    "card_external_id": 504,
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "2015": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [],
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  },
+                  {
+                    "condition": {
+                      "item_type": "spell",
+                      "type": "has_item"
+                    },
+                    "else": [],
+                    "op": "if",
+                    "then": [
+                      {
+                        "op": "optional",
+                        "prompt": "Сбросить заклинание и закрыть врата?",
+                        "steps": [
+                          {
+                            "card_id": "$choice.card_id",
+                            "item_type": "spell",
+                            "op": "discard_item",
+                            "target": "self"
+                          },
+                          {
+                            "location": "$choice.gate_location",
+                            "op": "close_gate"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              },
+              {
+                "condition": {
+                  "item_type": "spell",
+                  "type": "has_item"
+                },
+                "else": [],
+                "op": "if",
+                "then": [
+                  {
+                    "else": [
+                      {
+                        "op": "lose",
+                        "sanity": 1,
+                        "target": "self"
+                      },
+                      {
+                        "op": "delay",
+                        "target": "self"
+                      }
+                    ],
+                    "op": "check",
+                    "skill": "Воля",
+                    "then": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "card_external_id": 3601,
+            "op": "ambush",
+            "otherwise_steps": [
+              {
+                "code": "paranoia",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "victory_steps": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "2017": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "location": "$ctx.location",
+                    "op": "discard_clue"
+                  },
+                  {
+                    "card_external_id": 3620,
+                    "op": "ambush"
+                  }
+                ],
+                "op": "optional",
+                "prompt": "Взять состояние «Тёмная сделка»?",
+                "steps": [
+                  {
+                    "code": "dark_pact",
+                    "op": "gain_condition",
+                    "target": "self"
+                  },
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  },
+                  {
+                    "card_external_id": 609,
+                    "item_type": "spell",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "card_external_id": 3601,
+                "op": "ambush",
+                "otherwise_steps": [
+                  {
+                    "code": "curse",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "victory_steps": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "from": "$ctx.location",
+                "op": "nearest_location",
+                "store_as": "target_location",
+                "store_ties_as": "target_options",
+                "target_kind": "sea"
+              },
+              {
+                "locations": "$ctx.target_options",
+                "op": "choose_location",
+                "prompt": "Выберите ближайшее море",
+                "steps": [
+                  {
+                    "from": "$ctx.location",
+                    "op": "move_clue",
+                    "to": "$choice.location"
+                  }
+                ]
+              }
+            ],
+            "op": "check",
+            "skill": "Внимание",
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "2019": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 3,
+                    "target": "self"
+                  },
+                  {
+                    "card_external_id": 3606,
+                    "op": "ambush"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "card_external_id": 513,
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "code": "hallucinations",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Воля",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "card_id": "$choice.asset_id",
+                "item_type": "asset",
+                "op": "discard_item",
+                "target": "self"
+              }
+            ],
+            "modifier": -1,
+            "op": "check",
+            "skill": "Внимание",
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              },
+              {
+                "clues": 1,
+                "op": "gain",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "2020": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "code": "imprisonment",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "from": "$ctx.location",
+                    "op": "nearest_location",
+                    "store_as": "target_location",
+                    "store_ties_as": "target_options",
+                    "target_kind": "sea"
+                  },
+                  {
+                    "locations": "$ctx.target_options",
+                    "op": "choose_location",
+                    "prompt": "Выберите ближайшее море",
+                    "steps": [
+                      {
+                        "from": "$ctx.location",
+                        "op": "move_clue",
+                        "to": "$choice.location"
+                      }
+                    ]
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "card_external_id": 3606,
+                "op": "ambush"
+              }
+            ],
+            "op": "check",
+            "skill": "Знания",
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "2021": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "card_external_id": 3620,
+                    "op": "ambush",
+                    "victory_steps": [
+                      {
+                        "amount": -1,
+                        "op": "modify_doom"
+                      }
+                    ]
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "from": "$ctx.location",
+                    "op": "nearest_location",
+                    "store_as": "target_location",
+                    "store_ties_as": "target_options",
+                    "target_kind": "sea"
+                  },
+                  {
+                    "locations": "$ctx.target_options",
+                    "op": "choose_location",
+                    "prompt": "Выберите ближайшее море",
+                    "steps": [
+                      {
+                        "from": "$ctx.location",
+                        "op": "move_clue",
+                        "to": "$choice.location"
+                      }
+                    ]
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  },
+                  {
+                    "amount": -1,
+                    "op": "modify_doom"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "op": "lose",
+                "sanity": 1,
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Внимание",
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              },
+              {
+                "clues": 1,
+                "op": "gain",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "2023": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "card_external_id": 3606,
+                "op": "ambush",
+                "otherwise_steps": [
+                  {
+                    "code": "leg_injury",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "victory_steps": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  },
+                  {
+                    "clues": 1,
+                    "op": "gain",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "op": "lose",
+                    "sanity": 2,
+                    "target": "self"
+                  },
+                  {
+                    "op": "delay",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  },
+                  {
+                    "clues": 1,
+                    "op": "gain",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "card_external_id": 3601,
+            "op": "ambush",
+            "otherwise_steps": [
+              {
+                "code": "amnesia",
+                "op": "gain_condition",
+                "target": "self"
+              },
+              {
+                "from": "$ctx.location",
+                "op": "nearest_location",
+                "store_as": "target_location",
+                "store_ties_as": "target_options",
+                "target_kind": "sea"
+              },
+              {
+                "locations": "$ctx.target_options",
+                "op": "choose_location",
+                "prompt": "Выберите ближайшее море",
+                "steps": [
+                  {
+                    "from": "$ctx.location",
+                    "op": "move_clue",
+                    "to": "$choice.location"
+                  }
+                ]
+              }
+            ],
+            "victory_steps": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "2024": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              },
+              {
+                "op": "lose",
+                "sanity": 1,
+                "target": "self"
+              },
+              {
+                "card_external_id": 3606,
+                "op": "ambush",
+                "victory_steps": [
+                  {
+                    "card_external_id": 505,
+                    "item_type": "artifact",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "op": "delay",
+                    "target": "self"
+                  },
+                  {
+                    "from": "$ctx.location",
+                    "op": "nearest_location",
+                    "store_as": "target_location",
+                    "store_ties_as": "target_options",
+                    "target_kind": "sea"
+                  },
+                  {
+                    "locations": "$ctx.target_options",
+                    "op": "choose_location",
+                    "prompt": "Выберите ближайшее море",
+                    "steps": [
+                      {
+                        "from": "$ctx.location",
+                        "op": "move_clue",
+                        "to": "$choice.location"
+                      }
+                    ]
+                  }
+                ],
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "health": 1,
+                "op": "lose",
+                "target": "self"
+              },
+              {
+                "code": "imprisonment",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "op": "check",
+            "skill": "Сила",
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "2025": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "ambush"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  },
+                  {
+                    "clues": 1,
+                    "op": "gain",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "card_external_id": 3610,
+                "op": "ambush",
+                "otherwise_steps": [
+                  {
+                    "code": "amnesia",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "victory_steps": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  },
+                  {
+                    "clues": 1,
+                    "op": "gain",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "amount": 1,
+                "op": "modify_doom"
+              }
+            ],
+            "op": "check",
+            "skill": "Внимание",
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              },
+              {
+                "op": "remove_monster",
+                "token_id": "$choice.monster_token_id"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "2029": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "from": "$ctx.location",
+                    "op": "nearest_location",
+                    "store_as": "target_location",
+                    "store_ties_as": "target_options",
+                    "target_kind": "wild"
+                  },
+                  {
+                    "locations": "$ctx.target_options",
+                    "op": "choose_location",
+                    "prompt": "Выберите ближайшую глушь",
+                    "steps": [
+                      {
+                        "from": "$ctx.location",
+                        "op": "move_clue",
+                        "to": "$choice.location"
+                      }
+                    ]
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Сила",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "card_external_id": 3605,
+                    "op": "ambush"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  },
+                  {
+                    "clues": 1,
+                    "op": "gain",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "else": [
+              {
+                "code": "internal_injury",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ],
+            "modifier": -1,
+            "op": "check",
+            "skill": "Внимание",
+            "then": [
+              {
+                "op": "take_clue",
+                "target": "self"
+              },
+              {
+                "clues": 1,
+                "op": "gain",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "2032": {
+    "steps": [
+      {
+        "condition": {
+          "field": "zone",
+          "type": "ctx_equals",
+          "value": "Город"
+        },
+        "else": [
+          {
+            "condition": {
+              "field": "zone",
+              "type": "ctx_equals",
+              "value": "Глушь"
+            },
+            "else": [
+              {
+                "else": [
+                  {
+                    "op": "ambush"
+                  }
+                ],
+                "op": "check",
+                "skill": "Внимание",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "card_external_id": 3610,
+                    "op": "ambush"
+                  }
+                ],
+                "modifier": -1,
+                "op": "check",
+                "skill": "Знания",
+                "then": [
+                  {
+                    "op": "take_clue",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "op": "if",
+        "then": [
+          {
+            "op": "optional",
+            "prompt": "Взять состояние «Тёмная сделка»?",
+            "steps": [
+              {
+                "code": "dark_pact",
+                "op": "gain_condition",
+                "target": "self"
+              },
+              {
+                "op": "take_clue",
+                "target": "self"
+              },
+              {
+                "card_external_id": 510,
+                "item_type": "artifact",
+                "op": "gain_item",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
   "204": {
     "front": {
       "steps": [
         {
-          "op": "damage_monsters_in_location",
           "amount": 4,
-          "location": "$choice.location"
+          "location": "$choice.location",
+          "op": "damage_monsters_in_location"
         },
         {
           "op": "discard_self"
@@ -18,8 +2975,8 @@
     "front": {
       "steps": [
         {
-          "op": "restore",
           "health": 99,
+          "op": "restore",
           "sanity": 99,
           "target": "self"
         },
@@ -34,8 +2991,8 @@
     "front": {
       "steps": [
         {
-          "op": "modify_doom",
-          "amount": -1
+          "amount": -1,
+          "op": "modify_doom"
         },
         {
           "op": "discard_self"
@@ -48,8 +3005,8 @@
     "front": {
       "steps": [
         {
-          "op": "discard_condition",
           "name": "$choice.condition",
+          "op": "discard_condition",
           "target": "self"
         },
         {
@@ -59,139 +3016,1114 @@
       "trigger": "on_acquire"
     }
   },
-  "604": {
-    "front": {
-      "trigger": "on_play",
+  "3002": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "condition": {
+              "name": "Благословение",
+              "type": "has_condition"
+            },
+            "else": [
+              {
+                "health": 2,
+                "op": "lose",
+                "sanity": 2,
+                "target": "self"
+              }
+            ],
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "health": 2,
+                    "op": "lose",
+                    "sanity": 2,
+                    "target": "self"
+                  }
+                ],
+                "op": "optional",
+                "prompt": "Сбросить «Благословение», чтобы не потерять 2 здоровья и 2 рассудка?",
+                "steps": [
+                  {
+                    "name": "Благословение",
+                    "op": "discard_condition",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3005": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "branches": [
+              {
+                "max": 2,
+                "min": 1,
+                "steps": [
+                  {
+                    "op": "move",
+                    "target": "self",
+                    "to_location": "space-8"
+                  },
+                  {
+                    "op": "delay",
+                    "target": "self"
+                  }
+                ]
+              }
+            ],
+            "op": "roll_die"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3008": {
+    "steps": [
+      {
+        "else": [
+          {
+            "amount": 2,
+            "op": "modify_doom"
+          }
+        ],
+        "op": "optional",
+        "prompt": "Ведущий сыщик: взять состояние «Тёмная сделка»? Иначе безысходность повысится на 2.",
+        "steps": [
+          {
+            "code": "dark_pact",
+            "op": "gain_condition",
+            "target": "self"
+          }
+        ],
+        "target": "self"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3012": {
+    "steps": [
+      {
+        "item_type": "asset",
+        "op": "gain_item",
+        "subtype": "Союзник",
+        "target": "self"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3015": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "cost": {
+              "clues": 1
+            },
+            "else": [
+              {
+                "op": "lose",
+                "sanity": 2,
+                "target": "self"
+              },
+              {
+                "op": "gain_condition",
+                "subtype": "Безумие",
+                "target": "self"
+              }
+            ],
+            "op": "optional",
+            "prompt": "Потратить 1 улику, чтобы не потерять 2 рассудка и не взять «Безумие»?",
+            "steps": []
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3019": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "else": [
+              {
+                "health": 3,
+                "op": "lose",
+                "target": "self"
+              }
+            ],
+            "op": "optional",
+            "prompt": "Стать задержанным, чтобы не потерять 3 здоровья?",
+            "steps": [
+              {
+                "op": "delay",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3029": {
+    "steps": [
+      {
+        "code": "debt",
+        "op": "gain_condition",
+        "target": "self"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3039": {
+    "steps": [
+      {
+        "code": "blessing",
+        "op": "gain_condition",
+        "target": "self"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3602": {
+    "back": {
       "steps": [
         {
-          "op": "check",
-          "skill": "Знания",
-          "then": [
+          "op": "optional",
+          "prompt": "Потерять 1 рассудок и перейти на расстояние до 3 локаций вместо другого контакта?",
+          "steps": [
             {
-              "op": "damage_monster",
-              "token_id": "$ctx.monster_token_id",
-              "amount": 2
+              "op": "lose",
+              "sanity": 1,
+              "target": "self"
+            },
+            {
+              "op": "forbid_encounter"
+            },
+            {
+              "from": "$ctx.location",
+              "max_distance": 3,
+              "op": "choose_location",
+              "prompt": "Куда перейти?",
+              "steps": [
+                {
+                  "op": "move",
+                  "target": "self",
+                  "to_location": "$choice.location"
+                }
+              ]
             }
           ]
-        },
-        {
-          "op": "flip_self",
-          "apply_back": true
         }
-      ]
-    },
+      ],
+      "trigger": "on_defeat"
+    }
+  },
+  "3603": {
     "back": {
-      "trigger": "on_play",
       "steps": [
         {
-          "op": "check_by_successes",
-          "skill": "Знания",
-          "use_ctx_successes": true,
+          "op": "move_monster",
+          "to_location": "Сердце Африки",
+          "token_id": "$ctx.monster_token_id"
+        }
+      ],
+      "trigger": "on_spawn"
+    }
+  },
+  "3604": {
+    "back": {
+      "steps": [
+        {
+          "op": "move_monster",
+          "to_location": "Тунгуска",
+          "token_id": "$ctx.monster_token_id"
+        }
+      ],
+      "trigger": "on_spawn"
+    }
+  },
+  "3605": {
+    "back": {
+      "steps": [
+        {
           "branches": [
             {
-              "min": 0,
+              "max": 2,
+              "min": 1,
+              "steps": [
+                {
+                  "amount": 1,
+                  "op": "modify_doom"
+                }
+              ]
+            }
+          ],
+          "op": "roll_die"
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3606": {
+    "back": {
+      "steps": [
+        {
+          "op": "for_each_investigator",
+          "steps": [
+            {
+              "condition": {
+                "location": "$ctx.location",
+                "type": "in_location"
+              },
+              "op": "if",
+              "then": [
+                {
+                  "op": "lose",
+                  "sanity": 1,
+                  "target": "self"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3607": {
+    "back": {
+      "steps": [
+        {
+          "op": "move_monster",
+          "to_location": "Антарктида",
+          "token_id": "$ctx.monster_token_id"
+        }
+      ],
+      "trigger": "on_spawn"
+    }
+  },
+  "3608": {
+    "back": {
+      "steps": [
+        {
+          "code": "paranoia",
+          "op": "gain_condition",
+          "target": "self"
+        }
+      ],
+      "trigger": "on_health_lost"
+    }
+  },
+  "3609": {
+    "back": {
+      "extra": [
+        {
+          "steps": [
+            {
+              "op": "move_monster",
+              "to_location": "Гималаи",
+              "token_id": "$ctx.monster_token_id"
+            }
+          ],
+          "trigger": "on_spawn"
+        }
+      ],
+      "steps": [
+        {
+          "op": "for_each_investigator",
+          "steps": [
+            {
+              "condition": {
+                "location": "$ctx.location",
+                "type": "in_location"
+              },
+              "op": "if",
+              "then": [
+                {
+                  "health": 1,
+                  "op": "lose",
+                  "target": "self"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3610": {
+    "back": {
+      "steps": [
+        {
+          "op": "optional",
+          "prompt": "Взять состояние «Тёмная сделка», чтобы сбросить 1 монстра из любой локации?",
+          "steps": [
+            {
+              "code": "dark_pact",
+              "op": "gain_condition",
+              "target": "self"
+            },
+            {
+              "any_location": true,
+              "op": "choose_monster",
+              "prompt": "Какого монстра сбросить?",
+              "steps": [
+                {
+                  "op": "remove_monster",
+                  "token_id": "$choice.monster_token_id"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "trigger": "on_defeat"
+    }
+  },
+  "3611": {
+    "back": {
+      "steps": [
+        {
+          "from": "$ctx.location",
+          "op": "nearest_location",
+          "store_as": "victim_location",
+          "store_player_as": "victim",
+          "target_kind": "investigator"
+        },
+        {
+          "condition": {
+            "field": "victim_location",
+            "type": "ctx_set"
+          },
+          "op": "if",
+          "then": [
+            {
+              "op": "move_monster",
+              "to_location": "$ctx.victim_location",
+              "token_id": "$ctx.monster_token_id"
+            },
+            {
+              "op": "start_combat",
+              "player_id": "$ctx.victim",
+              "token_id": "$ctx.monster_token_id"
+            }
+          ]
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3612": {
+    "back": {
+      "steps": [
+        {
+          "op": "for_each_investigator",
+          "steps": [
+            {
+              "condition": {
+                "of": [
+                  {
+                    "location": "$ctx.location",
+                    "type": "in_location"
+                  },
+                  {
+                    "location": "$ctx.location",
+                    "type": "in_neighbor_location"
+                  }
+                ],
+                "type": "any"
+              },
+              "op": "if",
+              "then": [
+                {
+                  "health": 1,
+                  "op": "lose",
+                  "sanity": 1,
+                  "target": "self"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3613": {
+    "back": {
+      "extra": [
+        {
+          "steps": [
+            {
+              "cost": {
+                "item_type": "asset",
+                "subtype": "Союзник"
+              },
+              "op": "optional",
+              "prompt": "Сбросить 1 актива-союзника вместо потери здоровья?",
+              "steps": [
+                {
+                  "amount": 99,
+                  "op": "prevent_loss"
+                }
+              ]
+            }
+          ],
+          "trigger": "on_damage_fail"
+        }
+      ],
+      "steps": [
+        {
+          "card_external_id": 225,
+          "item_type": "asset",
+          "op": "gain_item",
+          "target": "self"
+        }
+      ],
+      "trigger": "on_defeat"
+    }
+  },
+  "3614": {
+    "back": {
+      "extra": [
+        {
+          "steps": [
+            {
+              "item_type": "artifact",
+              "op": "gain_item",
+              "target": "self"
+            }
+          ],
+          "trigger": "on_defeat"
+        }
+      ],
+      "steps": [
+        {
+          "from": "$ctx.location",
+          "op": "nearest_location",
+          "store_as": "clue_location",
+          "target_kind": "clue"
+        },
+        {
+          "condition": {
+            "field": "clue_location",
+            "type": "ctx_set"
+          },
+          "op": "if",
+          "then": [
+            {
+              "op": "move_monster",
+              "to_location": "$ctx.clue_location",
+              "token_id": "$ctx.monster_token_id"
+            },
+            {
+              "location": "$ctx.clue_location",
+              "op": "discard_clue"
+            }
+          ]
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3615": {
+    "back": {
+      "steps": [
+        {
+          "op": "move_monster",
+          "to_location": "Пирамиды",
+          "token_id": "$ctx.monster_token_id"
+        }
+      ],
+      "trigger": "on_spawn"
+    }
+  },
+  "3617": {
+    "back": {
+      "extra": [
+        {
+          "steps": [
+            {
+              "op": "move_monster",
+              "to_location": "Амазония",
+              "token_id": "$ctx.monster_token_id"
+            }
+          ],
+          "trigger": "on_spawn"
+        }
+      ],
+      "steps": [
+        {
+          "from": "$ctx.location",
+          "op": "nearest_location",
+          "store_player_as": "victim",
+          "target_kind": "investigator"
+        },
+        {
+          "branches": [
+            {
+              "max": 2,
+              "min": 1,
+              "steps": [
+                {
+                  "condition": {
+                    "field": "victim",
+                    "type": "ctx_set"
+                  },
+                  "op": "if",
+                  "then": [
+                    {
+                      "distance": 1,
+                      "op": "move_toward",
+                      "player_id": "$ctx.victim",
+                      "target_kind": "investigator",
+                      "toward_location": "$ctx.location"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "op": "roll_die"
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3618": {
+    "back": {
+      "steps": [
+        {
+          "full": true,
+          "op": "heal_monster",
+          "token_id": "$ctx.monster_token_id"
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3619": {
+    "back": {
+      "steps": [
+        {
+          "op": "restore",
+          "sanity": 1,
+          "target": "self"
+        }
+      ],
+      "trigger": "on_defeat"
+    }
+  },
+  "3620": {
+    "back": {
+      "steps": [
+        {
+          "branches": [
+            {
+              "max": 2,
+              "min": 1,
+              "steps": [
+                {
+                  "amount": 1,
+                  "op": "modify_doom"
+                }
+              ]
+            }
+          ],
+          "op": "roll_die"
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3621": {
+    "back": {
+      "steps": [
+        {
+          "op": "forbid_encounter"
+        }
+      ],
+      "trigger": "on_defeat"
+    }
+  },
+  "3622": {
+    "back": {
+      "steps": [
+        {
+          "card_external_id": 3904,
+          "location": "$ctx.location",
+          "op": "spawn_monster"
+        },
+        {
+          "op": "remove_monster",
+          "token_id": "$ctx.monster_token_id"
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3624": {
+    "back": {
+      "extra": [
+        {
+          "steps": [
+            {
+              "op": "optional",
+              "prompt": "Сбросить состояние «Проклятие»?",
+              "steps": [
+                {
+                  "name": "Проклятие",
+                  "op": "discard_condition",
+                  "target": "self"
+                }
+              ]
+            }
+          ],
+          "trigger": "on_defeat"
+        }
+      ],
+      "steps": [
+        {
+          "code": "curse",
+          "op": "gain_condition",
+          "target": "self"
+        }
+      ],
+      "trigger": "on_spawn"
+    }
+  },
+  "3625": {
+    "back": {
+      "extra": [
+        {
+          "steps": [
+            {
+              "code": "curse",
+              "op": "gain_condition",
+              "target": "self"
+            }
+          ],
+          "trigger": "on_horror_fail"
+        }
+      ],
+      "steps": [
+        {
+          "op": "for_each_investigator",
+          "steps": [
+            {
+              "condition": {
+                "name": "Проклятие",
+                "type": "has_condition"
+              },
+              "op": "if",
+              "then": [
+                {
+                  "health": 1,
+                  "op": "lose",
+                  "target": "self"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3626": {
+    "back": {
+      "steps": [
+        {
+          "from": "$ctx.location",
+          "op": "nearest_location",
+          "store_player_as": "victim",
+          "target_kind": "investigator"
+        },
+        {
+          "condition": {
+            "of": [
+              {
+                "field": "victim",
+                "type": "ctx_set"
+              },
+              {
+                "location": "$ctx.location",
+                "target": "$ctx.victim",
+                "type": "in_location"
+              }
+            ],
+            "type": "all"
+          },
+          "else": [
+            {
+              "distance": 2,
+              "op": "move_toward",
+              "target_kind": "monster",
+              "token_id": "$ctx.monster_token_id",
+              "toward_player_id": "$ctx.victim"
+            }
+          ],
+          "op": "if",
+          "then": [
+            {
+              "from": "$ctx.location",
+              "op": "choose_location",
+              "player_id": "$ctx.victim",
+              "prompt": "Выберите соседнюю локацию",
+              "steps": [
+                {
+                  "op": "move",
+                  "target": "$ctx.victim",
+                  "to_location": "$choice.location"
+                },
+                {
+                  "op": "move_monster",
+                  "to_location": "$choice.location",
+                  "token_id": "$ctx.monster_token_id"
+                },
+                {
+                  "op": "delay",
+                  "target": "$ctx.victim"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3627": {
+    "back": {
+      "extra": [
+        {
+          "steps": [
+            {
+              "health": 1,
+              "op": "lose",
+              "target": "self"
+            }
+          ],
+          "trigger": "on_horror_fail"
+        }
+      ],
+      "steps": [
+        {
+          "from": "$ctx.location",
+          "op": "nearest_location",
+          "store_player_as": "victim",
+          "target_kind": "investigator"
+        },
+        {
+          "branches": [
+            {
+              "max": 2,
+              "min": 1,
+              "steps": [
+                {
+                  "condition": {
+                    "field": "victim",
+                    "type": "ctx_set"
+                  },
+                  "op": "if",
+                  "then": [
+                    {
+                      "code": "curse",
+                      "op": "gain_condition",
+                      "target": "$ctx.victim"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "op": "roll_die"
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3628": {
+    "back": {
+      "extra": [
+        {
+          "steps": [
+            {
+              "amount": 2,
+              "op": "heal_monster",
+              "token_id": "$ctx.monster_token_id"
+            }
+          ],
+          "trigger": "on_health_lost"
+        }
+      ],
+      "steps": [
+        {
+          "op": "skip_damage"
+        }
+      ],
+      "trigger": "on_horror_fail"
+    }
+  },
+  "3902": {
+    "back": {
+      "steps": [
+        {
+          "op": "skip_damage"
+        }
+      ],
+      "trigger": "on_horror_fail"
+    }
+  },
+  "3903": {
+    "back": {
+      "steps": [
+        {
+          "from": "$ctx.location",
+          "op": "nearest_location",
+          "store_player_as": "victim",
+          "target_kind": "investigator"
+        },
+        {
+          "condition": {
+            "field": "victim",
+            "type": "ctx_set"
+          },
+          "op": "if",
+          "then": [
+            {
+              "card_external_id": 3606,
+              "op": "ambush",
+              "player_id": "$ctx.victim"
+            }
+          ]
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3904": {
+    "back": {
+      "extra": [
+        {
+          "steps": [
+            {
+              "card_id": "$choice.card_id",
+              "item_type": "asset",
+              "op": "discard_item",
+              "target": "self"
+            }
+          ],
+          "trigger": "on_health_lost"
+        }
+      ],
+      "steps": [
+        {
+          "branches": [
+            {
+              "max": 2,
+              "min": 1,
+              "steps": [
+                {
+                  "amount": 1,
+                  "op": "modify_doom"
+                }
+              ]
+            }
+          ],
+          "op": "roll_die"
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3905": {
+    "back": {
+      "steps": [
+        {
+          "branches": [
+            {
+              "max": "half_investigators",
+              "min": 1,
+              "steps": [
+                {
+                  "op": "open_gate",
+                  "random_location": true
+                }
+              ]
+            }
+          ],
+          "op": "roll_die"
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "3907": {
+    "back": {
+      "steps": [
+        {
+          "card_external_id": 3608,
+          "location": "$ctx.location",
+          "op": "spawn_monster"
+        }
+      ],
+      "trigger": "on_reckoning"
+    }
+  },
+  "604": {
+    "back": {
+      "steps": [
+        {
+          "branches": [
+            {
               "max": 1,
+              "min": 0,
               "steps": [
                 {
                   "op": "lose",
-                  "target": "self",
-                  "sanity": 2
+                  "sanity": 2,
+                  "target": "self"
                 }
               ]
             },
             {
-              "min": 2,
               "max": 2,
+              "min": 2,
               "steps": []
             },
             {
               "min": 3,
               "steps": [
                 {
+                  "amount": 1,
                   "op": "damage_monster",
-                  "token_id": "$ctx.monster_token_id",
-                  "amount": 1
+                  "token_id": "$ctx.monster_token_id"
                 }
               ]
             }
-          ]
+          ],
+          "op": "check_by_successes",
+          "skill": "Знания",
+          "use_ctx_successes": true
         },
         {
           "op": "flip_self"
         }
-      ]
+      ],
+      "trigger": "on_play"
+    },
+    "front": {
+      "steps": [
+        {
+          "op": "check",
+          "skill": "Знания",
+          "then": [
+            {
+              "amount": 2,
+              "op": "damage_monster",
+              "token_id": "$ctx.monster_token_id"
+            }
+          ]
+        },
+        {
+          "apply_back": true,
+          "op": "flip_self"
+        }
+      ],
+      "trigger": "on_play"
     }
   },
   "605": {
-    "front": {
-      "trigger": "on_play",
-      "steps": [
-        {
-          "op": "check",
-          "skill": "Знания",
-          "then": [
-            {
-              "op": "damage_monster",
-              "token_id": "$ctx.monster_token_id",
-              "amount": 2
-            }
-          ]
-        },
-        {
-          "op": "flip_self",
-          "apply_back": true
-        }
-      ]
-    },
     "back": {
-      "trigger": "on_play",
       "steps": [
         {
-          "op": "check_by_successes",
-          "skill": "Знания",
-          "use_ctx_successes": true,
           "branches": [
             {
-              "min": 0,
               "max": 1,
+              "min": 0,
               "steps": [
                 {
                   "op": "lose",
-                  "target": "self",
-                  "sanity": 2
+                  "sanity": 2,
+                  "target": "self"
                 }
               ]
             },
             {
-              "min": 2,
               "max": 2,
+              "min": 2,
               "steps": []
             },
             {
               "min": 3,
               "steps": [
                 {
+                  "amount": 1,
                   "op": "damage_monster",
-                  "token_id": "$ctx.monster_token_id",
-                  "amount": 1
+                  "token_id": "$ctx.monster_token_id"
                 }
               ]
             }
-          ]
+          ],
+          "op": "check_by_successes",
+          "skill": "Знания",
+          "use_ctx_successes": true
         },
         {
           "op": "flip_self"
         }
-      ]
+      ],
+      "trigger": "on_play"
+    },
+    "front": {
+      "steps": [
+        {
+          "op": "check",
+          "skill": "Знания",
+          "then": [
+            {
+              "amount": 2,
+              "op": "damage_monster",
+              "token_id": "$ctx.monster_token_id"
+            }
+          ]
+        },
+        {
+          "apply_back": true,
+          "op": "flip_self"
+        }
+      ],
+      "trigger": "on_play"
     }
   },
   "822": {
     "back": {
       "steps": [
         {
-          "op": "spawn_monster",
           "count": 1,
-          "location": "$self.location"
+          "location": "$self.location",
+          "op": "spawn_monster"
         },
         {
           "op": "flip_self"
@@ -208,9 +4140,9 @@
     "back": {
       "steps": [
         {
-          "op": "spawn_monster",
           "count": 1,
-          "location": "$self.location"
+          "location": "$self.location",
+          "op": "spawn_monster"
         },
         {
           "op": "flip_self"
@@ -281,9 +4213,9 @@
     "back": {
       "steps": [
         {
-          "op": "spawn_monster",
           "count": 1,
-          "location": "$self.location"
+          "location": "$self.location",
+          "op": "spawn_monster"
         },
         {
           "op": "flip_self"
@@ -294,2110 +4226,6 @@
     "front": {
       "steps": [],
       "trigger": "passive"
-    }
-  },
-  "3605": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "roll_die",
-          "branches": [
-            {
-              "min": 1,
-              "max": 2,
-              "steps": [
-                {
-                  "op": "modify_doom",
-                  "amount": 1
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3606": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "for_each_investigator",
-          "steps": [
-            {
-              "op": "if",
-              "condition": {
-                "type": "in_location",
-                "location": "$ctx.location"
-              },
-              "then": [
-                {
-                  "op": "lose",
-                  "target": "self",
-                  "sanity": 1
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3609": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "for_each_investigator",
-          "steps": [
-            {
-              "op": "if",
-              "condition": {
-                "type": "in_location",
-                "location": "$ctx.location"
-              },
-              "then": [
-                {
-                  "op": "lose",
-                  "target": "self",
-                  "health": 1
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "extra": [
-        {
-          "trigger": "on_spawn",
-          "steps": [
-            {
-              "op": "move_monster",
-              "token_id": "$ctx.monster_token_id",
-              "to_location": "Гималаи"
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3612": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "for_each_investigator",
-          "steps": [
-            {
-              "op": "if",
-              "condition": {
-                "type": "any",
-                "of": [
-                  {
-                    "type": "in_location",
-                    "location": "$ctx.location"
-                  },
-                  {
-                    "type": "in_neighbor_location",
-                    "location": "$ctx.location"
-                  }
-                ]
-              },
-              "then": [
-                {
-                  "op": "lose",
-                  "target": "self",
-                  "health": 1,
-                  "sanity": 1
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3618": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "heal_monster",
-          "token_id": "$ctx.monster_token_id",
-          "full": true
-        }
-      ]
-    }
-  },
-  "3620": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "roll_die",
-          "branches": [
-            {
-              "min": 1,
-              "max": 2,
-              "steps": [
-                {
-                  "op": "modify_doom",
-                  "amount": 1
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3625": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "for_each_investigator",
-          "steps": [
-            {
-              "op": "if",
-              "condition": {
-                "type": "has_condition",
-                "name": "Проклятие"
-              },
-              "then": [
-                {
-                  "op": "lose",
-                  "target": "self",
-                  "health": 1
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "extra": [
-        {
-          "trigger": "on_horror_fail",
-          "steps": [
-            {
-              "op": "gain_condition",
-              "target": "self",
-              "code": "curse"
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3904": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "roll_die",
-          "branches": [
-            {
-              "min": 1,
-              "max": 2,
-              "steps": [
-                {
-                  "op": "modify_doom",
-                  "amount": 1
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "extra": [
-        {
-          "trigger": "on_health_lost",
-          "steps": [
-            {
-              "op": "discard_item",
-              "target": "self",
-              "item_type": "asset",
-              "card_id": "$choice.card_id"
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3611": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "nearest_location",
-          "target_kind": "investigator",
-          "from": "$ctx.location",
-          "store_as": "victim_location",
-          "store_player_as": "victim"
-        },
-        {
-          "op": "if",
-          "condition": {
-            "type": "ctx_set",
-            "field": "victim_location"
-          },
-          "then": [
-            {
-              "op": "move_monster",
-              "token_id": "$ctx.monster_token_id",
-              "to_location": "$ctx.victim_location"
-            },
-            {
-              "op": "start_combat",
-              "token_id": "$ctx.monster_token_id",
-              "player_id": "$ctx.victim"
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3614": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "nearest_location",
-          "target_kind": "clue",
-          "from": "$ctx.location",
-          "store_as": "clue_location"
-        },
-        {
-          "op": "if",
-          "condition": {
-            "type": "ctx_set",
-            "field": "clue_location"
-          },
-          "then": [
-            {
-              "op": "move_monster",
-              "token_id": "$ctx.monster_token_id",
-              "to_location": "$ctx.clue_location"
-            },
-            {
-              "op": "discard_clue",
-              "location": "$ctx.clue_location"
-            }
-          ]
-        }
-      ],
-      "extra": [
-        {
-          "trigger": "on_defeat",
-          "steps": [
-            {
-              "op": "gain_item",
-              "target": "self",
-              "item_type": "artifact"
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3617": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "nearest_location",
-          "target_kind": "investigator",
-          "from": "$ctx.location",
-          "store_player_as": "victim"
-        },
-        {
-          "op": "roll_die",
-          "branches": [
-            {
-              "min": 1,
-              "max": 2,
-              "steps": [
-                {
-                  "op": "if",
-                  "condition": {
-                    "type": "ctx_set",
-                    "field": "victim"
-                  },
-                  "then": [
-                    {
-                      "op": "move_toward",
-                      "target_kind": "investigator",
-                      "player_id": "$ctx.victim",
-                      "toward_location": "$ctx.location",
-                      "distance": 1
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "extra": [
-        {
-          "trigger": "on_spawn",
-          "steps": [
-            {
-              "op": "move_monster",
-              "token_id": "$ctx.monster_token_id",
-              "to_location": "Амазония"
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3622": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "spawn_monster",
-          "location": "$ctx.location",
-          "card_external_id": 3904
-        },
-        {
-          "op": "remove_monster",
-          "token_id": "$ctx.monster_token_id"
-        }
-      ]
-    }
-  },
-  "3627": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "nearest_location",
-          "target_kind": "investigator",
-          "from": "$ctx.location",
-          "store_player_as": "victim"
-        },
-        {
-          "op": "roll_die",
-          "branches": [
-            {
-              "min": 1,
-              "max": 2,
-              "steps": [
-                {
-                  "op": "if",
-                  "condition": {
-                    "type": "ctx_set",
-                    "field": "victim"
-                  },
-                  "then": [
-                    {
-                      "op": "gain_condition",
-                      "code": "curse",
-                      "target": "$ctx.victim"
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "extra": [
-        {
-          "trigger": "on_horror_fail",
-          "steps": [
-            {
-              "op": "lose",
-              "target": "self",
-              "health": 1
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3903": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "nearest_location",
-          "target_kind": "investigator",
-          "from": "$ctx.location",
-          "store_player_as": "victim"
-        },
-        {
-          "op": "if",
-          "condition": {
-            "type": "ctx_set",
-            "field": "victim"
-          },
-          "then": [
-            {
-              "op": "ambush",
-              "card_external_id": 3606,
-              "player_id": "$ctx.victim"
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3905": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "roll_die",
-          "branches": [
-            {
-              "min": 1,
-              "max": "half_investigators",
-              "steps": [
-                {
-                  "op": "open_gate",
-                  "random_location": true
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3907": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "spawn_monster",
-          "location": "$ctx.location",
-          "card_external_id": 3608
-        }
-      ]
-    }
-  },
-  "3626": {
-    "back": {
-      "trigger": "on_reckoning",
-      "steps": [
-        {
-          "op": "nearest_location",
-          "target_kind": "investigator",
-          "from": "$ctx.location",
-          "store_player_as": "victim"
-        },
-        {
-          "op": "if",
-          "condition": {
-            "type": "all",
-            "of": [
-              {
-                "type": "ctx_set",
-                "field": "victim"
-              },
-              {
-                "type": "in_location",
-                "location": "$ctx.location",
-                "target": "$ctx.victim"
-              }
-            ]
-          },
-          "then": [
-            {
-              "op": "choose_location",
-              "from": "$ctx.location",
-              "player_id": "$ctx.victim",
-              "prompt": "Выберите соседнюю локацию",
-              "steps": [
-                {
-                  "op": "move",
-                  "target": "$ctx.victim",
-                  "to_location": "$choice.location"
-                },
-                {
-                  "op": "move_monster",
-                  "token_id": "$ctx.monster_token_id",
-                  "to_location": "$choice.location"
-                },
-                {
-                  "op": "delay",
-                  "target": "$ctx.victim"
-                }
-              ]
-            }
-          ],
-          "else": [
-            {
-              "op": "move_toward",
-              "target_kind": "monster",
-              "token_id": "$ctx.monster_token_id",
-              "toward_player_id": "$ctx.victim",
-              "distance": 2
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "2019": {
-    "trigger": "on_encounter",
-    "steps": [
-      {
-        "op": "if",
-        "condition": {
-          "type": "ctx_equals",
-          "field": "zone",
-          "value": "Город"
-        },
-        "then": [
-          {
-            "op": "check",
-            "skill": "Внимание",
-            "modifier": -1,
-            "then": [
-              {
-                "op": "take_clue",
-                "target": "self"
-              },
-              {
-                "op": "gain",
-                "target": "self",
-                "clues": 1
-              }
-            ],
-            "else": [
-              {
-                "op": "discard_item",
-                "target": "self",
-                "item_type": "asset",
-                "card_id": "$choice.asset_id"
-              }
-            ]
-          }
-        ],
-        "else": [
-          {
-            "op": "if",
-            "condition": {
-              "type": "ctx_equals",
-              "field": "zone",
-              "value": "Глушь"
-            },
-            "then": [
-              {
-                "op": "check",
-                "skill": "Воля",
-                "then": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "gain_condition",
-                    "target": "self",
-                    "code": "hallucinations"
-                  }
-                ]
-              }
-            ],
-            "else": [
-              {
-                "op": "check",
-                "skill": "Внимание",
-                "modifier": -1,
-                "then": [
-                  {
-                    "op": "gain_item",
-                    "target": "self",
-                    "item_type": "artifact",
-                    "card_external_id": 513
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "lose",
-                    "target": "self",
-                    "sanity": 3
-                  },
-                  {
-                    "op": "ambush",
-                    "card_external_id": 3606
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  "2032": {
-    "trigger": "on_encounter",
-    "steps": [
-      {
-        "op": "if",
-        "condition": {
-          "type": "ctx_equals",
-          "field": "zone",
-          "value": "Город"
-        },
-        "then": [
-          {
-            "op": "optional",
-            "prompt": "Взять состояние «Тёмная сделка»?",
-            "steps": [
-              {
-                "op": "gain_condition",
-                "target": "self",
-                "code": "dark_pact"
-              },
-              {
-                "op": "take_clue",
-                "target": "self"
-              },
-              {
-                "op": "gain_item",
-                "target": "self",
-                "item_type": "artifact",
-                "card_external_id": 510
-              }
-            ]
-          }
-        ],
-        "else": [
-          {
-            "op": "if",
-            "condition": {
-              "type": "ctx_equals",
-              "field": "zone",
-              "value": "Глушь"
-            },
-            "then": [
-              {
-                "op": "check",
-                "skill": "Знания",
-                "modifier": -1,
-                "then": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "ambush",
-                    "card_external_id": 3610
-                  }
-                ]
-              }
-            ],
-            "else": [
-              {
-                "op": "check",
-                "skill": "Внимание",
-                "then": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "ambush"
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  "2020": {
-    "trigger": "on_encounter",
-    "steps": [
-      {
-        "op": "if",
-        "condition": {
-          "type": "ctx_equals",
-          "field": "zone",
-          "value": "Город"
-        },
-        "then": [
-          {
-            "op": "check",
-            "skill": "Знания",
-            "then": [
-              {
-                "op": "take_clue",
-                "target": "self"
-              }
-            ],
-            "else": [
-              {
-                "op": "ambush",
-                "card_external_id": 3606
-              }
-            ]
-          }
-        ],
-        "else": [
-          {
-            "op": "if",
-            "condition": {
-              "type": "ctx_equals",
-              "field": "zone",
-              "value": "Глушь"
-            },
-            "then": [
-              {
-                "op": "check",
-                "skill": "Внимание",
-                "then": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "nearest_location",
-                    "target_kind": "sea",
-                    "from": "$ctx.location",
-                    "store_as": "target_location",
-                    "store_ties_as": "target_options"
-                  },
-                  {
-                    "op": "choose_location",
-                    "locations": "$ctx.target_options",
-                    "prompt": "Выберите ближайшее море",
-                    "steps": [
-                      {
-                        "op": "move_clue",
-                        "from": "$ctx.location",
-                        "to": "$choice.location"
-                      }
-                    ]
-                  }
-                ]
-              }
-            ],
-            "else": [
-              {
-                "op": "check",
-                "skill": "Внимание",
-                "then": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "gain_condition",
-                    "target": "self",
-                    "code": "imprisonment"
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  "2029": {
-    "trigger": "on_encounter",
-    "steps": [
-      {
-        "op": "if",
-        "condition": {
-          "type": "ctx_equals",
-          "field": "zone",
-          "value": "Город"
-        },
-        "then": [
-          {
-            "op": "check",
-            "skill": "Внимание",
-            "modifier": -1,
-            "then": [
-              {
-                "op": "take_clue",
-                "target": "self"
-              },
-              {
-                "op": "gain",
-                "target": "self",
-                "clues": 1
-              }
-            ],
-            "else": [
-              {
-                "op": "gain_condition",
-                "target": "self",
-                "code": "internal_injury"
-              }
-            ]
-          }
-        ],
-        "else": [
-          {
-            "op": "if",
-            "condition": {
-              "type": "ctx_equals",
-              "field": "zone",
-              "value": "Глушь"
-            },
-            "then": [
-              {
-                "op": "check",
-                "skill": "Внимание",
-                "modifier": -1,
-                "then": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  },
-                  {
-                    "op": "gain",
-                    "target": "self",
-                    "clues": 1
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "ambush",
-                    "card_external_id": 3605
-                  }
-                ]
-              }
-            ],
-            "else": [
-              {
-                "op": "check",
-                "skill": "Сила",
-                "modifier": -1,
-                "then": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "nearest_location",
-                    "target_kind": "wild",
-                    "from": "$ctx.location",
-                    "store_as": "target_location",
-                    "store_ties_as": "target_options"
-                  },
-                  {
-                    "op": "choose_location",
-                    "locations": "$ctx.target_options",
-                    "prompt": "Выберите ближайшую глушь",
-                    "steps": [
-                      {
-                        "op": "move_clue",
-                        "from": "$ctx.location",
-                        "to": "$choice.location"
-                      }
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  "2021": {
-    "trigger": "on_encounter",
-    "steps": [
-      {
-        "op": "if",
-        "condition": {
-          "type": "ctx_equals",
-          "field": "zone",
-          "value": "Город"
-        },
-        "then": [
-          {
-            "op": "check",
-            "skill": "Внимание",
-            "then": [
-              {
-                "op": "take_clue",
-                "target": "self"
-              },
-              {
-                "op": "gain",
-                "target": "self",
-                "clues": 1
-              }
-            ],
-            "else": [
-              {
-                "op": "lose",
-                "target": "self",
-                "sanity": 1
-              }
-            ]
-          }
-        ],
-        "else": [
-          {
-            "op": "if",
-            "condition": {
-              "type": "ctx_equals",
-              "field": "zone",
-              "value": "Глушь"
-            },
-            "then": [
-              {
-                "op": "check",
-                "skill": "Знания",
-                "then": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  },
-                  {
-                    "op": "modify_doom",
-                    "amount": -1
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "nearest_location",
-                    "target_kind": "sea",
-                    "from": "$ctx.location",
-                    "store_as": "target_location",
-                    "store_ties_as": "target_options"
-                  },
-                  {
-                    "op": "choose_location",
-                    "locations": "$ctx.target_options",
-                    "prompt": "Выберите ближайшее море",
-                    "steps": [
-                      {
-                        "op": "move_clue",
-                        "from": "$ctx.location",
-                        "to": "$choice.location"
-                      }
-                    ]
-                  }
-                ],
-                "modifier": -1
-              }
-            ],
-            "else": [
-              {
-                "op": "check",
-                "skill": "Внимание",
-                "then": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "ambush",
-                    "card_external_id": 3620,
-                    "victory_steps": [
-                      {
-                        "op": "modify_doom",
-                        "amount": -1
-                      }
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  "2023": {
-    "trigger": "on_encounter",
-    "steps": [
-      {
-        "op": "if",
-        "condition": {
-          "type": "ctx_equals",
-          "field": "zone",
-          "value": "Город"
-        },
-        "then": [
-          {
-            "op": "ambush",
-            "card_external_id": 3601,
-            "victory_steps": [
-              {
-                "op": "take_clue",
-                "target": "self"
-              }
-            ],
-            "otherwise_steps": [
-              {
-                "op": "gain_condition",
-                "target": "self",
-                "code": "amnesia"
-              },
-              {
-                "op": "nearest_location",
-                "target_kind": "sea",
-                "from": "$ctx.location",
-                "store_as": "target_location",
-                "store_ties_as": "target_options"
-              },
-              {
-                "op": "choose_location",
-                "locations": "$ctx.target_options",
-                "prompt": "Выберите ближайшее море",
-                "steps": [
-                  {
-                    "op": "move_clue",
-                    "from": "$ctx.location",
-                    "to": "$choice.location"
-                  }
-                ]
-              }
-            ]
-          }
-        ],
-        "else": [
-          {
-            "op": "if",
-            "condition": {
-              "type": "ctx_equals",
-              "field": "zone",
-              "value": "Глушь"
-            },
-            "then": [
-              {
-                "op": "check",
-                "skill": "Внимание",
-                "then": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  },
-                  {
-                    "op": "gain",
-                    "target": "self",
-                    "clues": 1
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "lose",
-                    "target": "self",
-                    "sanity": 2
-                  },
-                  {
-                    "op": "delay",
-                    "target": "self"
-                  }
-                ]
-              }
-            ],
-            "else": [
-              {
-                "op": "ambush",
-                "card_external_id": 3606,
-                "victory_steps": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  },
-                  {
-                    "op": "gain",
-                    "target": "self",
-                    "clues": 1
-                  }
-                ],
-                "otherwise_steps": [
-                  {
-                    "op": "gain_condition",
-                    "target": "self",
-                    "code": "leg_injury"
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  "2024": {
-    "trigger": "on_encounter",
-    "steps": [
-      {
-        "op": "if",
-        "condition": {
-          "type": "ctx_equals",
-          "field": "zone",
-          "value": "Город"
-        },
-        "then": [
-          {
-            "op": "check",
-            "skill": "Сила",
-            "then": [
-              {
-                "op": "take_clue",
-                "target": "self"
-              }
-            ],
-            "else": [
-              {
-                "op": "lose",
-                "target": "self",
-                "health": 1
-              },
-              {
-                "op": "gain_condition",
-                "target": "self",
-                "code": "imprisonment"
-              }
-            ]
-          }
-        ],
-        "else": [
-          {
-            "op": "if",
-            "condition": {
-              "type": "ctx_equals",
-              "field": "zone",
-              "value": "Глушь"
-            },
-            "then": [
-              {
-                "op": "check",
-                "skill": "Сила",
-                "then": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "delay",
-                    "target": "self"
-                  },
-                  {
-                    "op": "nearest_location",
-                    "target_kind": "sea",
-                    "from": "$ctx.location",
-                    "store_as": "target_location",
-                    "store_ties_as": "target_options"
-                  },
-                  {
-                    "op": "choose_location",
-                    "locations": "$ctx.target_options",
-                    "prompt": "Выберите ближайшее море",
-                    "steps": [
-                      {
-                        "op": "move_clue",
-                        "from": "$ctx.location",
-                        "to": "$choice.location"
-                      }
-                    ]
-                  }
-                ]
-              }
-            ],
-            "else": [
-              {
-                "op": "take_clue",
-                "target": "self"
-              },
-              {
-                "op": "lose",
-                "target": "self",
-                "sanity": 1
-              },
-              {
-                "op": "ambush",
-                "card_external_id": 3606,
-                "victory_steps": [
-                  {
-                    "op": "gain_item",
-                    "target": "self",
-                    "item_type": "artifact",
-                    "card_external_id": 505
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  "2009": {
-    "trigger": "on_encounter",
-    "steps": [
-      {
-        "op": "if",
-        "condition": {
-          "type": "ctx_equals",
-          "field": "zone",
-          "value": "Город"
-        },
-        "then": [
-          {
-            "op": "check",
-            "skill": "Внимание",
-            "then": [
-              {
-                "op": "take_clue",
-                "target": "self"
-              },
-              {
-                "op": "optional",
-                "cost": {
-                  "item_type": "spell"
-                },
-                "prompt": "Сбросить заклинание, чтобы взять артефакт?",
-                "steps": [
-                  {
-                    "op": "gain_item",
-                    "target": "self",
-                    "item_type": "artifact",
-                    "card_external_id": 504
-                  }
-                ]
-              }
-            ],
-            "else": [
-              {
-                "op": "gain_condition",
-                "target": "self",
-                "code": "imprisonment"
-              }
-            ]
-          }
-        ],
-        "else": [
-          {
-            "op": "if",
-            "condition": {
-              "type": "ctx_equals",
-              "field": "zone",
-              "value": "Глушь"
-            },
-            "then": [
-              {
-                "op": "ambush",
-                "card_external_id": 3601,
-                "victory_steps": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  }
-                ]
-              }
-            ],
-            "else": [
-              {
-                "op": "check",
-                "skill": "Внимание",
-                "then": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "if",
-                    "condition": {
-                      "type": "has_item",
-                      "item_type": "spell"
-                    },
-                    "then": [
-                      {
-                        "op": "optional",
-                        "cost": {
-                          "item_type": "spell"
-                        },
-                        "prompt": "Сбросить заклинание, чтобы сохранить улику?",
-                        "steps": [],
-                        "else": [
-                          {
-                            "op": "discard_clue",
-                            "location": "$ctx.location"
-                          }
-                        ]
-                      }
-                    ],
-                    "else": [
-                      {
-                        "op": "discard_clue",
-                        "location": "$ctx.location"
-                      }
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  "2015": {
-    "trigger": "on_encounter",
-    "steps": [
-      {
-        "op": "if",
-        "condition": {
-          "type": "ctx_equals",
-          "field": "zone",
-          "value": "Город"
-        },
-        "then": [
-          {
-            "op": "ambush",
-            "card_external_id": 3601,
-            "victory_steps": [
-              {
-                "op": "take_clue",
-                "target": "self"
-              }
-            ],
-            "otherwise_steps": [
-              {
-                "op": "gain_condition",
-                "target": "self",
-                "code": "paranoia"
-              }
-            ]
-          }
-        ],
-        "else": [
-          {
-            "op": "if",
-            "condition": {
-              "type": "ctx_equals",
-              "field": "zone",
-              "value": "Глушь"
-            },
-            "then": [
-              {
-                "op": "take_clue",
-                "target": "self"
-              },
-              {
-                "op": "if",
-                "condition": {
-                  "type": "has_item",
-                  "item_type": "spell"
-                },
-                "then": [
-                  {
-                    "op": "check",
-                    "skill": "Воля",
-                    "then": [],
-                    "else": [
-                      {
-                        "op": "lose",
-                        "target": "self",
-                        "sanity": 1
-                      },
-                      {
-                        "op": "delay",
-                        "target": "self"
-                      }
-                    ]
-                  }
-                ],
-                "else": []
-              }
-            ],
-            "else": [
-              {
-                "op": "check",
-                "skill": "Знания",
-                "then": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  },
-                  {
-                    "op": "if",
-                    "condition": {
-                      "type": "has_item",
-                      "item_type": "spell"
-                    },
-                    "then": [
-                      {
-                        "op": "optional",
-                        "prompt": "Сбросить заклинание и закрыть врата?",
-                        "steps": [
-                          {
-                            "op": "discard_item",
-                            "target": "self",
-                            "item_type": "spell",
-                            "card_id": "$choice.card_id"
-                          },
-                          {
-                            "op": "close_gate",
-                            "location": "$choice.gate_location"
-                          }
-                        ]
-                      }
-                    ],
-                    "else": []
-                  }
-                ],
-                "else": []
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  "2017": {
-    "trigger": "on_encounter",
-    "steps": [
-      {
-        "op": "if",
-        "condition": {
-          "type": "ctx_equals",
-          "field": "zone",
-          "value": "Город"
-        },
-        "then": [
-          {
-            "op": "check",
-            "skill": "Внимание",
-            "then": [
-              {
-                "op": "take_clue",
-                "target": "self"
-              }
-            ],
-            "else": [
-              {
-                "op": "nearest_location",
-                "target_kind": "sea",
-                "from": "$ctx.location",
-                "store_as": "target_location",
-                "store_ties_as": "target_options"
-              },
-              {
-                "op": "choose_location",
-                "locations": "$ctx.target_options",
-                "prompt": "Выберите ближайшее море",
-                "steps": [
-                  {
-                    "op": "move_clue",
-                    "from": "$ctx.location",
-                    "to": "$choice.location"
-                  }
-                ]
-              }
-            ]
-          }
-        ],
-        "else": [
-          {
-            "op": "if",
-            "condition": {
-              "type": "ctx_equals",
-              "field": "zone",
-              "value": "Глушь"
-            },
-            "then": [
-              {
-                "op": "ambush",
-                "card_external_id": 3601,
-                "victory_steps": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  }
-                ],
-                "otherwise_steps": [
-                  {
-                    "op": "gain_condition",
-                    "target": "self",
-                    "code": "curse"
-                  }
-                ]
-              }
-            ],
-            "else": [
-              {
-                "op": "optional",
-                "prompt": "Взять состояние «Тёмная сделка»?",
-                "steps": [
-                  {
-                    "op": "gain_condition",
-                    "target": "self",
-                    "code": "dark_pact"
-                  },
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  },
-                  {
-                    "op": "gain_item",
-                    "target": "self",
-                    "item_type": "spell",
-                    "card_external_id": 609
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "discard_clue",
-                    "location": "$ctx.location"
-                  },
-                  {
-                    "op": "ambush",
-                    "card_external_id": 3620
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  "2025": {
-    "trigger": "on_encounter",
-    "steps": [
-      {
-        "op": "if",
-        "condition": {
-          "type": "ctx_equals",
-          "field": "zone",
-          "value": "Город"
-        },
-        "then": [
-          {
-            "op": "check",
-            "skill": "Внимание",
-            "then": [
-              {
-                "op": "take_clue",
-                "target": "self"
-              },
-              {
-                "op": "remove_monster",
-                "token_id": "$choice.monster_token_id"
-              }
-            ],
-            "else": [
-              {
-                "op": "modify_doom",
-                "amount": 1
-              }
-            ]
-          }
-        ],
-        "else": [
-          {
-            "op": "if",
-            "condition": {
-              "type": "ctx_equals",
-              "field": "zone",
-              "value": "Глушь"
-            },
-            "then": [
-              {
-                "op": "ambush",
-                "card_external_id": 3610,
-                "victory_steps": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  },
-                  {
-                    "op": "gain",
-                    "target": "self",
-                    "clues": 1
-                  }
-                ],
-                "otherwise_steps": [
-                  {
-                    "op": "gain_condition",
-                    "target": "self",
-                    "code": "amnesia"
-                  }
-                ]
-              }
-            ],
-            "else": [
-              {
-                "op": "check",
-                "skill": "Внимание",
-                "then": [
-                  {
-                    "op": "take_clue",
-                    "target": "self"
-                  },
-                  {
-                    "op": "gain",
-                    "target": "self",
-                    "clues": 1
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "ambush"
-                  }
-                ],
-                "modifier": -1
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  "3603": {
-    "back": {
-      "trigger": "on_spawn",
-      "steps": [
-        {
-          "op": "move_monster",
-          "token_id": "$ctx.monster_token_id",
-          "to_location": "Сердце Африки"
-        }
-      ]
-    }
-  },
-  "3604": {
-    "back": {
-      "trigger": "on_spawn",
-      "steps": [
-        {
-          "op": "move_monster",
-          "token_id": "$ctx.monster_token_id",
-          "to_location": "Тунгуска"
-        }
-      ]
-    }
-  },
-  "3607": {
-    "back": {
-      "trigger": "on_spawn",
-      "steps": [
-        {
-          "op": "move_monster",
-          "token_id": "$ctx.monster_token_id",
-          "to_location": "Антарктида"
-        }
-      ]
-    }
-  },
-  "3615": {
-    "back": {
-      "trigger": "on_spawn",
-      "steps": [
-        {
-          "op": "move_monster",
-          "token_id": "$ctx.monster_token_id",
-          "to_location": "Пирамиды"
-        }
-      ]
-    }
-  },
-  "3624": {
-    "back": {
-      "trigger": "on_spawn",
-      "steps": [
-        {
-          "op": "gain_condition",
-          "target": "self",
-          "code": "curse"
-        }
-      ],
-      "extra": [
-        {
-          "trigger": "on_defeat",
-          "steps": [
-            {
-              "op": "optional",
-              "prompt": "Сбросить состояние «Проклятие»?",
-              "steps": [
-                {
-                  "op": "discard_condition",
-                  "target": "self",
-                  "name": "Проклятие"
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3613": {
-    "back": {
-      "trigger": "on_defeat",
-      "steps": [
-        {
-          "op": "gain_item",
-          "target": "self",
-          "item_type": "asset",
-          "card_external_id": 225
-        }
-      ],
-      "extra": [
-        {
-          "trigger": "on_damage_fail",
-          "steps": [
-            {
-              "op": "optional",
-              "prompt": "Сбросить 1 актива-союзника вместо потери здоровья?",
-              "cost": {
-                "item_type": "asset",
-                "subtype": "Союзник"
-              },
-              "steps": [
-                {
-                  "op": "prevent_loss",
-                  "amount": 99
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3619": {
-    "back": {
-      "trigger": "on_defeat",
-      "steps": [
-        {
-          "op": "restore",
-          "target": "self",
-          "sanity": 1
-        }
-      ]
-    }
-  },
-  "3628": {
-    "back": {
-      "trigger": "on_horror_fail",
-      "steps": [
-        {
-          "op": "skip_damage"
-        }
-      ],
-      "extra": [
-        {
-          "trigger": "on_health_lost",
-          "steps": [
-            {
-              "op": "heal_monster",
-              "token_id": "$ctx.monster_token_id",
-              "amount": 2
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3902": {
-    "back": {
-      "trigger": "on_horror_fail",
-      "steps": [
-        {
-          "op": "skip_damage"
-        }
-      ]
-    }
-  },
-  "3608": {
-    "back": {
-      "trigger": "on_health_lost",
-      "steps": [
-        {
-          "op": "gain_condition",
-          "target": "self",
-          "code": "paranoia"
-        }
-      ]
-    }
-  },
-  "3002": {
-    "trigger": "on_mythos",
-    "steps": [
-      {
-        "op": "for_each_investigator",
-        "steps": [
-          {
-            "op": "if",
-            "condition": {
-              "type": "has_condition",
-              "name": "Благословение"
-            },
-            "then": [
-              {
-                "op": "optional",
-                "prompt": "Сбросить «Благословение», чтобы не потерять 2 здоровья и 2 рассудка?",
-                "steps": [
-                  {
-                    "op": "discard_condition",
-                    "target": "self",
-                    "name": "Благословение"
-                  }
-                ],
-                "else": [
-                  {
-                    "op": "lose",
-                    "target": "self",
-                    "health": 2,
-                    "sanity": 2
-                  }
-                ]
-              }
-            ],
-            "else": [
-              {
-                "op": "lose",
-                "target": "self",
-                "health": 2,
-                "sanity": 2
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  "3005": {
-    "trigger": "on_mythos",
-    "steps": [
-      {
-        "op": "for_each_investigator",
-        "steps": [
-          {
-            "op": "roll_die",
-            "branches": [
-              {
-                "min": 1,
-                "max": 2,
-                "steps": [
-                  {
-                    "op": "move",
-                    "target": "self",
-                    "to_location": "space-8"
-                  },
-                  {
-                    "op": "delay",
-                    "target": "self"
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  "3008": {
-    "trigger": "on_mythos",
-    "steps": [
-      {
-        "op": "optional",
-        "target": "self",
-        "prompt": "Ведущий сыщик: взять состояние «Тёмная сделка»? Иначе безысходность повысится на 2.",
-        "steps": [
-          {
-            "op": "gain_condition",
-            "target": "self",
-            "code": "dark_pact"
-          }
-        ],
-        "else": [
-          {
-            "op": "modify_doom",
-            "amount": 2
-          }
-        ]
-      }
-    ]
-  },
-  "3012": {
-    "trigger": "on_mythos",
-    "steps": [
-      {
-        "op": "gain_item",
-        "target": "self",
-        "item_type": "asset",
-        "subtype": "Союзник"
-      }
-    ]
-  },
-  "3015": {
-    "trigger": "on_mythos",
-    "steps": [
-      {
-        "op": "for_each_investigator",
-        "steps": [
-          {
-            "op": "optional",
-            "cost": {
-              "clues": 1
-            },
-            "prompt": "Потратить 1 улику, чтобы не потерять 2 рассудка и не взять «Безумие»?",
-            "steps": [],
-            "else": [
-              {
-                "op": "lose",
-                "target": "self",
-                "sanity": 2
-              },
-              {
-                "op": "gain_condition",
-                "target": "self",
-                "subtype": "Безумие"
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  "3019": {
-    "trigger": "on_mythos",
-    "steps": [
-      {
-        "op": "for_each_investigator",
-        "steps": [
-          {
-            "op": "optional",
-            "prompt": "Стать задержанным, чтобы не потерять 3 здоровья?",
-            "steps": [
-              {
-                "op": "delay",
-                "target": "self"
-              }
-            ],
-            "else": [
-              {
-                "op": "lose",
-                "target": "self",
-                "health": 3
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  "3029": {
-    "trigger": "on_mythos",
-    "steps": [
-      {
-        "op": "gain_condition",
-        "target": "self",
-        "code": "debt"
-      }
-    ]
-  },
-  "3039": {
-    "trigger": "on_mythos",
-    "steps": [
-      {
-        "op": "gain_condition",
-        "target": "self",
-        "code": "blessing"
-      }
-    ]
-  },
-  "3610": {
-    "back": {
-      "trigger": "on_defeat",
-      "steps": [
-        {
-          "op": "optional",
-          "prompt": "Взять состояние «Тёмная сделка», чтобы сбросить 1 монстра из любой локации?",
-          "steps": [
-            {
-              "op": "gain_condition",
-              "target": "self",
-              "code": "dark_pact"
-            },
-            {
-              "op": "choose_monster",
-              "any_location": true,
-              "prompt": "Какого монстра сбросить?",
-              "steps": [
-                {
-                  "op": "remove_monster",
-                  "token_id": "$choice.monster_token_id"
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3602": {
-    "back": {
-      "trigger": "on_defeat",
-      "steps": [
-        {
-          "op": "optional",
-          "prompt": "Потерять 1 рассудок и перейти на расстояние до 3 локаций вместо другого контакта?",
-          "steps": [
-            {
-              "op": "lose",
-              "target": "self",
-              "sanity": 1
-            },
-            {
-              "op": "forbid_encounter"
-            },
-            {
-              "op": "choose_location",
-              "from": "$ctx.location",
-              "max_distance": 3,
-              "prompt": "Куда перейти?",
-              "steps": [
-                {
-                  "op": "move",
-                  "target": "self",
-                  "to_location": "$choice.location"
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
-  },
-  "3621": {
-    "back": {
-      "trigger": "on_defeat",
-      "steps": [
-        {
-          "op": "forbid_encounter"
-        }
-      ]
     }
   }
 }
