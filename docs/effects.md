@@ -155,8 +155,9 @@
 | `on_omen`        | Лист Древнего: жетон знамений передвинулся (`$ctx.omen_index`, `$ctx.omen_symbol`, `$ctx.omen_elder_tokens`, `$ctx.doom`) |
 | `on_doom`        | Лист Древнего: безысходность изменилась (`$ctx.doom`, `$ctx.doom_delta`, `$ctx.doom_elder_tokens`, `$ctx.awakened`) |
 | `on_awakening`   | Лист Древнего: пробуждение (doom дошёл до 0); `$ctx.awakened` |
-| `on_enter`       | Активная карта Мифа (слух/процесс) вошла в игру («Когда эта карта входит в игру, …») |
+| `on_enter`       | Активная карта (слух/процесс или приключение) вошла в игру («Когда эта карта входит в игру, …») |
 | `on_gate_open`   | Открылись врата (`mythos.open_gate`); `$ctx.location`, `$ctx.symbol`, `$ctx.doom` |
+| `on_disaster`    | Карта бедствия разыграна (`disasters.play_disaster`, колода «Разрушенные города») |
 | `passive`        | Пассивка листа сыщика (читается действиями: `do_acquire`, `do_trade` и т.п.) |
 | `manual`         | Только по явному запросу (действие «Особое»)        |
 | `on_event`       | Реакция на событие (см. «Реактивные триггеры»)      |
@@ -561,6 +562,7 @@ class EffectContext(BaseModel):
     doom_elder_tokens: int = 0            # жетонов Древних на новом делении шкалы
     awakened: bool = False                # Древний пробудился
     ongoing_card_id: int | None = None    # активная карта Мифа (слух/процесс)
+    adventure_card_id: int | None = None  # активное приключение
     self: dict | None = None              # карта-источник ($self.x)
 ```
 
@@ -675,8 +677,14 @@ clue_rerolls, combat, use_options, rng)`. Он: суммирует бонусы 
 | `discard_elder_token` | те же параметры + `count?`, `all?`         | Снять жетон(ы) Древних (по `count` с каждого подходящего места; `all: true` — все) |
 | `modify_sheet_tokens` | `kind` (`sanity`), `amount?`                | Изменить жетоны на листе Древнего (рассудок; отрицательное — снять, не ниже 0) |
 | `discard_ongoing` | `card_id?` (по умолчанию `$ctx.ongoing_card_id`), `name?`, `kind?` (`rumor`/`process`/`any`) | Прекратить слух / сбросить процесс (убрать активную карту Мифа из игры) |
-| `place_card_token` | `kind` (`clue`/`elder`/`health`/`sanity`), `count?`, `card_id?` (по умолчанию `$ctx.ongoing_card_id`) | Положить жетоны на активную карту Мифа (улика/Древние/здоровье/рассудок) |
-| `discard_card_token` | те же параметры + `all?`               | Снять жетоны с активной карты Мифа |
+| `place_card_token` | `kind` (`clue`/`elder`/`health`/`sanity`), `count?`, `card_id?` (по умолчанию `$ctx.ongoing_card_id`), `scope?` (`ongoing`/`personal`), `player_id?` | Положить жетоны на активную карту Мифа (улика/Древние/здоровье/рассудок) или на карту личной истории (`scope="personal"`, `player_id`/ctx) |
+| `discard_card_token` | те же параметры + `all?`               | Снять жетоны с активной карты Мифа / личной истории |
+| `play_disaster` | —                                          | Разыграть верхнюю карту бедствия (`disaster_deck`, эффект `on_disaster`, карта в сброс) |
+| `destroy_city` | `location?` (по умолчанию ctx.location)     | Разрушить город («Разрушенные города» → `state.destroyed_cities`) |
+| `start_adventure` | `series`, `stage?` (`I`)                   | Открыть случайную карту приключений серии/этапа (`on_enter` новой карты) |
+| `complete_adventure` | `next_series?`, `next_stage?`           | Завершить активное приключение (`$ctx.adventure_card_id`): следующий этап той же серии или убрать |
+| `set_adventure_location` | `location?` (по умолчанию ctx.location) | Положить жетон приключения в локацию (приключение по `$ctx.adventure_card_id`) |
+| `resolve_personal_story` | `outcome` (`reward`/`consequence`), `player_id?` | Разрешить личную историю сыщика: запомнить исход и карту награды/последствия |
 | `place_clue`      | `location?`, `count?`, `from_bank?`         | Выложить улику из банка жетонов: без `location` — в локацию с лица жетона; с `location` — в указанную (лицо игнорируется, но помнится в `token_location_id`); `from_bank: false` — не тянуть жетон (шаги после выбора ведущего); пустой банк/сброс → `pending kind="location"` ведущему |
 | `discard_clue`    | `location?`                                 | Сбросить улику с поля               |
 | `take_clue`       | `target`, `location?`                       | Взять улику с поля в локации (в инвентарь сыщика); нет улики — `taken=False` |
@@ -712,6 +720,29 @@ clue_rerolls, combat, use_options, rng)`. Он: суммирует бонусы 
 слухах — `place="ongoing"` (`place_elder_token` или `place_card_token
 kind="elder"`); условия `ongoing_at_least`, `card_tokens_at_least`
 (без `card_id` — сумма по всем активным картам).
+
+**Прелюдии, приключения, личные истории, бедствия.**
+- Прелюдия партии (`Game.prelude`, лобби `prelude_id`, `state.prelude`):
+  `on_start` — сетап («После подготовки к игре …»), а также `on_omen`/
+  `on_doom`/`on_awakening`/`on_reckoning` — правила на всю партию
+  (`preludes.apply_prelude_trigger`).
+- Приключения (`state.adventures: list[AdventureState]` — можно несколько
+  одновременно): `start_adventure`/`complete_adventure` (следующий этап
+  серии I→II→…; `on_enter` новой карты, `$ctx.adventure_card_id`),
+  `set_adventure_location` (жетон приключения), условие
+  `adventure_active`. В локации с жетоном приключения доступен «Особый
+  контакт» (source="adventure").
+- Личные истории (`InvestigatorState.personal_story`): при старте
+  выдаётся карта «Личное задание» сыщика (если включено дополнение);
+  `resolve_personal_story` (`reward`/`consequence`), жетоны на карте
+  задания — `place_card_token`/`discard_card_token`/`card_tokens_at_least`
+  с `scope="personal"`, условие `personal_story_resolved`.
+- Бедствия и разрушенные города (`state.disaster_deck`,
+  `state.destroyed_cities`): `play_disaster` (эффект `on_disaster`),
+  `destroy_city`, условие `city_destroyed`; разрушенный город теряет
+  базовые контакты (вместо них `EncounterDeck.DESTROYED` — «Контакт в
+  разрушенном городе») и не считается городом (нельзя приобретать
+  активы).
 
 **Тайны (`advance_mystery`, `end_game`).** Активная тайна лежит в
 `Game.state["mysteries"]` (`mysteries.MysteriesState`): `required` —
@@ -943,6 +974,10 @@ pre-flight опции (`engine/options.py`, `pending kind="confirm"`,
 {"type": "elder_tokens_at_least", "place": "ongoing", "amount": 1}       // сумма по слухам/процессам
 {"type": "ongoing_at_least", "kind": "rumor", "amount": 1}              // слухов/процессов/всех
 {"type": "card_tokens_at_least", "kind": "clue", "amount": 2, "card_id": "$ctx.ongoing_card_id"}
+{"type": "card_tokens_at_least", "kind": "elder", "amount": 12, "scope": "personal"}  // жетоны на личной истории
+{"type": "city_destroyed", "location": "arkham"}       // город разрушен (Разрушенные города)
+{"type": "adventure_active", "series": "Сны об Ином мире"}  // есть активное приключение
+{"type": "personal_story_resolved", "outcome": "reward"}    // личная история разрешена
 {"type": "ctx_set", "field": "victim"}  // в контексте есть непустое поле
 {"type": "ctx_equals", "field": "zone", "value": "Море"}  // поле == значение
 {"type": "all", "of": [ ... ]}   // И

@@ -577,6 +577,70 @@ class DiscardCardTokenLog(LogEntryBase):
     removed: int = 0
 
 
+class PlayDisasterLog(LogEntryBase):
+    """op=play_disaster: разыграна карта бедствия."""
+
+    op: Literal["play_disaster"] = "play_disaster"
+    card_id: int | None = None
+    name: str = ""
+    played: bool = False
+    skipped: str | None = None
+    log: list["EffectLogEntry"] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+
+
+class DestroyCityLog(LogEntryBase):
+    """op=destroy_city: город разрушен (Разрушенные города)."""
+
+    op: Literal["destroy_city"] = "destroy_city"
+    location: str = ""
+    destroyed: bool = False
+    skipped: str | None = None
+
+
+class StartAdventureLog(LogEntryBase):
+    """op=start_adventure: открыто приключение серии/этапа."""
+
+    op: Literal["start_adventure"] = "start_adventure"
+    card_id: int | None = None
+    name: str = ""
+    series: str = ""
+    stage: str = ""
+    started: bool = False
+    skipped: str | None = None
+
+
+class CompleteAdventureLog(LogEntryBase):
+    """op=complete_adventure: приключение завершено (открыт следующий этап)."""
+
+    op: Literal["complete_adventure"] = "complete_adventure"
+    card_id: int | None = None
+    name: str = ""
+    next_card_id: int | None = None
+    next_name: str = ""
+    stage: str = ""
+    finished: bool = False
+
+
+class SetAdventureLocationLog(LogEntryBase):
+    """op=set_adventure_location: жетон приключения положен в локацию."""
+
+    op: Literal["set_adventure_location"] = "set_adventure_location"
+    location: str = ""
+    applied: bool = False
+
+
+class ResolvePersonalStoryLog(LogEntryBase):
+    """op=resolve_personal_story: личная история разрешена."""
+
+    op: Literal["resolve_personal_story"] = "resolve_personal_story"
+    player_id: int | None = None
+    card_id: int | None = None
+    outcome: str = ""
+    outcome_card_id: int | None = None
+    applied: bool = False
+
+
 class ModifySheetTokensLog(LogEntryBase):
     """op=modify_sheet_tokens: жетоны на листе Древнего изменены."""
 
@@ -801,6 +865,12 @@ LOG_MODELS = (
     DiscardOngoingLog,
     PlaceCardTokenLog,
     DiscardCardTokenLog,
+    PlayDisasterLog,
+    DestroyCityLog,
+    StartAdventureLog,
+    CompleteAdventureLog,
+    SetAdventureLocationLog,
+    ResolvePersonalStoryLog,
     PlaceClueLog,
     DiscardClueLog,
     TakeClueLog,
@@ -843,6 +913,7 @@ for _model in (
     OptionalLog,
     CloseGateLog,
     SpawnMonsterLog,
+    PlayDisasterLog,
 ):
     _model.model_rebuild()
 

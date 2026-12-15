@@ -314,6 +314,41 @@ class CardTokensAtLeastCondition(ConditionBase):
     kind: Literal["clue", "elder", "health", "sanity"] = "clue"
     amount: int
     card_id: Ref | None = None
+    # "ongoing" — активная карта Мифа (card_id/сумма), "personal" — карта
+    # личной истории сыщика (player_id / target)
+    scope: Literal["ongoing", "personal"] = "ongoing"
+    player_id: Ref | None = None
+
+
+class CityDestroyedCondition(ConditionBase):
+    """Город разрушен (type=city_destroyed; «Разрушенные города»).
+
+    `location` по умолчанию — локация сыщика/контекста.
+    """
+
+    type: Literal["city_destroyed"] = "city_destroyed"
+    location: str | None = None
+
+
+class AdventureActiveCondition(ConditionBase):
+    """В партии есть активное приключение (type=adventure_active).
+
+    `series` — проверять конкретную серию (необязательно).
+    """
+
+    type: Literal["adventure_active"] = "adventure_active"
+    series: str | None = None
+
+
+class PersonalStoryResolvedCondition(ConditionBase):
+    """Личная история сыщика разрешена (type=personal_story_resolved).
+
+    `outcome` — конкретный исход ("reward"/"consequence") или любой.
+    """
+
+    type: Literal["personal_story_resolved"] = "personal_story_resolved"
+    player_id: Ref | None = None
+    outcome: Literal["reward", "consequence"] | None = None
 
 
 # Условие — union по полю type (см. effects.evaluate_condition).
@@ -346,6 +381,9 @@ CONDITION_MODELS = (
     SheetTokensAtLeastCondition,
     OngoingAtLeastCondition,
     CardTokensAtLeastCondition,
+    CityDestroyedCondition,
+    AdventureActiveCondition,
+    PersonalStoryResolvedCondition,
 )
 Condition = Annotated[
     Union[CONDITION_MODELS],
@@ -935,10 +973,13 @@ class PlaceCardTokenStep(StepBase):
     kind: Literal["clue", "elder", "health", "sanity"] = "clue"
     count: Ref = 1
     card_id: Ref | None = None
+    # "ongoing" — активная карта Мифа, "personal" — личная история сыщика
+    scope: Literal["ongoing", "personal"] = "ongoing"
+    player_id: Ref | None = None
 
 
 class DiscardCardTokenStep(StepBase):
-    """Снять жетоны с активной карты Мифа (op=discard_card_token).
+    """Снять жетоны с активной карты Мифа / личной истории.
 
     Параметры как у `place_card_token`; `all: true` — снять все.
     """
@@ -948,6 +989,67 @@ class DiscardCardTokenStep(StepBase):
     count: Ref = 1
     all: bool = False
     card_id: Ref | None = None
+    scope: Literal["ongoing", "personal"] = "ongoing"
+    player_id: Ref | None = None
+
+
+class PlayDisasterStep(StepBase):
+    """Разыграть карту бедствия из колоды (op=play_disaster)."""
+
+    op: Literal["play_disaster"] = "play_disaster"
+
+
+class DestroyCityStep(StepBase):
+    """Разрушить город (op=destroy_city).
+
+    `location` — город (по умолчанию ctx.location); «Разрушенные города».
+    """
+
+    op: Literal["destroy_city"] = "destroy_city"
+    location: str | None = None
+
+
+class StartAdventureStep(StepBase):
+    """Открыть случайную карту приключений серии/этапа (op=start_adventure)."""
+
+    op: Literal["start_adventure"] = "start_adventure"
+    series: str = ""
+    stage: str = "I"
+
+
+class CompleteAdventureStep(StepBase):
+    """Завершить текущее приключение (op=complete_adventure).
+
+    По умолчанию открывается следующий этап той же серии (I→II→…);
+    `next_series`/`next_stage` — задать явно; если следующего этапа нет —
+    приключение убирается из `state.adventures`.
+    """
+
+    op: Literal["complete_adventure"] = "complete_adventure"
+    next_series: str | None = None
+    next_stage: str | None = None
+
+
+class SetAdventureLocationStep(StepBase):
+    """Положить жетон приключения в локацию (op=set_adventure_location).
+
+    `location` — локация (по умолчанию ctx.location).
+    """
+
+    op: Literal["set_adventure_location"] = "set_adventure_location"
+    location: str | None = None
+
+
+class ResolvePersonalStoryStep(StepBase):
+    """Разрешить личную историю сыщика (op=resolve_personal_story).
+
+    `outcome`: "reward" (награда) или "consequence" (последствие);
+    `player_id` — сыщик (по умолчанию ctx.player_id / target).
+    """
+
+    op: Literal["resolve_personal_story"] = "resolve_personal_story"
+    outcome: Literal["reward", "consequence"] = "reward"
+    player_id: Ref | None = None
 
 
 class ModifySheetTokensStep(StepBase):
@@ -1355,6 +1457,12 @@ STEP_MODELS = (
     DiscardOngoingStep,
     PlaceCardTokenStep,
     DiscardCardTokenStep,
+    PlayDisasterStep,
+    DestroyCityStep,
+    StartAdventureStep,
+    CompleteAdventureStep,
+    SetAdventureLocationStep,
+    ResolvePersonalStoryStep,
     PlaceClueStep,
     DiscardClueStep,
     TakeClueStep,

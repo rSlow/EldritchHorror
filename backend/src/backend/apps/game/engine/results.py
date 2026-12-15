@@ -352,3 +352,18 @@ class MysteryResult(ResultBase):
     victory: bool = False
     is_final: bool = False
     skipped: str | None = None
+
+
+class DisasterResult(ResultBase):
+    """Результат розыгрыша карты бедствия (`disasters.play_disaster`).
+
+    `card_id`/`name` — вытянутая карта бедствия; `log`/`errors` — лог и
+    ошибки применения её эффекта; `skipped` — причина, по которой карта
+    не разыграна (нет колоды/пуста колода).
+    """
+
+    card_id: int | None = None
+    name: str = ""
+    log: list[EffectLogEntry] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+    skipped: str | None = None

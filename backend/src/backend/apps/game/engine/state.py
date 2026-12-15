@@ -942,17 +942,21 @@ def build_initial_state(
     )
 
     # Тайны: колода Древнего + первая активная тайна
+    from apps.game.engine import disasters as disasters_mod
     from apps.game.engine import mysteries as mysteries_mod
 
     mystery_deck = build_mystery_deck(game, rng=rng)
     mysteries_state = mysteries_mod.init_mysteries(
         game, mystery_deck, rng=rng)
+    # Бедствия («Разрушенные города») — если дополнение включено
+    disaster_deck = disasters_mod.build_disaster_deck(game, rng=rng)
 
     return GameState(
         mythos_deck=list(mythos_deck),
         mythos_index=0,
         mystery_deck=mystery_deck,
         mysteries=mysteries_state,
+        disaster_deck=disaster_deck,
         investigators=investigators,
         doom=doom,
         rumors=[],

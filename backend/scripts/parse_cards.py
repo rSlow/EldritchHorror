@@ -67,6 +67,14 @@ HEADERS = {
     )
 }
 
+# Блоки div.tc, которые НЕ являются контактами (свой формат, свои
+# парсеры в _parse_sides): тайны, прелюдии, приключения, личные истории
+# (задание/награда/последствие), бедствия.
+NON_CONTACT_TC = (
+    "tc--mystery", "tc--prelude", "tc--adventure", "tc--dossier",
+    "tc--disaster",
+)
+
 
 def fetch(url: str, session: requests.Session, retries: int = 3) -> str:
     """GET с ретраями и вежливой паузой."""
@@ -150,6 +158,47 @@ def _parse_meta(soup: BeautifulSoup) -> dict[str, str]:
     return meta
 
 
+def _parse_flavor_and_text(
+    container, side: dict[str, Any], *, text_selector: str = ".pt p"
+) -> None:
+    """Флавор (`.fl p`) и абзацы правил (`text_selector`) в сторону карты."""
+    flavor_el = container.select_one(".fl")
+    if flavor_el:
+        flavor = " ".join(
+            _text_with_icons(p) for p in flavor_el.find_all("p")
+        ).strip()
+        if flavor:
+            side["flavor"] = flavor
+    paragraphs = [
+        _text_with_icons(p) for p in container.select(text_selector)
+    ]
+    paragraphs = [txt for txt in paragraphs if txt]
+    if paragraphs:
+        side["text"] = paragraphs
+
+
+def _parse_outcomes(container) -> list[dict[str, Any]]:
+    """Исходы личной истории (`a.oc` — Награда/Последствие, ссылки)."""
+    outcomes: list[dict[str, Any]] = []
+    for a in container.select(".outcomes a.oc"):
+        classes = a.get("class") or []
+        kind = "good" if "good" in classes else ("bad" if "bad" in classes else "")
+        small = a.find("small")
+        label = small.get_text(strip=True) if small else ""
+        if small:
+            small.extract()
+        name = a.get_text(" ", strip=True)
+        href = a.get("href", "")
+        card_id = None
+        match = re.search(r"/card/(\d+)", href or "")
+        if match:
+            card_id = int(match.group(1))
+        outcomes.append({
+            "kind": kind, "label": label, "name": name, "card_id": card_id,
+        })
+    return outcomes
+
+
 def _parse_tc(section) -> dict[str, Any]:
     """Парсит блок div.tc (контакты: городские и составные).
 
@@ -166,9 +215,9 @@ def _parse_tc(section) -> dict[str, Any]:
     tc = section.select_one(".tc")
     if tc is None:
         return out
-    # Блок тайны (tc--mystery) — не контакт: свой формат (title/subtitle/
-    # flavor/text), разбирается отдельно в _parse_sides.
-    if "tc--mystery" in (tc.get("class") or []):
+    # Не-контактные блоки (тайны/прелюдии/приключения/личные истории/
+    # бедствия) разбираются отдельно в _parse_sides.
+    if any(c in (tc.get("class") or []) for c in NON_CONTACT_TC):
         return out
 
     title = tc.select_one(".t")
@@ -283,20 +332,72 @@ def _parse_sides(soup: BeautifulSoup) -> list[dict[str, Any]]:
             anc_tag = mystery.select_one(".anc-tag")
             if anc_tag and "subtitle" not in side:
                 side["subtitle"] = anc_tag.get_text(strip=True)
-            flavor_el = mystery.select_one(".fl")
-            if flavor_el:
-                flavor = " ".join(
-                    _text_with_icons(p)
-                    for p in flavor_el.find_all("p")
-                ).strip()
-                if flavor:
-                    side["flavor"] = flavor
-            mystery_text = [
-                _text_with_icons(p) for p in mystery.select(".pt p")
-            ]
-            mystery_text = [txt for txt in mystery_text if txt]
-            if mystery_text:
-                side["text"] = mystery_text
+            _parse_flavor_and_text(mystery, side)
+
+        # Прелюдии: div.tc.tc--prelude (.kindtag, .t, .fl, .pt p)
+        prelude = section.select_one(".tc--prelude")
+        if prelude:
+            kindtag = prelude.select_one(".kindtag")
+            if kindtag and "subtitle" not in side:
+                side["subtitle"] = kindtag.get_text(strip=True)
+            p_title = prelude.select_one(".t")
+            if p_title and "title" not in side:
+                side["title"] = p_title.get_text(strip=True)
+            _parse_flavor_and_text(prelude, side)
+
+        # Приключения: div.tc.tc--adventure (.advh .t/.deck, .stamp,
+        # .fl, абзацы в .cols p)
+        adventure = section.select_one(".tc--adventure")
+        if adventure:
+            a_title = adventure.select_one(".advh .t")
+            if a_title and "title" not in side:
+                side["title"] = a_title.get_text(strip=True)
+            deck_el = adventure.select_one(".advh .deck")
+            if deck_el:
+                side["deck"] = deck_el.get_text(strip=True)
+            stamp = adventure.select_one(".stamp")
+            if stamp:
+                side["stage"] = stamp.get_text(strip=True)
+            _parse_flavor_and_text(adventure, side, text_selector=".cols p")
+
+        # Личные истории: div.tc.tc--dossier (задание/награда/последствие)
+        dossier = section.select_one(".tc--dossier")
+        if dossier:
+            kindtag = dossier.select_one(".kindtag")
+            if kindtag and "subtitle" not in side:
+                side["subtitle"] = kindtag.get_text(strip=True)
+            who_name = dossier.select_one(".who .t")
+            if who_name:
+                side["investigator"] = who_name.get_text(strip=True)
+            who_role = dossier.select_one(".who .role")
+            if who_role:
+                side["role"] = who_role.get_text(strip=True)
+            task_el = dossier.select_one(".task")
+            if task_el:
+                side["task"] = task_el.get_text(" ", strip=True)
+                task_name = re.sub(
+                    r"^Задание:\s*", "", side["task"]).strip()
+                if task_name and "title" not in side:
+                    side["title"] = task_name
+            if not task_el and "title" not in side:
+                d_title = dossier.select_one(".t")
+                if d_title:
+                    side["title"] = d_title.get_text(strip=True)
+            _parse_flavor_and_text(dossier, side)
+            outcomes = _parse_outcomes(dossier)
+            if outcomes:
+                side["outcomes"] = outcomes
+
+        # Бедствия: div.tc.tc--disaster (.flash, .t, .fl, .pt p)
+        disaster = section.select_one(".tc--disaster")
+        if disaster:
+            flash = disaster.select_one(".flash")
+            if flash and "subtitle" not in side:
+                side["subtitle"] = flash.get_text(strip=True)
+            d_title = disaster.select_one(".t")
+            if d_title and "title" not in side:
+                side["title"] = d_title.get_text(strip=True)
+            _parse_flavor_and_text(disaster, side)
 
         recl = section.select_one(".recl")
         if recl:

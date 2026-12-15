@@ -164,6 +164,15 @@ class Game(models.Model):
     expansions = models.ManyToManyField(
         Expansion, related_name="games", blank=True
     )
+    # Прелюдия партии (необязательная карта «Прелюдия», выбирается в лобби)
+    prelude = models.ForeignKey(
+        Card,
+        on_delete=models.SET_NULL,
+        related_name="games_as_prelude",
+        null=True,
+        blank=True,
+        limit_choices_to={"card_type": "Прелюдия"},
+    )
 
     turn_order_mode = models.CharField(
         max_length=16, choices=TurnOrderMode.choices, default=TurnOrderMode.JOIN

@@ -439,6 +439,56 @@
   сумма по всем).
 - Тесты: `test_ongoing.py` (23).
 
+## Прелюдии, приключения, личные истории, бедствия
+
+Системы (дополнения: preludes — `preludes.json` 41 карта, adventures —
+`adventures.json` 56, personal — `personal.json` 118 (59 заданий + 59
+наград/последствий), disasters — `disasters.json` 16):
+
+- **Прелюдии** (`engine/preludes.py`): хост выбирает прелюдию в лобби
+  (`Game.prelude`, `PATCH /games/{code}/settings` → `prelude_id`, `null` —
+  убрать). При старте (`services.start_game` → `apply_configured_prelude`)
+  `state.prelude` (`CardRef`) и применяется `on_start` (сетап, `player_id`
+  — ведущий сыщик); правила прелюдии на всю партию — `apply_prelude_trigger`
+  для `on_omen`/`on_doom`/`on_awakening` (из `mythos`) и `on_reckoning`
+  (из `apply_reckoning`).
+- **Приключения** (`engine/adventures.py`): `state.adventures:
+  list[AdventureState]` — **можно несколько одновременно** (разные
+  серии/дополнения; запись той же серии заменяется). `card_series_stage`
+  (`.deck`/`.stage`: «Сны об Ином мире — I», «Антарктика II»), этапы
+  I–IV (`next_stage_of`). `start_adventure(series, stage)` — случайная
+  карта серии/этапа из включённых дополнений + `on_enter`;
+  `complete_adventure` — следующий этап серии или приключение убирается;
+  `set_adventure_location` — жетон приключения в локации (приключение по
+  `$ctx.adventure_card_id`); в локации жетона доступен «Особый контакт»
+  (source="adventure").
+- **Личные истории** (`engine/personal.py`): при старте
+  `assign_all_personal_stories` ищет карту «Личное задание» с
+  `sides[0].investigator == имя сыщика` (личные истории есть только в
+  journey/mon — иначе пропуск) → `InvestigatorState.personal_story`
+  (`PersonalStoryState`: card_id/name/investigator_name/outcome_card_id/
+  outcome_kind/tokens). `resolve_personal_story(player_id, outcome)` —
+  «reward»/«consequence» (имя и карта исхода из `outcomes` задания).
+  Жетоны на карте задания — `add_personal_tokens`/`remove_personal_tokens`/
+  `count_personal_tokens` (DSL `place_card_token`/`discard_card_token`/
+  `card_tokens_at_least` с `scope="personal"`).
+- **Бедствия и разрушенные города** (`engine/disasters.py`):
+  `state.disaster_deck` (16 карт, cir; собирается в `build_initial_state`),
+  `play_disaster` — верхняя карта, эффект `on_disaster`, карта в сброс;
+  `destroy_city` — город в `state.destroyed_cities` (только `type="city"`,
+  повторно нельзя); `EncounterDeck.DESTROYED` («Контакт в разрушенном
+  городе») — вместо базовых контактов в разрушенном городе; разрушенный
+  город не считается городом (`actions._is_city` — нельзя приобретать
+  активы).
+- **DSL**: операции `play_disaster`, `destroy_city`, `start_adventure`,
+  `complete_adventure`, `set_adventure_location`, `resolve_personal_story`
+  (+ логи), условия `city_destroyed`, `adventure_active`,
+  `personal_story_resolved`; `scope="personal"` у жетонов на карте.
+- **Данные**: парсер разбирает `tc--prelude`, `tc--adventure`,
+  `tc--dossier`, `tc--disaster`; 231 карта перепарсена и импортирована.
+- Тесты: `test_preludes.py` (6), `test_adventures.py` (13),
+  `test_personal.py` (6), `test_disasters.py` (7).
+
 ## Проверки и кубики
 
 - Кубиков = значение навыка (+ модификаторы от имущества/эффектов),

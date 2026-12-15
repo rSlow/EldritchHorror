@@ -45,5 +45,7 @@ class EffectTrigger(str, Enum):
     # Активные карты Мифа (слухи/процессы): вход в игру, открытие врат
     ON_ENTER = "on_enter"
     ON_GATE_OPEN = "on_gate_open"
+    # Бедствие (колода «Разрушенные города»)
+    ON_DISASTER = "on_disaster"
     PASSIVE = "passive"
     MANUAL = "manual"

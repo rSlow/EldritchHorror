@@ -83,6 +83,25 @@ backend/data/cards/
 тексте — в квадратных скобках (`[Внимание]`, `[число сыщиков]`).
 Блок `.tc--mystery` не обрабатывается парсером контактов (`_parse_tc`).
 
+**Прелюдии, приключения, личные истории, бедствия.** Парсер
+(`parse_cards._parse_sides`) разбирает их блоки `div.tc` (исключены из
+`_parse_tc` через `NON_CONTACT_TC`):
+- **Прелюдия** (`tc--prelude`, `preludes.json`, 41): `subtitle` (`.kindtag`
+  «Прелюдия»), `title` (`.t`), `flavor` (`.fl`), `text` (`.pt p`).
+- **Приключение** (`tc--adventure`, `adventures.json`, 56): `title`
+  (`.advh .t`), `deck` (`.advh .deck`: «Сны об Ином мире — I», «Антарктика
+  II»), `stage` (`.stamp`: I–IV), `flavor`, `text` (`.cols p`).
+- **Личное задание** (`tc--dossier`, `personal.json`, 59): сторона 0 —
+  `subtitle` («Личное задание»), `investigator` (`.who .t`), `role`,
+  `task` («Задание: …»), `title` (название задания); сторона 1 — `title`,
+  `flavor`, `text`, `outcomes` (ссылки `a.oc.good`/`a.oc.bad`: награда и
+  последствие, `card_id`).
+- **Награда или последствие** (`tc--dossier`, 59): двусторонняя — сторона
+  0 «Награда», сторона 1 «Последствие» (`subtitle` из `.kindtag`, `title`,
+  `text`).
+- **Бедствие** (`tc--disaster`, `disasters.json`, 16): `subtitle`
+  (`.flash` «Экстренный выпуск · бедствие»), `title`, `flavor`, `text`.
+
 **Состояния (`conditions.json`).** У карт типа «Состояние» в `meta`
 есть поле `code` — стабильный код типа (`debt`, `blessing`, `curse`,
 `dark_pact`, …). Названия состояний дублируются между дополнениями

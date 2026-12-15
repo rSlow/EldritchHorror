@@ -89,6 +89,7 @@ class EncounterDeck(str, Enum):
     SPECIAL = ("special", "Особый контакт")
     RUINS = ("ruins", "Контакт в таинственных руинах")
     SEARCH = ("search", "Поисковый контакт")
+    DESTROYED = ("destroyed", "Контакт в разрушенном городе")
 
     def __new__(cls, code: str, card_type: str):
         obj = str.__new__(cls, code)
@@ -289,6 +290,22 @@ class ResourceItem(TokenItem):
     """Ресурс: жетон без дополнительных свойств (Максимум 2 одновременно)."""
 
 
+class CardTokens(BaseModel):
+    """Жетоны на карте (активная карта Мифа, личная история).
+
+    `clue` — улики («положите улику на эту карту»), `elder` — жетоны
+    Древних, `health` — жетоны здоровья, `sanity` — жетоны рассудка
+    (по текстам карт: «каждый жетон здоровья/рассудка на этой карте»).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    clue: int = 0
+    elder: int = 0
+    health: int = 0
+    sanity: int = 0
+
+
 class Inventory(BaseModel):
     """Инвентарь сыщика: корзины карт + жетоны.
 
@@ -393,6 +410,28 @@ class Inventory(BaseModel):
         del self.focus[:count]
 
 
+class PersonalStoryState(BaseModel):
+    """Личная история сыщика (карта «Личное задание» и её исход).
+
+    `card_id`/`name` — карта задания; `investigator_name` — сыщик на
+    карте («Личное задание»); `outcome_card_id`/`outcome_name` — карта
+    награды или последствия (двусторонняя: `Награда` — сторона 0,
+    `Последствие` — сторона 1); `outcome_kind` — "reward"/"consequence"
+    после разрешения; `tokens` — жетоны на карте задания («положите
+    жетон Древних на эту карту»).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    card_id: int
+    name: str = ""
+    investigator_name: str = ""
+    outcome_card_id: int | None = None
+    outcome_name: str = ""
+    outcome_kind: Literal["reward", "consequence"] | None = None
+    tokens: CardTokens = Field(default_factory=CardTokens)
+
+
 class InvestigatorState(BaseModel):
     """Состояние сыщика в партии."""
 
@@ -417,6 +456,8 @@ class InvestigatorState(BaseModel):
     delayed: bool = False
     local_actions_used: list[str] = Field(default_factory=list)
     local_paths_used: bool = False
+    # Личная история (карта «Личное задание» данного сыщика)
+    personal_story: PersonalStoryState | None = None
 
 
 class MonsterCheck(BaseModel):
@@ -876,22 +917,6 @@ class Ruins(BaseModel):
     location_id: str = ""
 
 
-class CardTokens(BaseModel):
-    """Жетоны на активной карте Мифа (слух/процесс).
-
-    `clue` — улики («положите улику на эту карту»), `elder` — жетоны
-    Древних, `health` — жетоны здоровья, `sanity` — жетоны рассудка
-    (по текстам карт: «каждый жетон здоровья/рассудка на этой карте»).
-    """
-
-    model_config = ConfigDict(extra="allow")
-
-    clue: int = 0
-    elder: int = 0
-    health: int = 0
-    sanity: int = 0
-
-
 class OngoingCard(BaseModel):
     """Активная карта Мифа — слух или процесс.
 
@@ -969,6 +994,34 @@ class MysteriesState(BaseModel):
     final_active: bool = False
 
 
+class CardRef(BaseModel):
+    """Ссылка на карту в состоянии партии (id + имя)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    card_id: int
+    name: str = ""
+
+
+class AdventureState(BaseModel):
+    """Активное приключение партии (`Game.state["adventures"]`).
+
+    `card_id`/`name` — текущая карта приключения; `series` — серия
+    («Сны об Ином мире»), `stage` — этап («I»/«II»…); `location_id` —
+    локация жетона приключения; `tokens` — жетоны на карте. Приключений
+    может быть несколько одновременно (разные серии/дополнения).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    card_id: int
+    name: str = ""
+    series: str = ""
+    stage: str = ""
+    location_id: str = ""
+    tokens: CardTokens = Field(default_factory=CardTokens)
+
+
 class ElderTokensState(BaseModel):
     """Жетоны Древних и жетоны рассудка на листе (`Game.state["elder_tokens"]`).
 
@@ -1013,6 +1066,13 @@ class GameState(BaseModel):
     # Жетоны Древних (знамения/безысходность/локации/сыщики) и жетоны
     # рассудка на листе Древнего (см. engine/ancients.py).
     elder_tokens: ElderTokensState = Field(default_factory=ElderTokensState)
+    # Прелюдия партии (выбранная при старте) и текущие приключения
+    # (может быть несколько одновременно — из разных серий/дополнений)
+    prelude: CardRef | None = None
+    adventures: list[AdventureState] = Field(default_factory=list)
+    # Бедствия («Разрушенные города»): колода бедствий и разрушенные города
+    disaster_deck: Deck[int] = Field(default_factory=Deck)
+    destroyed_cities: list[str] = Field(default_factory=list)
 
     # Жетоны (через обобщённый Deck): стопка врат (лицом вниз) + сброс
     # (лицом вверх) и банк улик (лицом вниз) + сброс. None — партия без

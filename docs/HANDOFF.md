@@ -22,10 +22,10 @@
 
 ## Текущий статус (эстафета, 15.12.2026)
 
-- Ветка `master`, **777 тестов OK**, `manage.py check` чистый.
-- Блоки «Тайны (Mysteries)», «Лист Древнего» и «Слухи и Процессы» +
-  парсер текстов тайн — см. сессии 15.12.2026 (продолжение-4/5/6) в
-  конце файла.
+- Ветка `master`, **809 тестов OK**, `manage.py check` чистый.
+- Блоки «Тайны (Mysteries)», «Лист Древнего», «Слухи и Процессы»,
+  «Прелюдии/Приключения/Личные истории/Бедствия» + парсер текстов —
+  см. сессии 15.12.2026 (продолжение-4/5/6/7) в конце файла.
 - Последний коммит — «Контакты Антарктиды: поисковая колода только при
   улике» (см. сессию 15.12.2026 в конце файла): `antarctica` — поисковая
   колода (не базовая), при улике на антарктическом поле даётся
@@ -664,8 +664,14 @@
    `ongoing_at_least`/`card_tokens_at_least`. Осталось: разметка 69
    карт, пассивные правила («не могут отдыхать»/«врата не закрыть»),
    реакция на повышение безысходности (3192), динамические локации.
-4. **Прелюдии / Приключения / Личные истории / Бедствия** (+ разрушенные
-   города).
+4. ~~**Прелюдии / Приключения / Личные истории / Бедствия**~~ — СДЕЛАНО
+   базово (15.12.2026, см. сессию «продолжение-7»): `engine/preludes.py`
+   (`Game.prelude` + миграция 0004), `engine/adventures.py` (`state.
+   adventures` — список, можно несколько), `engine/personal.py`,
+   `engine/disasters.py` (`disaster_deck`, `destroyed_cities`,
+   `EncounterDeck.DESTROYED`), DSL-операции/условия, парсер текстов
+   (231 карта). Осталось: разметка 231 карты, связки Ми-го/Сизигии,
+   «уберите билеты/контакты в коробку», пассивные правила историй.
 5. **Бой/монстры**: устойчивость (магическая/физическая), 3610/3602/3621,
    панели Древнего.
 6. **Операции DSL под разметку** (динамические количества, знамение
@@ -678,7 +684,7 @@
 Статус на 15.12.2026: перебросы уликами, пассивка Триш, колоды (фаза 4),
 поисковые контакты Антарктиды и блок «Тайны» (каркас) закрыты; начаты
 тексты карт Мифа (8 core-карт размечено). Всё сделанное — в коммитах до
-15.12.2026 включительно, **777 тестов OK**, дерево чистое.
+15.12.2026 включительно, **809 тестов OK**, дерево чистое.
 Жетоны врат/улик (стопка/банк, случайные локации, действие Акачи)
 сделаны на обобщённом `Deck[T]`; слой опций «можете» — вариант C (при
 необходимости дорастить до B поверх того же реестра опций).
@@ -1662,9 +1668,68 @@ core-пассивка (Триш). **665 тестов OK.**
 - Доки: `docs/phases.md` (раздел «Слухи и Процессы»), `docs/effects.md`
   (триггеры, ctx, операции/условия), `docs/backlog.md` (п. 3 каркаса).
 
-**Следующий шаг:** блок 4 каркаса — **Прелюдии / Приключения / Личные
-истории / Бедствия** (+ разрушенные города). Затем — разметка контента
-(листы Древнего, тайны, слухи/процессы, карты Мифа).
+### Сессия 15.12.2026 (продолжение-7) — прелюдии, приключения, личные истории, бедствия
+
+Блок 4 каркаса. **809 тестов OK** (+32: `test_preludes/adventures/
+personal/disasters`), `manage.py check` чист, `mark_effects --validate`
+117/0.
+
+- **Парсер** (`parse_cards.py`): новые блоки `tc--prelude`,
+  `tc--adventure` (`deck`/`stage`/`.cols p`), `tc--dossier` (личные
+  истории: `investigator`, `role`, `task`, `outcomes` со ссылками
+  `a.oc.good`/`a.oc.bad`; награда/последствие — стороны 0/1),
+  `tc--disaster` (`flash`), общий хелпер `_parse_flavor_and_text`;
+  `NON_CONTACT_TC` — все не-контактные `.tc` исключены из `_parse_tc`.
+  Перепарсены и импортированы **231 карта** (preludes 41, adventures 56,
+  personal 118, disasters 16).
+- **Прелюдии** (`engine/preludes.py`): `Game.prelude` (FK, миграция
+  `0004_game_prelude`), лобби `prelude_id` (`services.update_settings`,
+  `UpdateSettingsIn`, `GameOut.prelude`); `apply_prelude` ставит
+  `state.prelude` (`CardRef`) и применяет `on_start` (сетап, player_id —
+  ведущий); `apply_configured_prelude` — в `services.start_game`;
+  `apply_prelude_trigger` — в `mythos.advance_omen`/`modify_doom`
+  (`on_omen`/`on_doom`/`on_awakening`) и `apply_reckoning` (`on_reckoning`).
+- **Приключения** (`engine/adventures.py`): `GameState.adventures:
+  list[AdventureState]` — **несколько одновременно**; `AdventureState`
+  (card_id/name/series/stage/location_id/tokens). `card_series_stage`
+  («Сны об Ином мире — I», «Антарктика II»), этапы I–IV;
+  `start_adventure` (случайная карта серии/этапа + `on_enter`),
+  `complete_adventure` (следующий этап или убрать), `set_adventure_location`,
+  `find_adventure`, `adventure_at_location`. `effect_hooks.
+  apply_adventure_trigger` (по всем/по card_id, `$ctx.adventure_card_id`);
+  «Особый контакт» (source="adventure") в локации жетона.
+- **Личные истории** (`engine/personal.py`): `PersonalStoryState` у
+  `InvestigatorState.personal_story` (card_id/name/investigator_name/
+  outcome_card_id/outcome_name/outcome_kind/tokens). `task_info`,
+  `find_task_card` (по `sides[0].investigator`, только включённые
+  дополнения: journey/mon), `assign_all_personal_stories` (в
+  `services.start_game`), `resolve_personal_story` (`reward`/
+  `consequence`), жетоны `add/remove/count_personal_tokens`.
+- **Бедствия и разрушенные города** (`engine/disasters.py`):
+  `GameState.disaster_deck` (16 карт cir; собирается в
+  `build_initial_state`), `destroyed_cities`; `play_disaster` (эффект
+  `on_disaster`, карта в сброс), `destroy_city` (только `type="city"`),
+  `EncounterDeck.DESTROYED` («Контакт в разрушенном городе») вместо
+  базовых контактов; разрушенный город не считается городом
+  (`actions._is_city`).
+- **DSL** (`effects.py`, `effect_models.py`, `log_models.py`): операции
+  `play_disaster`, `destroy_city`, `start_adventure`,
+  `complete_adventure`, `set_adventure_location`, `resolve_personal_story`
+  (+ логи), условия `city_destroyed`, `adventure_active`,
+  `personal_story_resolved`; `scope="personal"` у `place_card_token`/
+  `discard_card_token`/`card_tokens_at_least`; `EffectContext.
+  adventure_card_id`; триггер `on_disaster`. (Поле названо `scope`, а не
+  `target`: `target` у условий уже занят целью self/other/active.)
+- Доки: `docs/data.md` (форматы новых карт), `docs/effects.md` (триггеры,
+  ctx, операции/условия, абзац о механиках), `docs/phases.md` (раздел
+  «Прелюдии, приключения, личные истории, бедствия»), `docs/backlog.md`
+  (п. 4 каркаса).
+
+**Следующий шаг:** блок 5 каркаса — **Бой/монстры**: магическая/
+физическая устойчивость, 3610/3602/3621, панели Древнего; затем блок 6
+(операции DSL под разметку) и блок 7 (мелочи). После каркаса — разметка
+контента (листы Древнего/тайны/слухи/приключения/прелюдии/бедствия/
+личные истории/карты Мифа).
 
 ## ВАЖНО (окружение)
 

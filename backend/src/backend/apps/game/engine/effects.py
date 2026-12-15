@@ -104,6 +104,12 @@ OPS = (
     "discard_ongoing",
     "place_card_token",
     "discard_card_token",
+    "play_disaster",
+    "destroy_city",
+    "start_adventure",
+    "complete_adventure",
+    "set_adventure_location",
+    "resolve_personal_story",
     "place_clue",
     "discard_clue",
     "take_clue",
@@ -188,6 +194,8 @@ class EffectContext(BaseModel):
     awakened: bool = False
     # Активная карта Мифа (слух/процесс) — источник триггера/эффекта
     ongoing_card_id: int | None = None
+    # Активное приключение — источник триггера/эффекта
+    adventure_card_id: int | None = None
     # Ключ разметки "$self.x" (не путать с первым аргументом методов).
     self: dict[str, Any] | None = None
 
@@ -2881,15 +2889,31 @@ def _op_discard_ongoing(
 def _op_place_card_token(
     game, step: effect_models.PlaceCardTokenStep, ctx: EffectContext
 ):
-    """Положить жетоны на активную карту Мифа (op=place_card_token)."""
+    """Положить жетоны на активную карту Мифа / личной истории."""
     from apps.game.engine import ongoing as ongoing_mod
 
     state = _state(game)
-    card_id = _ongoing_card_id(step, ctx)
     count = _to_int(_resolve(step.count, ctx))
+    n = count if count is not None else 1
+    if getattr(step, "scope", "ongoing") == "personal":
+        from apps.game.engine import personal as personal_mod
+
+        raw_pid = (
+            _resolve(step.player_id, ctx)
+            if step.player_id is not None else None
+        )
+        pid = _to_int(raw_pid) if raw_pid is not None else _to_int(ctx.player_id)
+        placed = (
+            personal_mod.add_personal_tokens(
+                state, pid, kind=step.kind, count=n)
+            if pid is not None else 0
+        )
+        _save_state(game, state)
+        return log_models.PlaceCardTokenLog(
+            card_id=None, kind=step.kind, placed=placed)
+    card_id = _ongoing_card_id(step, ctx)
     placed = ongoing_mod.add_card_tokens(
-        state, kind=step.kind, count=count if count is not None else 1,
-        card_id=card_id)
+        state, kind=step.kind, count=n, card_id=card_id)
     _save_state(game, state)
     return log_models.PlaceCardTokenLog(
         card_id=card_id, kind=step.kind, placed=placed)
@@ -2898,18 +2922,133 @@ def _op_place_card_token(
 def _op_discard_card_token(
     game, step: effect_models.DiscardCardTokenStep, ctx: EffectContext
 ):
-    """Снять жетоны с активной карты Мифа (op=discard_card_token)."""
+    """Снять жетоны с активной карты Мифа / личной истории."""
     from apps.game.engine import ongoing as ongoing_mod
 
     state = _state(game)
-    card_id = _ongoing_card_id(step, ctx)
     count = _to_int(_resolve(step.count, ctx))
+    n = count if count is not None else 1
+    if getattr(step, "scope", "ongoing") == "personal":
+        from apps.game.engine import personal as personal_mod
+
+        raw_pid = (
+            _resolve(step.player_id, ctx)
+            if step.player_id is not None else None
+        )
+        pid = _to_int(raw_pid) if raw_pid is not None else _to_int(ctx.player_id)
+        removed = (
+            personal_mod.remove_personal_tokens(
+                state, pid, kind=step.kind, count=n, all=bool(step.all))
+            if pid is not None else 0
+        )
+        _save_state(game, state)
+        return log_models.DiscardCardTokenLog(
+            card_id=None, kind=step.kind, removed=removed)
+    card_id = _ongoing_card_id(step, ctx)
     removed = ongoing_mod.remove_card_tokens(
-        state, kind=step.kind, count=count if count is not None else 1,
-        card_id=card_id, all=bool(step.all))
+        state, kind=step.kind, count=n, card_id=card_id, all=bool(step.all))
     _save_state(game, state)
     return log_models.DiscardCardTokenLog(
         card_id=card_id, kind=step.kind, removed=removed)
+
+
+def _op_play_disaster(game, step: effect_models.PlayDisasterStep, ctx: EffectContext):
+    """Разыграть карту бедствия (op=play_disaster)."""
+    from apps.game.engine import disasters
+
+    res = disasters.play_disaster(game, rng=ctx.rng)
+    return log_models.PlayDisasterLog(
+        card_id=res.card_id, name=res.name,
+        played=res.skipped is None, skipped=res.skipped,
+        log=res.log, errors=res.errors)
+
+
+def _op_destroy_city(game, step: effect_models.DestroyCityStep, ctx: EffectContext):
+    """Разрушить город (op=destroy_city)."""
+    from apps.game.engine import disasters
+
+    raw = (
+        _resolve(step.location, ctx) if step.location else None
+    ) or ctx.location
+    if not raw:
+        return log_models.DestroyCityLog(
+            location="", destroyed=False, skipped="no_location")
+    state = _state(game)
+    loc = resolve_location_id(state.world, str(raw)) or str(raw)
+    destroyed = disasters.destroy_city(game, str(raw))
+    return log_models.DestroyCityLog(
+        location=loc, destroyed=destroyed,
+        skipped=None if destroyed else "not_destroyed")
+
+
+def _op_start_adventure(game, step: effect_models.StartAdventureStep, ctx: EffectContext):
+    """Открыть приключение серии/этапа (op=start_adventure)."""
+    from apps.game.engine import adventures
+
+    card = adventures.start_adventure(
+        game, step.series, step.stage, rng=ctx.rng)
+    return log_models.StartAdventureLog(
+        card_id=card.id if card is not None else None,
+        name=card.name if card is not None else "",
+        series=step.series, stage=step.stage,
+        started=card is not None,
+        skipped=None if card is not None else "no_adventure_cards")
+
+
+def _op_complete_adventure(game, step: effect_models.CompleteAdventureStep, ctx: EffectContext):
+    """Завершить приключение и открыть следующий этап (op=complete_adventure)."""
+    from apps.game.engine import adventures
+
+    prev, next_card = adventures.complete_adventure(
+        game, card_id=ctx.adventure_card_id,
+        next_series=step.next_series, next_stage=step.next_stage,
+        rng=ctx.rng)
+    return log_models.CompleteAdventureLog(
+        card_id=prev.card_id if prev is not None else None,
+        name=prev.name if prev is not None else "",
+        next_card_id=next_card.id if next_card is not None else None,
+        next_name=next_card.name if next_card is not None else "",
+        stage=prev.stage if prev is not None else "",
+        finished=prev is not None and next_card is None)
+
+
+def _op_set_adventure_location(game, step: effect_models.SetAdventureLocationStep, ctx: EffectContext):
+    """Положить жетон приключения в локацию (op=set_adventure_location)."""
+    from apps.game.engine import adventures
+
+    raw = (
+        _resolve(step.location, ctx) if step.location else None
+    ) or ctx.location
+    card_id = (
+        ctx.adventure_card_id
+        if ctx.adventure_card_id is not None else ctx.source_card_id
+    )
+    state = _state(game)
+    loc = resolve_location_id(state.world, str(raw or "")) or str(raw or "")
+    applied = adventures.set_adventure_location(
+        game, str(raw or ""), card_id=card_id) if raw else False
+    return log_models.SetAdventureLocationLog(location=loc, applied=applied)
+
+
+def _op_resolve_personal_story(game, step: effect_models.ResolvePersonalStoryStep, ctx: EffectContext):
+    """Разрешить личную историю сыщика (op=resolve_personal_story)."""
+    from apps.game.engine import personal as personal_mod
+
+    raw_pid = (
+        _resolve(step.player_id, ctx) if step.player_id is not None else None
+    )
+    pid = _to_int(raw_pid) if raw_pid is not None else _to_int(ctx.player_id)
+    story = (
+        personal_mod.resolve_personal_story(game, pid, step.outcome)
+        if pid is not None else None
+    )
+    return log_models.ResolvePersonalStoryLog(
+        player_id=pid,
+        card_id=story.card_id if story is not None else None,
+        outcome=step.outcome,
+        outcome_card_id=(
+            story.outcome_card_id if story is not None else None),
+        applied=story is not None)
 
 
 def _op_advance_mystery(
@@ -3398,6 +3537,12 @@ _HANDLERS = {
     "discard_ongoing": _op_discard_ongoing,
     "place_card_token": _op_place_card_token,
     "discard_card_token": _op_discard_card_token,
+    "play_disaster": _op_play_disaster,
+    "destroy_city": _op_destroy_city,
+    "start_adventure": _op_start_adventure,
+    "complete_adventure": _op_complete_adventure,
+    "set_adventure_location": _op_set_adventure_location,
+    "resolve_personal_story": _op_resolve_personal_story,
     "place_clue": _op_place_clue,
     "discard_clue": _op_discard_clue,
     "take_clue": _op_take_clue,
@@ -3532,7 +3677,30 @@ def evaluate_condition(
         return ongoing_mod.count_ongoing(
             _state(game), kind=condition.kind) >= condition.amount
     if ctype == "card_tokens_at_least":
-        # Не требует сыщика: жетоны на активной карте Мифа (или сумма по всем).
+        # Не требует сыщика: жетоны на активной карте Мифа / личной истории.
+        state = _state(game)
+        raw_pid = (
+            _resolve(condition.player_id, ctx)
+            if condition.player_id is not None else None
+        )
+        if raw_pid is None:
+            try:
+                raw_pid = _target_player_id(condition, ctx)
+            except EffectError:
+                raw_pid = None
+        pid = (
+            _to_int(raw_pid) if raw_pid is not None
+            else _to_int(ctx.player_id)
+        )
+        if getattr(condition, "scope", "ongoing") == "personal":
+            from apps.game.engine import personal as personal_mod
+
+            count = (
+                personal_mod.count_personal_tokens(
+                    state, pid, kind=condition.kind)
+                if pid is not None else 0
+            )
+            return count >= condition.amount
         from apps.game.engine import ongoing as ongoing_mod
 
         card_id = (
@@ -3540,8 +3708,52 @@ def evaluate_condition(
             if condition.card_id is not None else None
         )
         return ongoing_mod.count_card_tokens(
-            _state(game), kind=condition.kind,
-            card_id=card_id) >= condition.amount
+            state, kind=condition.kind, card_id=card_id) >= condition.amount
+    if ctype == "city_destroyed":
+        # Не требует сыщика: разрушен ли город («Разрушенные города»).
+        state = _state(game)
+        raw_loc = (
+            _resolve(condition.location, ctx) if condition.location else None
+        ) or ctx.location
+        loc = resolve_location_id(state.world, raw_loc) if raw_loc else ""
+        if not loc:
+            try:
+                inv = _inv(game, _target_player_id(condition, ctx))
+                loc = inv.location_id
+            except EffectError:
+                loc = ""
+        return bool(loc) and loc in state.destroyed_cities
+    if ctype == "adventure_active":
+        adventures = _state(game).adventures
+        if condition.series:
+            return any(a.series == condition.series for a in adventures)
+        return bool(adventures)
+    if ctype == "personal_story_resolved":
+        raw_pid = (
+            _resolve(condition.player_id, ctx)
+            if condition.player_id is not None else None
+        )
+        if raw_pid is None:
+            try:
+                raw_pid = _target_player_id(condition, ctx)
+            except EffectError:
+                raw_pid = None
+        pid = (
+            _to_int(raw_pid) if raw_pid is not None
+            else _to_int(ctx.player_id)
+        )
+        if pid is None:
+            return False
+        try:
+            inv = _inv(game, pid)
+        except EffectError:
+            return False
+        story = inv.personal_story
+        if story is None or story.outcome_kind is None:
+            return False
+        if condition.outcome and story.outcome_kind != condition.outcome:
+            return False
+        return True
 
     pid = _target_player_id(condition, ctx)
     inv = _inv(game, pid)

@@ -723,10 +723,13 @@ def _is_city(game: Game, location: str) -> bool:
     """Проверка «это город?» по карте мира (поле `type`).
 
     Локации нет в карте мира — это не город (данные партии некорректны).
+    Разрушенный город («Разрушенные города») городом не считается.
     """
-    world = load_game_state(game).world
-    place = world.get(location)
-    return place is not None and place.type == "city"
+    state = load_game_state(game)
+    place = state.world.get(location)
+    if place is None or place.type != "city":
+        return False
+    return location not in state.destroyed_cities
 
 
 def _monsters_in_location(game: Game, location: str) -> list[Monster]:

@@ -235,7 +235,8 @@ def update_settings(host, game: Game, **fields) -> Game:
     """Хост обновляет настройки лобби.
 
     Поддерживаемые поля: name, max_players, turn_order_mode, ancient_id,
-    expansion_codes. Менять может только хост и только в лобби.
+    expansion_codes, prelude_id (None — убрать прелюдию). Менять может
+    только хост и только в лобби.
     """
     if game.host_id != host.id:
         raise LobbyError("Только хост может менять настройки")
@@ -265,6 +266,17 @@ def update_settings(host, game: Game, **fields) -> Game:
     if "expansion_codes" in fields:
         exps = Expansion.objects.filter(code__in=fields["expansion_codes"])
         game.expansions.set(exps)
+    if "prelude_id" in fields:
+        prelude_id = fields["prelude_id"]
+        if prelude_id is None:
+            game.prelude = None
+        else:
+            prelude = Card.objects.filter(
+                id=prelude_id, card_type="Прелюдия"
+            ).first()
+            if not prelude:
+                raise LobbyError("Прелюдия не найдена")
+            game.prelude = prelude
 
     game.save()
     broadcast_game_update(game, {"action": "settings_updated"})
@@ -473,6 +485,12 @@ def start_game(host, game: Game) -> Game:
     effect_hooks.apply_start_effects(game)
     # Сетап листа Древнего (`on_start`): жетоны Древних, заклинание и т.п.
     effect_hooks.apply_ancient_start(game)
+    # Личные истории сыщиков (если включены дополнения с ними: journey/mon)
+    from apps.game.engine import personal, preludes
+
+    personal.assign_all_personal_stories(game)
+    # Прелюдия партии (выбрана в лобби): сетап и правила на всю партию
+    preludes.apply_configured_prelude(game)
     game.save(update_fields=["state"])
     log(game, "Игра началась")
     broadcast_game_update(game, {"action": "game_started"})

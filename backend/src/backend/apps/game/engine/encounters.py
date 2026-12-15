@@ -179,14 +179,19 @@ def available_encounters(game: Game, player_id: int) -> list[EncounterOption]:
 
     # 1) Базовые колоды локации (по карте мира). Поисковые колоды из
     #    `decks` не берём: они доступны только при улике (см. п. 2).
-    for deck_code in _base_decks(world, location):
-        try:
-            deck = EncounterDeck(deck_code)
-        except ValueError:
-            continue  # неизвестный код колоды — пропускаем
-        if deck in SEARCH_DECKS:
-            continue
-        add(deck, "location")
+    #    В разрушенном городе («Разрушенные города») вместо базовых
+    #    контактов — колода «Контакт в разрушенном городе».
+    if location in state.destroyed_cities:
+        add(EncounterDeck.DESTROYED, "destroyed")
+    else:
+        for deck_code in _base_decks(world, location):
+            try:
+                deck = EncounterDeck(deck_code)
+            except ValueError:
+                continue  # неизвестный код колоды — пропускаем
+            if deck in SEARCH_DECKS:
+                continue
+            add(deck, "location")
 
     # 2) Динамические контакты по состоянию поля
     if _has_gate(state, location):
@@ -200,6 +205,8 @@ def available_encounters(game: Game, player_id: int) -> list[EncounterOption]:
         add(EncounterDeck.RUINS, "ruins")
     if _has_rumor(state, location):
         add(EncounterDeck.SPECIAL, "rumor")
+    if any(a.location_id == location for a in state.adventures):
+        add(EncounterDeck.SPECIAL, "adventure")
 
     return result
 

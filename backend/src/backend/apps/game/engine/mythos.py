@@ -237,23 +237,27 @@ def modify_doom(game: Game, amount: int) -> DoomResult:
 
         mysteries.on_awakening(game)
 
-    # Триггеры листа Древнего: ход безысходности и пробуждение.
+    # Триггеры листа Древнего и прелюдии: ход безысходности и пробуждение.
     current = _state(game)
-    effect_hooks.apply_ancient_trigger(
-        game, EffectTrigger.ON_DOOM,
-        ctx=EffectContext(
-            doom=current.doom,
-            doom_delta=amount,
-            doom_elder_tokens=int(
-                current.elder_tokens.doom.get(current.doom, 0)),
-            awakened=awakened,
-        ),
+    doom_ctx = EffectContext(
+        doom=current.doom,
+        doom_delta=amount,
+        doom_elder_tokens=int(
+            current.elder_tokens.doom.get(current.doom, 0)),
+        awakened=awakened,
     )
+    effect_hooks.apply_ancient_trigger(
+        game, EffectTrigger.ON_DOOM, ctx=doom_ctx)
+    from apps.game.engine import preludes
+
+    preludes.apply_prelude_trigger(
+        game, EffectTrigger.ON_DOOM, ctx=doom_ctx)
     if just_awakened:
+        awakening_ctx = EffectContext(doom=current.doom, awakened=True)
         effect_hooks.apply_ancient_trigger(
-            game, EffectTrigger.ON_AWAKENING,
-            ctx=EffectContext(doom=current.doom, awakened=True),
-        )
+            game, EffectTrigger.ON_AWAKENING, ctx=awakening_ctx)
+        preludes.apply_prelude_trigger(
+            game, EffectTrigger.ON_AWAKENING, ctx=awakening_ctx)
 
     return DoomResult(
         doom=_state(game).doom, awakened=awakened, delta=amount)
@@ -292,17 +296,21 @@ def advance_omen(game: Game, steps: int = 1) -> OmenResult:
     if matching:
         modify_doom(game, len(matching))
 
-    # Триггер листа Древнего: «Когда жетон знамений передвигается на …»
+    # Триггер листа Древнего и прелюдии: «Когда жетон знамений
+    # передвигается на …»
     current = _state(game)
-    effect_hooks.apply_ancient_trigger(
-        game, EffectTrigger.ON_OMEN,
-        ctx=EffectContext(
-            omen_index=idx,
-            omen_symbol=symbol,
-            omen_elder_tokens=int(current.elder_tokens.omen.get(idx, 0)),
-            doom=current.doom,
-        ),
+    omen_ctx = EffectContext(
+        omen_index=idx,
+        omen_symbol=symbol,
+        omen_elder_tokens=int(current.elder_tokens.omen.get(idx, 0)),
+        doom=current.doom,
     )
+    effect_hooks.apply_ancient_trigger(
+        game, EffectTrigger.ON_OMEN, ctx=omen_ctx)
+    from apps.game.engine import preludes
+
+    preludes.apply_prelude_trigger(
+        game, EffectTrigger.ON_OMEN, ctx=omen_ctx)
     return OmenResult(
         omen=idx,
         symbol=symbol,

@@ -71,6 +71,7 @@ class GameOut(Schema):
     max_players: int
     turn_order_mode: str
     ancient: CardBrief | None = None
+    prelude: CardBrief | None = None
     expansions: list[ExpansionOut]
     players: list[PlayerOut]
     has_password: bool
@@ -106,6 +107,7 @@ class UpdateSettingsIn(Schema):
     turn_order_mode: str | None = None
     ancient_id: int | None = None
     expansion_codes: list[str] | None = None
+    prelude_id: int | None = None
 
 
 class MythosColorConfig(Schema):
@@ -200,6 +202,7 @@ def _game_out(game: Game) -> GameOut:
         max_players=game.max_players,
         turn_order_mode=game.turn_order_mode,
         ancient=_card_brief(game.ancient),
+        prelude=_card_brief(game.prelude),
         expansions=[
             ExpansionOut(code=e.code, name=e.name, kind=e.kind)
             for e in game.expansions.all()

@@ -225,6 +225,42 @@ def apply_ancient_start(game, *, rng: Any = None) -> CardEffectRun | None:
     return apply_ancient_trigger(game, EffectTrigger.ON_START, ctx=ctx)
 
 
+def apply_adventure_trigger(
+    game,
+    trigger: EffectTrigger | str,
+    *,
+    ctx: Any = None,
+    card_id: int | None = None,
+) -> list[tuple[int, CardEffectRun]]:
+    """Применяет эффект активных приключений (`state.adventures`) по триггеру.
+
+    Приключений может быть несколько одновременно; можно ограничить
+    `card_id`. В контекст каждой карты подставляются `adventure_card_id` и
+    `source_card_id` (своё приключение). Триггер `on_enter` — «Когда эта
+    карта входит в игру, …» (жетон приключения, монстры и т.п.).
+    Возвращает список `(card_id, CardEffectRun)`.
+    """
+    state = load_game_state(game)
+    entries = list(state.adventures)
+    if card_id is not None:
+        entries = [a for a in entries if int(a.card_id) == int(card_id)]
+    results: list[tuple[int, CardEffectRun]] = []
+    for entry in entries:
+        card = Card.objects.filter(id=entry.card_id).first()
+        if card is None or not card.effect:
+            continue
+        entry_ctx = (
+            effects.EffectContext.from_any(ctx)
+            if ctx is not None else effects.EffectContext()
+        )
+        entry_ctx.adventure_card_id = entry.card_id
+        entry_ctx.source_card_id = entry.card_id
+        run = apply_card_effect(
+            game, card, player_id=0, trigger=trigger, side=0, ctx=entry_ctx)
+        results.append((entry.card_id, run))
+    return results
+
+
 def apply_ongoing_trigger(
     game,
     trigger: EffectTrigger | str,
@@ -526,6 +562,14 @@ def apply_reckoning(
     # 2) Древний
     if game.ancient is not None:
         _run(game.ancient.id, source="ancient",
+             ctx=effects.EffectContext(rng=rng))
+
+    # 2b) Прелюдия партии и активные приключения (если у них есть Расплата)
+    if state.prelude is not None:
+        _run(state.prelude.card_id, source="prelude",
+             ctx=effects.EffectContext(rng=rng))
+    for adventure in list(state.adventures):
+        _run(adventure.card_id, source="adventure",
              ctx=effects.EffectContext(rng=rng))
 
     # 3) Слухи и процессы
