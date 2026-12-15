@@ -825,6 +825,70 @@ class EndGameLog(LogEntryBase):
     reason: str = ""
 
 
+class CountLog(LogEntryBase):
+    """op=count: посчитано объектов и сохранено в контекст."""
+
+    op: Literal["count"] = "count"
+    what: str = ""
+    count: int = 0
+    store_as: str = "count"
+
+
+class AdvanceOmenLog(LogEntryBase):
+    """op=advance_omen: сдвиг жетона знамений."""
+
+    op: Literal["advance_omen"] = "advance_omen"
+    omen: int = 0
+    symbol: str = ""
+    doom: int = 0
+    gates: int = 0
+
+
+class ReckoningLog(LogEntryBase):
+    """op=reckoning: Расплата (сколько раз и её записи лога)."""
+
+    op: Literal["reckoning"] = "reckoning"
+    times: int = 1
+    log: list["EffectLogEntry"] = Field(default_factory=list)
+
+
+class DiscardGatesLog(LogEntryBase):
+    """op=discard_gates: врата сняты с поля в сброс врат."""
+
+    op: Literal["discard_gates"] = "discard_gates"
+    symbol: str | None = None
+    locations: list[str] = Field(default_factory=list)
+    count: int = 0
+
+
+class DiscardDefeatedLog(LogEntryBase):
+    """op=discard_defeated: имущество побеждённых сыщиков сброшено."""
+
+    op: Literal["discard_defeated"] = "discard_defeated"
+    player_ids: list[int] = Field(default_factory=list)
+    cards: int = 0
+    removed: list[int] = Field(default_factory=list)
+
+
+class DiscardTicketsLog(LogEntryBase):
+    """op=discard_tickets: билеты убраны."""
+
+    op: Literal["discard_tickets"] = "discard_tickets"
+    transport: str | None = None
+    player_ids: list[int] = Field(default_factory=list)
+    count: int = 0
+
+
+class RemoveEncounterCardsLog(LogEntryBase):
+    """op=remove_encounter_cards: карты локации изъяты из колоды контактов."""
+
+    op: Literal["remove_encounter_cards"] = "remove_encounter_cards"
+    deck: str = ""
+    location: str = ""
+    card_ids: list[int] = Field(default_factory=list)
+    count: int = 0
+
+
 LOG_MODELS = (
     RestoreLog,
     LoseLog,
@@ -902,6 +966,13 @@ LOG_MODELS = (
     GrantActionLog,
     AdvanceMysteryLog,
     EndGameLog,
+    CountLog,
+    AdvanceOmenLog,
+    ReckoningLog,
+    DiscardGatesLog,
+    DiscardDefeatedLog,
+    DiscardTicketsLog,
+    RemoveEncounterCardsLog,
     LogLog,
 )
 
@@ -923,6 +994,7 @@ for _model in (
     CloseGateLog,
     SpawnMonsterLog,
     PlayDisasterLog,
+    ReckoningLog,
 ):
     _model.model_rebuild()
 

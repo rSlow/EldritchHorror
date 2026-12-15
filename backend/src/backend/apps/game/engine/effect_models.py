@@ -56,7 +56,9 @@ from apps.game.engine.triggers import EffectTrigger
 # найденный шагом `nearest_location` с `store_player_as`).
 Target = Literal["self", "other", "active"] | int | str
 # Число/идентификатор или ссылка "$ctx.x" / "$choice.x" из разметки.
-Ref = int | str
+# Строка-ссылка обязана начинаться с `$`: произвольный текст («много»)
+# — ошибка валидации, а не тихий ноль в движке.
+Ref = int | Annotated[str, Field(pattern=r"^\$")]
 
 
 
@@ -413,19 +415,27 @@ class TargetedStep(StepBase):
 
 
 class RestoreStep(TargetedStep):
-    """Восстановить здоровье/рассудок (op=restore)."""
+    """Восстановить здоровье/рассудок (op=restore).
+
+    `health`/`sanity` могут быть ссылками (`$ctx.count` — динамическое
+    количество, посчитанное шагом `count`).
+    """
 
     op: Literal["restore"] = "restore"
-    health: int | None = None
-    sanity: int | None = None
+    health: int | Ref | None = None
+    sanity: int | Ref | None = None
 
 
 class LoseStep(TargetedStep):
-    """Потерять здоровье/рассудок (op=lose)."""
+    """Потерять здоровье/рассудок (op=lose).
+
+    `health`/`sanity` могут быть ссылками (`$ctx.count` — динамическое
+    количество, посчитанное шагом `count`).
+    """
 
     op: Literal["lose"] = "lose"
-    health: int | None = None
-    sanity: int | None = None
+    health: int | Ref | None = None
+    sanity: int | Ref | None = None
 
 
 class ExchangeHealthSanityStep(TargetedStep):
@@ -446,40 +456,48 @@ class ExchangeHealthSanityStep(TargetedStep):
 
 
 class GainStep(TargetedStep):
-    """Получить улики/собранность/ресурсы (op=gain)."""
+    """Получить улики/собранность/ресурсы (op=gain).
+
+    Количества могут быть ссылками (`$ctx.count`) — динамические
+    количества из шага `count`.
+    """
 
     op: Literal["gain"] = "gain"
-    clues: int | None = None
-    focus: int | None = None
-    resources: int | None = None
+    clues: int | Ref | None = None
+    focus: int | Ref | None = None
+    resources: int | Ref | None = None
 
 
 class SpendStep(TargetedStep):
-    """Потратить улики/собранность/ресурсы (op=spend)."""
+    """Потратить улики/собранность/ресурсы (op=spend).
+
+    Количества могут быть ссылками (`$ctx.count`).
+    """
 
     op: Literal["spend"] = "spend"
-    clues: int | None = None
-    focus: int | None = None
-    resources: int | None = None
+    clues: int | Ref | None = None
+    focus: int | Ref | None = None
+    resources: int | Ref | None = None
 
 
 class GainTicketStep(TargetedStep):
     """Получить билет (op=gain_ticket).
 
-    `transport` — train | ship | airship | caravan (жетон транспорта).
+    `transport` — train | ship | airship | caravan (жетон транспорта);
+    `count` может быть ссылкой (`$ctx.count`).
     """
 
     op: Literal["gain_ticket"] = "gain_ticket"
     transport: Transport
-    count: int = 1
+    count: int | Ref = 1
 
 
 class ModifySkillStep(TargetedStep):
-    """Изменить навык (op=modify_skill)."""
+    """Изменить навык (op=modify_skill); `amount` может быть ссылкой."""
 
     op: Literal["modify_skill"] = "modify_skill"
     skill: Skill
-    amount: int
+    amount: int | Ref
 
 
 class ImproveSkillStep(TargetedStep):
@@ -493,7 +511,7 @@ class ImproveSkillStep(TargetedStep):
 
     op: Literal["improve_skill"] = "improve_skill"
     skill: Skill | None = None
-    amount: int = 1
+    amount: int | Ref = 1
 
 
 class GainItemStep(TargetedStep):
@@ -640,19 +658,23 @@ class IfStep(StepBase):
 
 
 class DamageMonsterStep(StepBase):
-    """Урон монстру (op=damage_monster)."""
+    """Урон монстру (op=damage_monster); `amount` может быть ссылкой."""
 
     op: Literal["damage_monster"] = "damage_monster"
     token_id: Ref | None = None
-    amount: int = 0
+    amount: int | Ref = 0
 
 
 class DamageMonstersInLocationStep(StepBase):
-    """Урон всем монстрам в локации (op=damage_monsters_in_location)."""
+    """Урон всем монстрам в локации (op=damage_monsters_in_location).
+
+    `location` понимает «специальные» жетоны (`expedition`/`ruins`/`gate`);
+    `amount` может быть ссылкой (`$ctx.count`).
+    """
 
     op: Literal["damage_monsters_in_location"] = "damage_monsters_in_location"
     location: str | None = None
-    amount: int = 0
+    amount: int | Ref = 0
 
 
 class RemoveMonsterStep(StepBase):
@@ -678,7 +700,7 @@ class SpawnMonsterStep(StepBase):
 
     op: Literal["spawn_monster"] = "spawn_monster"
     location: str | None = None
-    count: int = 1
+    count: int | Ref = 1
     card_id: int | None = None
     # Версионируемая разметка ссылается на карту по `external_id`
     # (id БД зависит от окружения); `card_id` оставлен для тестов.
@@ -695,7 +717,7 @@ class HealMonsterStep(StepBase):
 
     op: Literal["heal_monster"] = "heal_monster"
     token_id: Ref | None = None
-    amount: int = 0
+    amount: int | Ref = 0
     full: bool = False
 
 
@@ -721,7 +743,7 @@ class NearestLocationStep(StepBase):
     op: Literal["nearest_location"] = "nearest_location"
     target_kind: Literal[
         "investigator", "monster", "clue", "gate", "expedition",
-        "city", "wild", "sea",
+        "ruins", "city", "wild", "sea",
     ]
     from_location: str | None = Field(default=None, alias="from")
     exclude: str | None = None
@@ -1095,7 +1117,7 @@ class PlaceClueStep(StepBase):
 
     op: Literal["place_clue"] = "place_clue"
     location: str | None = None
-    count: int = 1
+    count: int | Ref = 1
     from_bank: bool = True
 
 
@@ -1429,6 +1451,143 @@ class EndGameStep(StepBase):
     reason: str = ""
 
 
+class CountStep(StepBase):
+    """Посчитать объекты и сохранить число в контекст (op=count).
+
+    Результат кладётся в `ctx.<store_as>` (по умолчанию `"count"`) и
+    используется последующими шагами как динамическое количество:
+    `{"op": "lose", "sanity": "$ctx.count"}`.
+
+    `what` — что считаем:
+        * `gates` — открытые врата (фильтры `location`, `symbol`);
+        * `monsters` — монстры на поле (`location`);
+        * `clues` — улики на поле (`location`);
+        * `rumors` / `processes` / `ongoing` — активные карты Мифа;
+        * `investigators` / `defeated` / `delayed` — сыщики;
+        * `elder_tokens` — жетоны Древних (`place` + `division`/
+          `doom_value`/`location`/`card_id` — как в условии
+          `elder_tokens_at_least`; без `place` — по всем местам);
+        * `card_tokens` — жетоны на карте (`kind`, `card_id`/`name`;
+          без `card_id` — сумма по всем активным картам Мифа);
+        * `conditions` — состояния сыщика (`subtype` — фильтр категории,
+          напр. «Травма»; цель — `target`);
+        * `tickets` — билеты сыщика (`transport`, цель — `target`);
+        * `clues_inventory` — улики в инвентаре сыщика (`target`);
+        * `destroyed_cities` — разрушенные города;
+        * `adventures` — активные приключения.
+
+    `location` понимает «специальные» жетоны: `expedition`, `ruins`,
+    `gate` (первая локация с вратами), `gate:<знак>`.
+    `symbol` для врат: `"omen"` — текущий знак жетона знамений, иначе
+    конкретный знак («красный» / «red»).
+    """
+
+    op: Literal["count"] = "count"
+    what: Literal[
+        "gates", "monsters", "clues", "rumors", "processes", "ongoing",
+        "investigators", "defeated", "delayed", "elder_tokens",
+        "card_tokens", "conditions", "tickets", "clues_inventory",
+        "destroyed_cities", "adventures",
+    ]
+    location: str | None = None
+    symbol: str | None = None
+    kind: Literal["clue", "elder", "health", "sanity"] = "elder"
+    card_id: Ref | None = None
+    name: str = ""
+    subtype: str | None = None
+    place: Literal[
+        "omen", "doom", "location", "investigator", "ongoing",
+    ] | None = None
+    division: Ref | None = None
+    doom_value: Ref | None = None
+    target: Target = "self"
+    store_as: str = "count"
+
+
+class AdvanceOmenStep(StepBase):
+    """Сдвинуть жетон знамений (op=advance_omen).
+
+    `steps` — на сколько делений (может быть ссылкой или отрицательным:
+    «на 1 деление против часовой стрелки»). Пересчёт безысходности за
+    совпавшие с новым знаком врата — по правилам (`mythos.advance_omen`).
+    """
+
+    op: Literal["advance_omen"] = "advance_omen"
+    steps: Ref = 1
+
+
+class ReckoningStep(StepBase):
+    """Разыграть Расплату (op=reckoning).
+
+    `times` — сколько раз подряд (может быть ссылкой; по умолчанию 1).
+    Расплата применяет `on_reckoning` всех источников на поле и в
+    инвентарях сыщиков (`effect_hooks.apply_reckoning`).
+    """
+
+    op: Literal["reckoning"] = "reckoning"
+    times: Ref = 1
+
+
+class DiscardGatesStep(StepBase):
+    """Убрать врата с поля в сброс врат (op=discard_gates).
+
+    `symbol` — фильтр по знаку: `"omen"` (текущий знак жетона знамений),
+    конкретный знак («красный»/«red») или не задан (все врата). Жетоны
+    врат возвращаются лицом вверх в сброс врат, монстры в локациях не
+    трогаются.
+    """
+
+    op: Literal["discard_gates"] = "discard_gates"
+    symbol: str | None = None
+
+
+class DiscardDefeatedStep(StepBase):
+    """Сбросить имущество побеждённых сыщиков (op=discard_defeated).
+
+    Всё имущество (активы, уникальные активы, заклинания, артефакты,
+    состояния, билеты, улики, собранность, ресурсы) с листов побеждённых
+    сыщиков уходит в сброс/колоды по правилам карт. `remove: true` —
+    дополнительно убрать и самих побеждённых сыщиков (фишки и листы в
+    коробку): они удаляются из `state.investigators`.
+    """
+
+    op: Literal["discard_defeated"] = "discard_defeated"
+    remove: bool = False
+
+
+class DiscardTicketsStep(StepBase):
+    """Убрать билеты (op=discard_tickets).
+
+    `transport` — только билеты этого транспорта (train/ship/airship/
+    caravan); не задан — все билеты. `target`: `"all"` (по умолчанию) —
+    у всех сыщиков, иначе цель шага (`self`/`other`/`active`/player_id).
+    """
+
+    op: Literal["discard_tickets"] = "discard_tickets"
+    transport: Transport | None = None
+    target: Target = "all"
+
+
+class RemoveEncounterCardsStep(StepBase):
+    """Убрать из колоды контактов карты локации (op=remove_encounter_cards).
+
+    «Найдите в колоде экспедиционных контактов все карты, соответствующие
+    локации текущей экспедиции, и уберите их в коробку, затем перемешайте
+    эту колоду»: карты изымаются и из неоткрытой части колоды, и из
+    сброса (в коробку), затем колода перемешивается.
+
+    `deck` — код колоды контактов (по умолчанию `"expedition"`);
+    `location` — локация (по умолчанию — локация текущей экспедиции;
+    понимает и обычные id/имена, и специальные жетоны);
+    `shuffle` — перемешать ли колоду после изъятия (по умолчанию да).
+    """
+
+    op: Literal["remove_encounter_cards"] = "remove_encounter_cards"
+    deck: str | None = None
+    location: str | None = None
+    shuffle: bool = True
+
+
 # Шаг эффекта — union по полю `op` (полный список = effects.OPS).
 STEP_MODELS = (
     RestoreStep,
@@ -1507,6 +1666,13 @@ STEP_MODELS = (
     GrantActionStep,
     AdvanceMysteryStep,
     EndGameStep,
+    CountStep,
+    AdvanceOmenStep,
+    ReckoningStep,
+    DiscardGatesStep,
+    DiscardDefeatedStep,
+    DiscardTicketsStep,
+    RemoveEncounterCardsStep,
     LogStep,
 )
 Step = Annotated[

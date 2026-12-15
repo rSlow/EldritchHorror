@@ -2243,3 +2243,305 @@ class MonsterAbilitiesTests(EffectsTestBase):
         res = combat.fight_monster(self.game, 1, 7, rng=self._rng(1))
         self.assertEqual(self.inv(1)["health"], 3)
         self.assertEqual(res.damage.health_lost, 0)
+
+
+class ReckoningStepTests(EffectsTestBase):
+    """op=reckoning — Расплата по требованию карты."""
+
+    def test_reckoning_times(self):
+        eff = {"steps": [{"op": "reckoning", "times": 2}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        log = res["log"][0]
+        self.assertEqual(log.times, 2)
+        self.assertIsInstance(log.log, list)
+
+    def test_reckoning_times_from_ctx(self):
+        eff = {"steps": [
+            {"op": "count", "what": "investigators"},
+            {"op": "reckoning", "times": "$ctx.count"},
+        ]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][1].times, 2)
+
+
+class DiscardGatesTests(EffectsTestBase):
+    """op=discard_gates — снятие врат в сброс врат."""
+
+    def _setup_gates(self):
+        self.game.state["gate_deck"] = {"cards": [], "discard": []}
+        self.game.state["gates"] = [
+            {"location_id": "arkham", "symbol": "синий",
+             "token_location_id": "arkham"},
+            {"location_id": "london", "symbol": "красный",
+             "token_location_id": "london"},
+        ]
+        self.game.save(update_fields=["state"])
+
+    def test_discard_by_symbol_returns_token(self):
+        self._setup_gates()
+        eff = {"steps": [{"op": "discard_gates", "symbol": "синий"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        log = res["log"][0]
+        self.assertEqual(log.locations, ["arkham"])
+        self.assertEqual(
+            [g["location_id"] for g in self.game.state["gates"]],
+            ["london"])
+        discard = self.game.state["gate_deck"]["discard"]
+        self.assertEqual(
+            [t["location_id"] for t in discard], ["arkham"])
+
+    def test_discard_all_gates(self):
+        self._setup_gates()
+        eff = {"steps": [{"op": "discard_gates"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0].count, 2)
+        self.assertEqual(self.game.state["gates"], [])
+
+
+class DiscardDefeatedTests(EffectsTestBase):
+    """op=discard_defeated — имущество побеждённых сыщиков в сброс."""
+
+    def _defeat_with_inventory(self):
+        asset = Card.objects.create(
+            external_id=99150, name="Револьвер", card_type="Актив",
+            effect={})
+        inv2 = self.inv(2)
+        inv2["defeated"] = True
+        inv2["inventory"]["assets"].append(
+            {"card_id": asset.id, "name": "Револьвер", "side": 0})
+        inv2["inventory"]["tickets"].append({"transport": "train"})
+        self.game.save(update_fields=["state"])
+        return asset
+
+    def test_discards_inventory_and_keeps_investigator(self):
+        asset = self._defeat_with_inventory()
+        eff = {"steps": [{"op": "discard_defeated"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        log = res["log"][0]
+        self.assertEqual(log.player_ids, [2])
+        self.assertEqual(log.cards, 1)
+        self.assertEqual(self.inv(2)["inventory"]["assets"], [])
+        self.assertEqual(self.inv(2)["inventory"]["tickets"], [])
+        self.assertIn("2", self.game.state["investigators"])
+        self.assertIn(asset.id, self.game.state["asset_deck"]["discard"])
+
+    def test_remove_defeated_investigators(self):
+        self._defeat_with_inventory()
+        eff = {"steps": [{"op": "discard_defeated", "remove": True}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0].removed, [2])
+        self.assertNotIn("2", self.game.state["investigators"])
+        self.assertIn("1", self.game.state["investigators"])
+
+
+class DiscardTicketsTests(EffectsTestBase):
+    """op=discard_tickets — убрать билеты у сыщиков."""
+
+    def test_discard_transport_all_investigators(self):
+        self.inv(1)["inventory"]["tickets"] = [
+            {"transport": "train"}, {"transport": "ship"}]
+        self.inv(2)["inventory"]["tickets"] = [{"transport": "train"}]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "discard_tickets", "transport": "train"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        log = res["log"][0]
+        self.assertEqual(log.count, 2)
+        self.assertEqual(
+            [t["transport"] for t in self.inv(1)["inventory"]["tickets"]],
+            ["ship"])
+        self.assertEqual(self.inv(2)["inventory"]["tickets"], [])
+
+    def test_discard_only_target_self(self):
+        self.inv(1)["inventory"]["tickets"] = [{"transport": "train"}]
+        self.inv(2)["inventory"]["tickets"] = [{"transport": "train"}]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "discard_tickets", "target": "self"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0].player_ids, [1])
+        self.assertEqual(self.inv(1)["inventory"]["tickets"], [])
+        self.assertEqual(len(self.inv(2)["inventory"]["tickets"]), 1)
+
+
+class RemoveEncounterCardsTests(EffectsTestBase):
+    """op=remove_encounter_cards — изъятие карт локации из колоды."""
+
+    def _make_cards(self):
+        london = Card.objects.create(
+            external_id=99160, name="Лондон #1",
+            card_type="Экспедиционный контакт",
+            data={"sides": [{"side": 0, "title": "Лондон"}]})
+        paris = Card.objects.create(
+            external_id=99161, name="Париж #1",
+            card_type="Экспедиционный контакт",
+            data={"sides": [{"side": 0, "title": "Париж"}]})
+        london2 = Card.objects.create(
+            external_id=99162, name="Лондон #2",
+            card_type="Экспедиционный контакт",
+            data={"sides": [{"side": 0, "title": "Лондон"}]})
+        self.game.state["expedition"] = {"location_id": "london"}
+        world = dict(self.game.state.get("world") or {})
+        world["london"] = {
+            "id": "london", "name": "Лондон", "type": "city"}
+        self.game.state["world"] = world
+        self.game.state["encounter_decks"] = {
+            "expedition": {
+                "cards": [london.id, paris.id, london2.id],
+                "discard": [london2.id],
+            },
+        }
+        self.game.save(update_fields=["state"])
+        return london, london2, paris
+
+    def test_removes_location_cards_and_shuffles(self):
+        london, london2, paris = self._make_cards()
+        eff = {"steps": [{"op": "remove_encounter_cards"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        log = res["log"][0]
+        self.assertEqual(log.location, "london")
+        self.assertEqual(
+            sorted(log.card_ids), sorted([london.id, london2.id]))
+        deck = self.game.state["encounter_decks"]["expedition"]
+        self.assertEqual(deck["cards"], [paris.id])
+        self.assertEqual(deck["discard"], [])
+
+    def test_shuffle_false_keeps_order(self):
+        london, _, paris = self._make_cards()
+        extra = Card.objects.create(
+            external_id=99163, name="Каир #1",
+            card_type="Экспедиционный контакт",
+            data={"sides": [{"side": 0, "title": "Каир"}]})
+        self.game.state["encounter_decks"]["expedition"]["cards"] = [
+            london.id, paris.id, extra.id]
+        self.game.state["encounter_decks"]["expedition"]["discard"] = []
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [
+            {"op": "remove_encounter_cards", "shuffle": False}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        deck = self.game.state["encounter_decks"]["expedition"]
+        self.assertEqual(deck["cards"], [paris.id, extra.id])
+
+
+class CountDynamicTests(EffectsTestBase):
+    """op=count — подсчёт объектов и динамические количества разметки."""
+
+    def test_count_gates_then_lose_sanity(self):
+        self.game.state["gates"] = [
+            {"location_id": "arkham", "symbol": "синий"},
+            {"location_id": "london", "symbol": "красный"},
+            {"location_id": "arkham", "symbol": "синий"},
+        ]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [
+            {"op": "count", "what": "gates", "location": "arkham"},
+            {"op": "lose", "target": "self", "sanity": "$ctx.count"},
+        ]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0].count, 2)
+        self.assertEqual(self.inv(1)["sanity"], 1)
+
+    def test_count_gates_by_omen_symbol_custom_store(self):
+        # знак жетона знамений на делении 1 — «синий»
+        self.game.state["omen"] = 1
+        self.game.state["gates"] = [
+            {"location_id": "arkham", "symbol": "синий"},
+            {"location_id": "london", "symbol": "красный"},
+        ]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [
+            {"op": "count", "what": "gates", "symbol": "omen",
+             "store_as": "blue"},
+            {"op": "gain", "target": "self", "focus": "$ctx.blue"},
+        ]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0].count, 1)
+        inv = state_module.get_investigator(self.game, 1)
+        self.assertEqual(inv.inventory.focus_count(), 1)
+
+    def test_spawn_and_count_monsters_at_expedition(self):
+        self.game.state["expedition"] = {"location_id": "london"}
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [
+            {"op": "spawn_monster", "location": "expedition", "count": 2,
+             "name": "Культист", "toughness": 1},
+            {"op": "count", "what": "monsters", "location": "expedition"},
+            {"op": "lose", "target": "self", "health": "$ctx.count"},
+        ]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        monsters = self.game.state["monsters"]
+        self.assertEqual(len(monsters), 2)
+        self.assertTrue(
+            all(m["location_id"] == "london" for m in monsters))
+        self.assertEqual(self.inv(1)["health"], 1)
+
+    def test_count_clues_at_ruins(self):
+        self.game.state["ruins"] = {"location_id": "london"}
+        self.game.state["clues_on_board"] = [
+            {"location_id": "london"},
+            {"location_id": "arkham"},
+        ]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [
+            {"op": "count", "what": "clues", "location": "ruins"},
+            {"op": "lose", "target": "self", "health": "$ctx.count"},
+        ]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["health"], 2)
+
+    def test_place_clue_at_expedition(self):
+        self.game.state["expedition"] = {"location_id": "arkham"}
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "place_clue", "location": "expedition"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0].location, "arkham")
+        self.assertTrue(any(
+            c["location_id"] == "arkham"
+            for c in self.game.state["clues_on_board"]))
+
+    def test_count_defeated_into_custom_key(self):
+        self.inv(2)["defeated"] = True
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [
+            {"op": "count", "what": "defeated", "store_as": "fallen"},
+            {"op": "gain", "target": "self", "focus": "$ctx.fallen"},
+        ]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0].count, 1)
+        inv = state_module.get_investigator(self.game, 1)
+        self.assertEqual(inv.inventory.focus_count(), 1)
+
+    def test_count_tickets_by_transport(self):
+        self.inv(1)["inventory"]["tickets"] = [
+            {"transport": "train"}, {"transport": "ship"},
+            {"transport": "train"},
+        ]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [
+            {"op": "count", "what": "tickets", "subtype": "train",
+             "target": "self"},
+            {"op": "lose", "target": "self", "sanity": "$ctx.count"},
+        ]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.inv(1)["sanity"], 1)
+
+
+class AdvanceOmenStepTests(EffectsTestBase):
+    """op=advance_omen — сдвиг жетона знамений через разметку."""
+
+    def test_advance_moves_omen_and_raises_doom(self):
+        self.game.state["gates"] = [
+            {"location_id": "arkham", "symbol": "синий"}]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "advance_omen", "steps": 1}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        log = res["log"][0]
+        self.assertEqual(log.omen, 1)
+        self.assertEqual(log.symbol, "синий")
+        self.assertEqual(log.gates, 1)
+        self.assertEqual(self.game.state["omen"], 1)
+        self.assertEqual(self.game.state["doom"], 16)
+
+    def test_negative_steps_moves_counter_clockwise(self):
+        eff = {"steps": [{"op": "advance_omen", "steps": -1}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0].omen, 3)
+        self.assertEqual(res["log"][0].symbol, "синий")

@@ -593,8 +593,17 @@ class EffectContext(BaseModel):
 | `discard_item`    | `target`, `item_type`, `card_id?`/`card_external_id?`, `subtype?` | Сбросить предмет (`card_id` может быть ссылкой `$choice.x`; без id — последний подходящий) — в сброс/колоду по правилам |
 | `gain_condition`  | `target`, `code?`, `subtype?`               | Получить состояние (из колоды по коду/категории или случайное) |
 | `discard_condition` | `target`, `name?`, `subtype?`             | Сбросить состояние по имени или категории |
+| `discard_defeated` | `remove?`                                  | Сбросить всё имущество побеждённых сыщиков (активы/уникальные/заклинания/артефакты/состояния — в колоды/сброс по правилам; билеты/улики/собранность/ресурсы — в коробку/банк); `remove: true` — убрать и самих побеждённых сыщиков из `state.investigators` («фишки и листы в коробку») |
+| `discard_tickets` | `transport?`, `target?` (`all` по умолчанию) | Убрать билеты (все или только указанного транспорта) у всех сыщиков или у цели шага (`self`/`other`/`active`/player_id) |
 | `move`            | `target`, `to_location`                     | Переместить сыщика                  |
 | `delay`           | `target`                                    | Задержать (пропуск хода)            |
+
+**Динамические количества.** Числовые поля разметки (`health`/`sanity` в
+`restore`/`lose`, `clues`/`focus`/`resources` в `gain`/`spend`, `count` в
+`gain_ticket`, `amount` в `modify_skill`/`improve_skill`/уроне монстру)
+могут быть ссылками `$ctx.<key>` — например, `lose: {"sanity": "$ctx.count"}`
+после шага `count`. Строка в поле типа `Ref` обязана начинаться с `$`
+(иначе ошибка валидации, а не тихий ноль).
 
 **Состояния — это карты.** `gain_condition` тянет карту из колоды
 состояний (`state["condition_deck"]`), а не создаёт «из воздуха»:
@@ -624,6 +633,7 @@ class EffectContext(BaseModel):
 | `check`           | `skill`, `modifier?`, `rerolls?`, `then`, `else?` | Проверка навыка; ветвление по успеху |
 | `check_by_successes` | `skill`, `modifier?`, `branches`, `use_ctx_successes?` | Ветвление по числу успехов (0 / 1–2 / 3+); `use_ctx_successes` — взять успехи из `ctx.successes` (оборот по успехам лица) |
 | `if`              | `condition`, `then`, `else?`                | Условное ветвление (без броска)     |
+| `count`           | `what` (`gates`/`monsters`/`clues`/`rumors`/`processes`/`ongoing`/`investigators`/`defeated`/`delayed`/`elder_tokens`/`card_tokens`/`conditions`/`tickets`/`clues_inventory`/`destroyed_cities`/`adventures`), `location?`, `symbol?`, `kind?`, `card_id?`/`name?`, `subtype?`, `place?`, `division?`/`doom_value?`, `target?`, `store_as?` | Посчитать объекты и положить число в контекст: `ctx.<store_as>` (по умолчанию `ctx.count`). Дальше число подставляется ссылкой (`lose: {"sanity": "$ctx.count"}`); `location` понимает спец-значения (`expedition`, `ruins`, `gate`, `gate:<знак>`), `symbol` для врат — `"omen"` (текущий знак жетона знамений) или конкретный знак (`красный`/`red`) |
 
 `then`/`else`/`branches[*].steps` — вложенные списки шагов.
 
@@ -667,6 +677,10 @@ clue_rerolls, combat, use_options, rng)`. Он: суммирует бонусы 
 | `nearest_location`| `target_kind`, `from?`, `exclude?`, `store_as?`, `store_player_as?`, `store_ties_as?` | Ближайшая локация: объект (investigator/monster/clue/gate/expedition) или тип (city/wild/sea); BFS по путям, расстояние — число путей; `store_ties_as` — все равноудалённые ближайшие (при равенстве выбирает игрок) |
 | `open_gate`       | `location?`, `symbol?`, `random_location?`  | Открыть врата (с монстром). Без локации (в т.ч. `random_location`) тянет верхний жетон стопки врат: локация и знак — с жетона; пустая стопка → сброс в стопку; пусто → +1 doom. Явная локация — берёт совпадающий жетон или открывает без жетона |
 | `close_gate`      | `location?`                                 | Убрать (сбросить) врата с поля в локации (по умолчанию ctx.location); жетон врат возвращается лицом вверх в сброс |
+| `discard_gates`   | `symbol?`                                   | Снять врата с поля в сброс врат: `symbol` — `"omen"` (текущий знак жетона знамений), конкретный знак (`красный`/`red`) или не задан (все врата); монстры и улики в локациях остаются |
+| `advance_omen`    | `steps?` (по умолчанию 1; может быть ссылкой/отрицательным) | Сдвинуть жетон знамений (отрицательный — против часовой стрелки); +1 doom за каждые врата, совпавшие с новым знаком (`mythos.advance_omen`) |
+| `reckoning`       | `times?` (по умолчанию 1; может быть ссылкой) | Разыграть Расплату `times` раз: `on_reckoning` всех источников на поле и в инвентарях сыщиков (`effect_hooks.apply_reckoning`) |
+| `remove_encounter_cards` | `deck?` (`expedition` по умолчанию), `location?`, `shuffle?` | Изъять в коробку все карты локации из колоды контактов (и из сброса колоды), затем перемешать; без `location` — локация текущей экспедиции (`expedition`, `ruins` и др. спец-значения) |
 | `skip_damage`     | —                                           | Способность монстра: пропустить проверку ущерба (combat читает флаг из лога) |
 | `start_combat`    | `token_id?`, `player_id?`                   | Немедленный бой (pending kind=combat) |
 | `ambush`          | `card_external_id?`/`card_id?`, `name?`, `player_id?`, `victory_steps?`, `otherwise_steps?` | Засада: бой сразу; после контакта применяются `victory_steps` («если победили») или `otherwise_steps` («в противном случае»); монстр сбрасывается |

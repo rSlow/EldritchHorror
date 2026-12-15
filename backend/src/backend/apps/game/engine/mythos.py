@@ -278,6 +278,36 @@ def omen_symbol(game: Game) -> str:
     return OMEN_SYMBOLS[omen_index(game) % len(OMEN_SYMBOLS)]
 
 
+# Английские алиасы знаков (встречаются в разметке/тестах) → русские.
+_SYMBOL_ALIASES = {
+    "green": "зелёный",
+    "зеленый": "зелёный",
+    "blue": "синий",
+    "red": "красный",
+}
+
+
+def normalize_symbol(value: str | None, *, omen: str = "") -> str | None:
+    """Приводит знак к русскому названию (`зелёный`/`синий`/`красный`).
+
+    Понимает английские алиасы (`green`/`blue`/`red`), «зелёный»/
+    «зеленый», а также специальные значения: `"omen"` — текущий знак
+    жетона знамений (передаётся в `omen`), `"any"`/пусто — без фильтра.
+    Неизвестный знак тоже даёт None (врата с таким знаком не ищем).
+    """
+    if value is None:
+        return None
+    key = str(value).strip().lower()
+    if not key or key in ("any", "all", "любой"):
+        return None
+    if key == "omen":
+        return omen or None
+    key = _SYMBOL_ALIASES.get(key, key)
+    if key in ("зелёный", "синий", "красный"):
+        return key
+    return None
+
+
 def advance_omen(game: Game, steps: int = 1) -> OmenResult:
     """Сдвигает жетон знамений на steps делений по кругу.
 

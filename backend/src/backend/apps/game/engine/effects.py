@@ -132,6 +132,13 @@ OPS = (
     "roll_die",
     "optional",
     "grant_action",
+    "count",
+    "advance_omen",
+    "reckoning",
+    "discard_gates",
+    "discard_defeated",
+    "discard_tickets",
+    "remove_encounter_cards",
     "log",
 )
 
@@ -422,6 +429,76 @@ def _resolve_params(
     return {k: _resolve(v, ctx) for k, v in params.items()}
 
 
+def _amount(value: Any, ctx: EffectContext, default: int = 0) -> int:
+    """Числовое поле разметки → int (`int` или ссылка `$ctx.x`/`$choice.x`).
+
+    None или нечисловое значение → `default`. Нужно для динамических
+    количеств: шаг `count` кладёт число в контекст, следующие шаги
+    читают его как `$ctx.count`.
+    """
+    resolved = _resolve(value, ctx)
+    if resolved is None:
+        return default
+    try:
+        return int(resolved)
+    except (TypeError, ValueError):
+        return default
+
+
+def _omen_symbol_of(state: GameState) -> str:
+    """Текущий знак жетона знамений по состоянию партии (без game)."""
+    from apps.game.engine import mythos
+
+    return mythos.OMEN_SYMBOLS[state.omen % len(mythos.OMEN_SYMBOLS)]
+
+
+def _special_location(state: GameState, key: str) -> str | None:
+    """Локация «специального» жетона: `expedition`/`ruins`/`gate[:знак]`.
+
+    Возвращает id локации; '' — если спец-значение известно, но жетона
+    (врат) на поле нет; None — если ключ не специальный (обычный id/имя).
+    """
+    key = key.strip().lower()
+    if key == "expedition":
+        exp = state.expedition
+        return exp.location_id if exp is not None else ""
+    if key == "ruins":
+        ruins = state.ruins
+        return ruins.location_id if ruins is not None else ""
+    if key == "gate" or key.startswith("gate:"):
+        from apps.game.engine import mythos
+
+        raw_symbol = key.split(":", 1)[1] if ":" in key else ""
+        symbol = mythos.normalize_symbol(
+            raw_symbol, omen=_omen_symbol_of(state))
+        gates = sorted(
+            state.gates, key=lambda g: (g.location_id, g.token_id or 0))
+        for gate in gates:
+            if symbol is None or gate.symbol == symbol:
+                return gate.location_id
+        return ""
+    return None
+
+
+def _board_location(
+    state: GameState, raw: Any, fallback: str | None = None
+) -> str:
+    """Локация из разметки с поддержкой «специальных» жетонов.
+
+    Спец-значения: `expedition` (жетон текущей экспедиции), `ruins`
+    (жетон таинственных руин), `gate` (первая локация с вратами),
+    `gate:<знак>` (врата с указанным знаком). Если спец-жетона на поле
+    нет — возвращается '' (шаг отработает без локации). Обычные значения
+    — id/имя локации (`resolve_location_id`); пустое → `fallback`.
+    """
+    if isinstance(raw, str) and raw.strip():
+        special = _special_location(state, raw)
+        if special is not None:
+            return special
+        return resolve_location_id(state.world, raw)
+    return resolve_location_id(state.world, fallback)
+
+
 def bind_ctx(value: Any, ctx: EffectContext) -> Any:
     """Заменяет ссылки ``$ctx.x`` значениями контекста (рекурсивно).
 
@@ -674,10 +751,12 @@ def _op_restore(game, step: effect_models.RestoreStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     before_h, before_s = inv.health, inv.sanity
-    if step.health is not None:
-        inv.health = _clamp(inv.health + step.health, 0, inv.max_health)
-    if step.sanity is not None:
-        inv.sanity = _clamp(inv.sanity + step.sanity, 0, inv.max_sanity)
+    health = _amount(step.health, ctx) if step.health is not None else None
+    sanity = _amount(step.sanity, ctx) if step.sanity is not None else None
+    if health is not None:
+        inv.health = _clamp(inv.health + health, 0, inv.max_health)
+    if sanity is not None:
+        inv.sanity = _clamp(inv.sanity + sanity, 0, inv.max_sanity)
     _save_inv(game, pid, inv)
     return log_models.RestoreLog(
         player_id=pid,
@@ -707,13 +786,13 @@ def _op_lose(game, step: effect_models.LoseStep, ctx: EffectContext):
     deferred: list[str] = []
 
     if step.health is not None:
-        amount = step.health
+        amount = _amount(step.health, ctx)
         if amount > 0 and guard is not None and guard("health_lost", amount, pid):
             deferred.append("health")
         else:
             inv.health = max(0, inv.health - amount)
     if step.sanity is not None:
-        amount = step.sanity
+        amount = _amount(step.sanity, ctx)
         if amount > 0 and guard is not None and guard("sanity_lost", amount, pid):
             deferred.append("sanity")
         else:
@@ -954,27 +1033,30 @@ def _op_gain(game, step: effect_models.GainStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     gained = {}
-    if step.clues is not None:
+    clues = _amount(step.clues, ctx) if step.clues is not None else None
+    focus = _amount(step.focus, ctx) if step.focus is not None else None
+    resources = _amount(step.resources, ctx) if step.resources is not None else None
+    if clues is not None:
         state = _state(game)
         if state.clue_deck is not None:
             from apps.game.engine import tokens
 
             faces: list[str] = []
-            for _ in range(max(0, int(step.clues))):
+            for _ in range(max(0, clues)):
                 token = tokens.draw_clue_token(state, rng=ctx.rng)
                 faces.append(token.location_id if token is not None else "")
             _save_state(game, state)
             for face in faces:
                 inv.inventory.add_clues(1, location=face)
         else:
-            inv.inventory.add_clues(step.clues)
-        gained["clues"] = step.clues
-    if step.focus is not None:
-        inv.inventory.add_focus(step.focus)
-        gained["focus"] = step.focus
-    if step.resources is not None:
-        inv.inventory.add_resources(step.resources)
-        gained["resources"] = step.resources
+            inv.inventory.add_clues(clues)
+        gained["clues"] = clues
+    if focus is not None:
+        inv.inventory.add_focus(focus)
+        gained["focus"] = focus
+    if resources is not None:
+        inv.inventory.add_resources(resources)
+        gained["resources"] = resources
     _save_inv(game, pid, inv)
     return log_models.GainLog(
         player_id=pid, gained=log_models.GainAmounts(**gained))
@@ -983,20 +1065,23 @@ def _op_gain(game, step: effect_models.GainStep, ctx: EffectContext):
 def _op_spend(game, step: effect_models.SpendStep, ctx: EffectContext):
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    if step.clues is not None:
+    clues = _amount(step.clues, ctx) if step.clues is not None else None
+    focus = _amount(step.focus, ctx) if step.focus is not None else None
+    resources = _amount(step.resources, ctx) if step.resources is not None else None
+    if clues is not None:
         if plan_clue_payment(
-                game, inv, pid, step.clues,
+                game, inv, pid, clues,
                 use_options=ctx.use_options) is None:
             raise EffectError("Недостаточно улик для эффекта")
-        pay_clues(game, inv, pid, step.clues, use_options=ctx.use_options)
-    if step.focus is not None:
-        if inv.inventory.focus_count() < step.focus:
+        pay_clues(game, inv, pid, clues, use_options=ctx.use_options)
+    if focus is not None:
+        if inv.inventory.focus_count() < focus:
             raise EffectError("Недостаточно собранности для эффекта")
-        inv.inventory.spend_focus(step.focus)
-    if step.resources is not None:
-        if inv.inventory.resource_count() < step.resources:
+        inv.inventory.spend_focus(focus)
+    if resources is not None:
+        if inv.inventory.resource_count() < resources:
             raise EffectError("Недостаточно ресурсов для эффекта")
-        inv.inventory.spend_resources(step.resources)
+        inv.inventory.spend_resources(resources)
     _save_inv(game, pid, inv)
     return log_models.SpendLog(player_id=pid)
 
@@ -1005,7 +1090,7 @@ def _op_gain_ticket(game, step: effect_models.GainTicketStep, ctx: EffectContext
     """Получить билет (жетон транспорта) — стартовые предметы и эффекты."""
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    count = max(1, int(step.count or 1))
+    count = max(1, _amount(step.count, ctx, 1) or 1)
     for _ in range(count):
         inv.inventory.tickets.append(TicketItem(transport=step.transport))
     _save_inv(game, pid, inv)
@@ -1102,7 +1187,7 @@ def _op_improve_skill(game, step: effect_models.ImproveSkillStep, ctx: EffectCon
     from apps.game.engine import effect_hooks, reactions
 
     pid = _target_player_id(step, ctx)
-    amount = int(step.amount or 1)
+    amount = _amount(step.amount, ctx, 1) or 1
     # Пассивка double_improve (Лили Чен): улучшение срабатывает дважды.
     if effect_hooks.investigator_has_passive_op(game, pid, "double_improve"):
         amount *= 2
@@ -1124,7 +1209,7 @@ def _op_modify_skill(game, step: effect_models.ModifySkillStep, ctx: EffectConte
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     skill = step.skill
-    amount = step.amount
+    amount = _amount(step.amount, ctx)
     ensure_improvement_tokens(inv, skill)
     old = int(inv.skill_modifiers.get(skill, 0))
     new = old + amount
@@ -1780,7 +1865,7 @@ def _op_damage_monster(
         token_id = ctx.monster_token_id
     if token_id is None:
         raise EffectError("Не указан монстр для урона")
-    amount = step.amount
+    amount = _amount(step.amount, ctx)
     result = combat.damage_monster(game, int(token_id), amount)
     return log_models.DamageMonsterLog(
         token_id=result.token_id,
@@ -1792,10 +1877,9 @@ def _op_damage_monster(
 def _op_damage_monsters_in_location(
     game, step: effect_models.DamageMonstersInLocationStep, ctx: EffectContext
 ):
-    location = resolve_location_id(
-        _state(game).world, _resolve(step.location, ctx) or ctx.location
-    )
-    amount = step.amount
+    location = _board_location(
+        _state(game), _resolve(step.location, ctx), ctx.location)
+    amount = _amount(step.amount, ctx)
     monsters = _state(game).monsters
     hit = [m.token_id for m in monsters if m.location_id == location]
     results = []
@@ -1830,9 +1914,8 @@ def _op_remove_monsters_in_location(
     Эпических монстров эффектом убрать нельзя (правило) — они попадают
     в `skipped`. Локация по умолчанию — `ctx.location`.
     """
-    location = resolve_location_id(
-        _state(game).world, _resolve(step.location, ctx) or ctx.location
-    )
+    location = _board_location(
+        _state(game), _resolve(step.location, ctx), ctx.location)
     targets = [
         m.token_id for m in list(_state(game).monsters)
         if m.location_id == location
@@ -1862,11 +1945,10 @@ def _op_spawn_monster(
     (так появляются эпические монстры по указанию слуха/тайны/расплаты).
     Иначе — использует явные параметры шага (name/toughness/epic).
     """
-    location = resolve_location_id(
-        _state(game).world, _resolve(step.location, ctx) or ctx.location
-    )
-    count = step.count or 1
-    card_id = step.card_id
+    location = _board_location(
+        _state(game), _resolve(step.location, ctx), ctx.location)
+    count = max(0, _amount(step.count, ctx, 1) or 1)
+    card_id = _resolve(step.card_id, ctx)
     card = None
     if card_id is not None:
         card = Card.objects.filter(id=card_id).first()
@@ -1965,7 +2047,7 @@ def _op_heal_monster(
     if step.full:
         target.current_health = 0
     else:
-        amount = step.amount
+        amount = _amount(step.amount, ctx)
         target.current_health = max(0, before - amount)
     state.monsters = monsters
     _save_state(game, state)
@@ -2039,14 +2121,13 @@ def _op_nearest_location(
     state = _state(game)
     kind = step.target_kind
     if kind not in (
-        "investigator", "monster", "clue", "gate", "expedition",
+        "investigator", "monster", "clue", "gate", "expedition", "ruins",
         "city", "wild", "sea",
     ):
         raise EffectError(f"Неизвестный target_kind: {kind}")
-    start = resolve_location_id(
-        state.world, _resolve(step.from_location, ctx) or ctx.location)
-    exclude = resolve_location_id(
-        state.world, _resolve(step.exclude, ctx) or "")
+    start = _board_location(
+        state, _resolve(step.from_location, ctx), ctx.location)
+    exclude = _board_location(state, _resolve(step.exclude, ctx))
     world = state.world
     on_board = set(world)
 
@@ -2063,6 +2144,9 @@ def _op_nearest_location(
         if kind == "expedition":
             exp = state.expedition
             return exp is not None and exp.location_id == loc
+        if kind == "ruins":
+            ruins = state.ruins
+            return ruins is not None and ruins.location_id == loc
         # Тип локации: city / wild / sea (по карте мира)
         place = world.get(loc)
         return place is not None and place.type == kind
@@ -2134,9 +2218,7 @@ def _op_open_gate(
         res = mythos.open_gate(
             game, None, symbol=step.symbol, rng=ctx.rng)
         return log_models.OpenGateLog(**res.model_dump())
-    location = resolve_location_id(
-        _state(game).world, explicit or ctx.location
-    )
+    location = _board_location(_state(game), explicit, ctx.location)
     if not location:
         raise EffectError("Не указана локация для врат")
     res = mythos.open_gate(
@@ -2154,8 +2236,8 @@ def _op_close_gate(game, step: effect_models.CloseGateStep, ctx: EffectContext):
     можно ссылку `$choice.x`). Нет врат — `removed=False`.
     """
     state = _state(game)
-    location = resolve_location_id(
-        state.world, _resolve(step.location, ctx) or ctx.location)
+    location = _board_location(
+        state, _resolve(step.location, ctx), ctx.location)
     gates = list(state.gates)
     removed = False
     closed_gate = None
@@ -3156,6 +3238,403 @@ def _op_end_game(
     return log_models.EndGameLog(result=step.result, reason=step.reason)
 
 
+def _count_elder_tokens_for_step(
+    state: GameState,
+    step: effect_models.CountStep,
+    ctx: EffectContext,
+    symbol: str | None,
+) -> int:
+    """Жетоны Древних по параметрам шага `count` (как условие elder_tokens).
+
+    `place` не задан — сумма по всем местам (знамения/безысходность/
+    локации/сыщики/карты Мифа). `symbol` — знак для делений знамений
+    (уже нормализованный, см. `mythos.normalize_symbol`).
+    """
+    from apps.game.engine import ancients
+
+    if step.place is None:
+        return sum(
+            ancients.count_elder_tokens(state, place=place)
+            for place in (
+                "omen", "doom", "location", "investigator", "ongoing")
+        )
+    location = ""
+    if step.place == "location":
+        location = _board_location(
+            state, _resolve(step.location, ctx), ctx.location)
+    player_id = None
+    if step.place == "investigator":
+        try:
+            player_id = _target_player_id(step, ctx)
+        except EffectError:
+            player_id = None
+    return ancients.count_elder_tokens(
+        state,
+        place=step.place,
+        division=(
+            _to_int(_resolve(step.division, ctx))
+            if step.division is not None else None
+        ),
+        symbol=symbol if step.place == "omen" else None,
+        doom_value=(
+            _to_int(_resolve(step.doom_value, ctx))
+            if step.doom_value is not None else None
+        ),
+        location=location,
+        player_id=player_id,
+        card_id=(
+            _to_int(_resolve(step.card_id, ctx))
+            if step.place == "ongoing" else None
+        ),
+    )
+
+
+def _count_card_tokens_for_step(
+    state: GameState,
+    step: effect_models.CountStep,
+    ctx: EffectContext,
+) -> int:
+    """Жетоны на карте Мифа по параметрам шага `count`.
+
+    `card_id` (в т.ч. ссылка) — конкретная карта; иначе по `name` ищем
+    активную карту с таким именем; без обоих — сумма по всем активным
+    картам Мифа.
+    """
+    from apps.game.engine import ongoing as ongoing_mod
+
+    card_id = (
+        _to_int(_resolve(step.card_id, ctx))
+        if step.card_id is not None else None
+    )
+    if card_id is None and step.name:
+        for entry in ongoing_mod.ongoing_entries(state):
+            if entry.name == step.name:
+                card_id = int(entry.card_id)
+                break
+    return ongoing_mod.count_card_tokens(
+        state, kind=step.kind, card_id=card_id)
+
+
+def _op_count(
+    game, step: effect_models.CountStep, ctx: EffectContext
+):
+    """Посчитать объекты и сохранить число в контекст (op=count).
+
+    Число кладётся в `ctx.<store_as>` (по умолчанию `ctx.count`) и
+    доступно следующим шагам как ссылка `$ctx.count` — так задаются
+    динамические количества («потеряйте столько же рассудка, сколько…»).
+    """
+    from apps.game.engine import mythos, ongoing as ongoing_mod
+
+    state = _state(game)
+    what = step.what
+    symbol = mythos.normalize_symbol(
+        _resolve(step.symbol, ctx), omen=_omen_symbol_of(state))
+
+    if what in ("gates", "monsters", "clues"):
+        location = _board_location(
+            state, _resolve(step.location, ctx), ctx.location)
+    else:
+        location = ""
+
+    if what == "gates":
+        gates = [g for g in state.gates if not location
+                 or g.location_id == location]
+        if symbol:
+            gates = [g for g in gates if g.symbol == symbol]
+        count = len(gates)
+    elif what == "monsters":
+        count = sum(
+            1 for m in state.monsters
+            if not location or m.location_id == location)
+    elif what == "clues":
+        count = sum(
+            1 for c in state.clues_on_board
+            if not location or c.location_id == location)
+    elif what in ("rumors", "processes", "ongoing"):
+        kind = {"rumors": "rumor", "processes": "process"}.get(what, "any")
+        count = ongoing_mod.count_ongoing(state, kind=kind)
+    elif what == "investigators":
+        count = len(state.investigators)
+    elif what == "defeated":
+        count = sum(1 for inv in state.investigators.values() if inv.defeated)
+    elif what == "delayed":
+        count = sum(1 for inv in state.investigators.values() if inv.delayed)
+    elif what == "elder_tokens":
+        count = _count_elder_tokens_for_step(state, step, ctx, symbol)
+    elif what == "card_tokens":
+        count = _count_card_tokens_for_step(state, step, ctx)
+    elif what == "conditions":
+        pid = _target_player_id(step, ctx)
+        inv = _inv(game, pid)
+        count = sum(
+            1 for c in inv.inventory.conditions
+            if _item_matches(c, step.subtype))
+    elif what == "tickets":
+        pid = _target_player_id(step, ctx)
+        inv = _inv(game, pid)
+        count = sum(
+            1 for t in inv.inventory.tickets
+            if not step.subtype or t.transport == step.subtype)
+    elif what == "clues_inventory":
+        pid = _target_player_id(step, ctx)
+        count = _inv(game, pid).inventory.clue_count()
+    elif what == "destroyed_cities":
+        count = len(state.destroyed_cities)
+    elif what == "adventures":
+        count = len(state.adventures)
+    else:
+        raise EffectError(f"Неизвестный what для count: {what}")
+
+    count = int(count)
+    setattr(ctx, step.store_as, count)
+    return log_models.CountLog(
+        what=what, count=count, store_as=step.store_as)
+
+
+def _op_advance_omen(
+    game, step: effect_models.AdvanceOmenStep, ctx: EffectContext
+):
+    """Сдвинуть жетон знамений (op=advance_omen).
+
+    `steps` — на сколько делений (может быть ссылкой и отрицательным:
+    «против часовой стрелки»). Безысходность за врата, совпавшие с новым
+    знаком, считается в `mythos.advance_omen` по правилам.
+    """
+    from apps.game.engine import mythos
+
+    steps = _amount(step.steps, ctx, 1)
+    res = mythos.advance_omen(game, steps)
+    return log_models.AdvanceOmenLog(
+        omen=res.omen, symbol=res.symbol, doom=res.doom, gates=res.gates)
+
+
+def _op_reckoning(
+    game, step: effect_models.ReckoningStep, ctx: EffectContext
+):
+    """Разыграть Расплату `times` раз (op=reckoning).
+
+    Каждый розыгрыш — полный проход `on_reckoning` всех источников на
+    поле и в инвентарях сыщиков (монстры, Древний, слухи/процессы,
+    активы, заклинания, состояния). Записи лога собираются в один
+    список; `times` может быть ссылкой (`$ctx.count`).
+    """
+    from apps.game.engine import effect_hooks
+
+    times = max(0, _amount(step.times, ctx, 1))
+    entries: list = []
+    for _ in range(times):
+        res = effect_hooks.apply_reckoning(game, rng=ctx.rng)
+        entries.extend(res.log)
+    return log_models.ReckoningLog(times=times, log=entries)
+
+
+def _op_discard_gates(
+    game, step: effect_models.DiscardGatesStep, ctx: EffectContext
+):
+    """Снять врата с поля в сброс врат (op=discard_gates).
+
+    `symbol` — фильтр по знаку (`"omen"` — текущий знак жетона
+    знамений, конкретный знак или не задан — все врата). Жетоны врат
+    возвращаются лицом вверх в сброс врат; монстры и улики в локациях
+    не трогаются.
+    """
+    from apps.game.engine import mythos, tokens
+
+    state = _state(game)
+    symbol = mythos.normalize_symbol(
+        _resolve(step.symbol, ctx), omen=_omen_symbol_of(state))
+    kept = []
+    locations: list[str] = []
+    for gate in state.gates:
+        if symbol and gate.symbol != symbol:
+            kept.append(gate)
+            continue
+        locations.append(gate.location_id)
+        if gate.token_location_id:
+            tokens.return_gate_token(
+                state,
+                location_id=gate.token_location_id,
+                symbol=gate.symbol,
+            )
+    if locations:
+        state.gates = kept
+        _save_state(game, state)
+    return log_models.DiscardGatesLog(
+        symbol=symbol, locations=locations, count=len(locations))
+
+
+# Корзины инвентаря, которые обнуляются при сбросе имущества сыщика.
+_INVENTORY_BUCKETS = (
+    "assets", "uniques", "spells", "artifacts", "conditions",
+    "tickets", "clues", "focus", "resources",
+)
+
+
+def _op_discard_defeated(
+    game, step: effect_models.DiscardDefeatedStep, ctx: EffectContext
+):
+    """Сбросить имущество побеждённых сыщиков (op=discard_defeated).
+
+    Всё имущество побеждённых сыщиков уходит из инвентарей: карты
+    (активы/уникальные/заклинания/артефакты/состояния) возвращаются в
+    свои колоды/сброс по правилам (`state.return_card_to_deck`), жетоны
+    (билеты/улики/собранность/ресурсы) убираются в коробку/банк.
+    `remove: true` — дополнительно убрать самих побеждённых сыщиков из
+    `state.investigators` («фишки и листы в коробку»).
+    """
+    from apps.game.engine.state import return_card_to_deck
+
+    state = _state(game)
+    defeated_keys = [
+        pid for pid, inv in state.investigators.items() if inv.defeated
+    ]
+    if not defeated_keys:
+        return log_models.DiscardDefeatedLog()
+    player_ids = [int(pid) for pid in defeated_keys]
+    card_ids: list[int] = []
+    for pid in defeated_keys:
+        inv = state.investigators[pid]
+        for bucket in _INVENTORY_BUCKETS:
+            items = list(getattr(inv.inventory, bucket))
+            if not items:
+                continue
+            setattr(inv.inventory, bucket, [])
+            for item in items:
+                cid = getattr(item, "card_id", None)
+                if cid:
+                    card_ids.append(int(cid))
+    removed: list[int] = []
+    if step.remove:
+        removed = list(player_ids)
+        for pid in defeated_keys:
+            state.investigators.pop(pid, None)
+    _save_state(game, state)
+
+    # Карты возвращаем в колоды/сброс по одной: каждая операция
+    # перечитывает state из game, поэтому вызывается ПОСЛЕ сохранения
+    # обнулённых инвентарей.
+    for card_id in card_ids:
+        card = Card.objects.filter(id=card_id).first()
+        if card is not None:
+            return_card_to_deck(game, card, rng=ctx.rng)
+    return log_models.DiscardDefeatedLog(
+        player_ids=player_ids, cards=len(card_ids), removed=removed)
+
+
+def _op_discard_tickets(
+    game, step: effect_models.DiscardTicketsStep, ctx: EffectContext
+):
+    """Убрать билеты (op=discard_tickets).
+
+    `transport` — только билеты указанного транспорта; не задан — все
+    билеты. `target`: `"all"` (по умолчанию) — у всех сыщиков, иначе
+    цель шага (`self`/`other`/`active`/player_id).
+    """
+    state = _state(game)
+    target = _resolve(step.target, ctx)
+    if target in ("all", None):
+        player_ids = [int(pid) for pid in state.investigators]
+    else:
+        player_ids = [_target_player_id(step, ctx)]
+    changed: list[int] = []
+    count = 0
+    for pid in player_ids:
+        inv = state.investigators.get(pid)
+        if inv is None:
+            continue
+        keep = []
+        removed = 0
+        for ticket in inv.inventory.tickets:
+            if step.transport and ticket.transport != step.transport:
+                keep.append(ticket)
+            else:
+                removed += 1
+        if removed:
+            inv.inventory.tickets = keep
+            changed.append(pid)
+            count += removed
+    if count:
+        _save_state(game, state)
+    return log_models.DiscardTicketsLog(
+        transport=step.transport, player_ids=changed, count=count)
+
+
+def _card_matches_location(card: Card, location: str, loc_name: str) -> bool:
+    """Относится ли карта контакта к локации (имя карты / заголовок стороны).
+
+    У контактов экспедиций/руин имя вида «Лондон #1», а заголовок
+    стороны — «Лондон»; сравниваем оба с именем и id локации.
+    """
+    names: set[str] = set()
+    name = (card.name or "").strip()
+    if name:
+        names.add(name.split(" #", 1)[0].strip().lower())
+    for side in (card.data or {}).get("sides") or []:
+        title = str(side.get("title") or "").strip()
+        if title:
+            names.add(title.lower())
+    targets = {
+        t for t in (loc_name.strip().lower(), location.strip().lower()) if t
+    }
+    return bool(names & targets)
+
+
+def _op_remove_encounter_cards(
+    game, step: effect_models.RemoveEncounterCardsStep, ctx: EffectContext
+):
+    """Изъять из колоды контактов карты локации (op=remove_encounter_cards).
+
+    «Найдите в колоде контактов все карты, соответствующие локации, и
+    уберите их в коробку, затем перемешайте колоду»: карты изымаются и
+    из неоткрытой части колоды, и из её сброса, после чего колода
+    перемешивается (`shuffle: false` — не перемешивать).
+    """
+    from apps.game.engine.state import EncounterDeck, location_name
+
+    state = _state(game)
+    raw_location = _resolve(step.location, ctx)
+    location = (
+        _board_location(state, raw_location)
+        if raw_location else _board_location(state, "expedition")
+    )
+    deck_code = step.deck or "expedition"
+    try:
+        deck_kind = EncounterDeck(deck_code)
+    except ValueError as exc:
+        raise EffectError(f"Неизвестная колода контактов: {deck_code}") from exc
+    deck = state.encounter_decks.get(deck_kind)
+    if deck is None or not location:
+        return log_models.RemoveEncounterCardsLog(
+            deck=str(deck_kind), location=location)
+    loc_name = location_name(state.world, location)
+    candidates = list(dict.fromkeys(list(deck.cards) + list(deck.discard)))
+    cards = {
+        card.id: card
+        for card in Card.objects.filter(id__in=candidates)
+    } if candidates else {}
+    removed = [
+        card_id for card_id in candidates
+        if card_id in cards
+        and _card_matches_location(cards[card_id], location, loc_name)
+    ]
+    if not removed:
+        return log_models.RemoveEncounterCardsLog(
+            deck=str(deck_kind), location=location)
+    dropped = set(removed)
+    deck.cards = [cid for cid in deck.cards if cid not in dropped]
+    deck.discard = [cid for cid in deck.discard if cid not in dropped]
+    if step.shuffle:
+        (ctx.rng or random.Random()).shuffle(deck.cards)
+    _save_state(game, state)
+    return log_models.RemoveEncounterCardsLog(
+        deck=str(deck_kind),
+        location=location,
+        card_ids=removed,
+        count=len(removed),
+    )
+
+
 def _op_place_clue(game, step: effect_models.PlaceClueStep, ctx: EffectContext):
     """Выкладывает улику(и) на поле из банка жетонов улик.
 
@@ -3167,9 +3646,8 @@ def _op_place_clue(game, step: effect_models.PlaceClueStep, ctx: EffectContext):
     `from_bank: false` — не тянуть жетон (шаги после выбора ведущего).
     """
     state = _state(game)
-    explicit = resolve_location_id(
-        state.world, _resolve(step.location, ctx))
-    count = step.count or 1
+    explicit = _board_location(state, _resolve(step.location, ctx))
+    count = max(0, _amount(step.count, ctx, 1) or 1)
     placed = 0
     pending_ids: list[str] = []
     for _ in range(max(0, int(count))):
@@ -3219,8 +3697,8 @@ def _op_take_clue(game, step: effect_models.TakeClueStep, ctx: EffectContext):
     """
     pid = _target_player_id(step, ctx)
     state = _state(game)
-    location = resolve_location_id(
-        state.world, _resolve(step.location, ctx) or ctx.location)
+    location = _board_location(
+        state, _resolve(step.location, ctx), ctx.location)
     clues = list(state.clues_on_board)
     taken = False
     taken_face = location
@@ -3249,10 +3727,9 @@ def _op_move_clue(game, step: effect_models.MoveClueStep, ctx: EffectContext):
     источнике улики нет — `moved=False` (не падаем).
     """
     state = _state(game)
-    src = resolve_location_id(
-        state.world, _resolve(step.from_location, ctx) or ctx.location)
-    dst = resolve_location_id(
-        state.world, _resolve(step.to_location, ctx))
+    src = _board_location(
+        state, _resolve(step.from_location, ctx), ctx.location)
+    dst = _board_location(state, _resolve(step.to_location, ctx))
     if not src or not dst:
         raise EffectError("Не указаны локации для перемещения улики")
     clues = list(state.clues_on_board)
@@ -3274,9 +3751,8 @@ def _op_move_clue(game, step: effect_models.MoveClueStep, ctx: EffectContext):
 
 
 def _op_discard_clue(game, step: effect_models.DiscardClueStep, ctx: EffectContext):
-    location = resolve_location_id(
-        _state(game).world, _resolve(step.location, ctx) or ctx.location
-    )
+    location = _board_location(
+        _state(game), _resolve(step.location, ctx), ctx.location)
     from apps.game.engine import tokens
 
     state = _state(game)
@@ -3596,6 +4072,13 @@ _HANDLERS = {
     "modify_doom": _op_modify_doom,
     "advance_mystery": _op_advance_mystery,
     "end_game": _op_end_game,
+    "count": _op_count,
+    "advance_omen": _op_advance_omen,
+    "reckoning": _op_reckoning,
+    "discard_gates": _op_discard_gates,
+    "discard_defeated": _op_discard_defeated,
+    "discard_tickets": _op_discard_tickets,
+    "remove_encounter_cards": _op_remove_encounter_cards,
     "place_elder_token": _op_place_elder_token,
     "discard_elder_token": _op_discard_elder_token,
     "modify_sheet_tokens": _op_modify_sheet_tokens,
