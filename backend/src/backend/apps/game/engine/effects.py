@@ -1713,9 +1713,10 @@ def _op_gain_condition(game, step: effect_models.GainConditionStep, ctx: EffectC
 
 
 def _is_debt_card(card: Card) -> bool:
-    """Карта — состояние «Долг» (по коду meta.code или имени)."""
-    meta = (card.data or {}).get("meta") or {}
-    if str(meta.get("code") or "").strip().lower() == "debt":
+    """Карта — состояние «Долг» (по коду `meta.code` или имени)."""
+    from apps.game.engine.state import condition_code
+
+    if condition_code(card) == "debt":
         return True
     return (card.name or "").strip().lower() == "долг"
 

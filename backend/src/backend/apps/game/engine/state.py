@@ -332,6 +332,38 @@ def draw_condition(
     return Card.objects.filter(id=card_id).first() if card_id else None
 
 
+def condition_code(card: Card | None) -> str:
+    """Код типа состояния (`Card.data.meta.code`: "debt", "blessing", …)."""
+    if card is None:
+        return ""
+    meta = (card.data or {}).get("meta") or {}
+    return str(meta.get("code") or "").strip().lower()
+
+
+def has_condition_code(game: Game, player_id: int, code: str) -> bool:
+    """Есть ли у сыщика состояние с данным кодом типа (`meta.code`).
+
+    В отличие от `Inventory.has_condition(name)` (поиск по ИМЕНИ карты),
+    опирается на код типа состояния из данных карты (`"debt"`,
+    `"blessing"`, `"curse"`, …) — имя/локализация не важны. Используется
+    для правил вида «Если у сыщика уже есть «Долг», он не может взять
+    банковскую ссуду».
+    """
+    inv = get_investigator(game, player_id)
+    if inv is None:
+        return False
+    wanted = str(code or "").strip().lower()
+    if not wanted:
+        return False
+    card_ids = [c.card_id for c in inv.inventory.conditions if c.card_id]
+    if not card_ids:
+        return False
+    for card in Card.objects.filter(id__in=card_ids):
+        if condition_code(card) == wanted:
+            return True
+    return False
+
+
 def is_two_sided_card(card: Card) -> bool:
     """Двусторонняя ли карта (заклинания/состояния/уникальные активы — да)."""
     return len((card.data or {}).get("sides") or []) > 1

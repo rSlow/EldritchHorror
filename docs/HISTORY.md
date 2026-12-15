@@ -1905,3 +1905,41 @@ any/match, discard_self, once_per_round)/activate (4535 markup, сервис,
 
 **Следующий шаг:** разметка контента (остальные карты Мира грёз, карты
 Мифа 217, листы Древнего 17); см. `docs/HANDOFF.md`.
+
+### Сессия 16.12.2026 (продолжение-15) — Переброс за собранность; «Долг» по коду состояния
+
+**Вопросы пользователя после блока «строгий optional + Мир грёз».**
+
+1. **Переброс за жетоны собранности (Focus).** Не был учтён — исправлено.
+   Правило (arkham.town/eh/rules, «Собранность»): «Сыщик может потратить
+   один жетон собранности, чтобы перебросить один кубик в ходе проверки.
+   На переброс кубиков можно тратить любое число жетонов собранности. У
+   сыщика не может быть более двух жетонов собранности одновременно».
+   - `checks._focus_offer` + `CheckOffer.kind="focus"` (id `focus`, label
+     «Потратить собранность: перебросить 1 кубик», description «1 жетон
+     собранности»); `build_offers` добавляет опцию после `clue`, пока
+     жетоны есть (в `used` не пишется — тратить можно любое число).
+   - `_offer_affordable`: `focus_count() > 0`; `apply_offer`: `spend_focus(1)`
+     + переброс 1 худшего промаха (`reroll_worst`), `save_investigator`.
+   - `state_models.MAX_FOCUS = 2`, `Inventory.add_focus` обрезает до 2.
+   - Тесты `FocusRerollTests` (`test_clue_rerolls.py`, 4 шт.) +
+     `FocusTokensTests` (`test_state_models.py`).
+   - ВНИМАНИЕ: действие «Получение собранности» («любой сыщик в любой
+     локации получает 1 жетон собранности») как действие фазы действий
+     НЕ реализовано — записано в `docs/backlog.md` (раздел «Собранность
+     (Focus)»).
+2. **`inv.inventory.has_condition("Долг")` в `do_acquire`.** Искало по
+   ИМЕНИ карты (хардкод «Долг») — исправлено на код типа состояния:
+   - `state.condition_code(card)` (`Card.data.meta.code`) и
+     `state.has_condition_code(game, player_id, code)`;
+   - `actions.do_acquire`: запрет ссуды — `has_condition_code(game,
+     player_id, "debt")`; добавление состояния — с именем взятой карты
+     (`debt.name or "Долг"`) вместо хардкода;
+   - `effects._is_debt_card` переведён на `condition_code` (fallback — имя);
+   - тесты `test_actions.AcquireTests`: `test_acquire_loan_blocked_by_debt_code`
+     (карта «Bank Debt» с `meta.code=debt` блокирует ссуду),
+     `test_acquire_loan_adds_card_name_from_deck` (имя состояния с карты).
+
+Всего **939 тестов OK** (было 932), `manage.py check` чистый. Документы:
+`docs/effects.md` (опция `focus`), `docs/api.md`, `docs/backlog.md`,
+`docs/HANDOFF.md`.

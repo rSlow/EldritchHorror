@@ -33,6 +33,7 @@ from apps.game.engine.results import (
     InventoryTriggerResult,
 )
 from apps.game.engine.state import (
+    has_condition_code,
     load_game_state,
     resolve_location_id,
     save_game_state,
@@ -626,10 +627,11 @@ def do_acquire(
     inv = outcome.inv
     money = check.successes
 
-    # Банковская ссуда: +2 успеха, но состояние «Долг»
+    # Банковская ссуда: +2 успеха, но состояние «Долг» (проверка по коду
+    # типа состояния meta.code == "debt", а не по имени карты).
     loan_taken = False
     if take_loan:
-        if inv.inventory.has_condition("Долг"):
+        if has_condition_code(game, player_id, "debt"):
             raise ActionError("Уже есть «Долг» — ссуду взять нельзя")
         money += 2
         loan_taken = True
@@ -690,7 +692,9 @@ def do_acquire(
         if debt is not None:
             debt_card = debt
             inv.inventory.add_condition(
-                "Долг", card_id=debt.id, subtype=debt.subtype or ""
+                debt.name or "Долг",
+                card_id=debt.id,
+                subtype=debt.subtype or "",
             )
 
     for pid, inv_model in invs.items():

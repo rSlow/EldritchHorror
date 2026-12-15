@@ -147,3 +147,15 @@ class InventoryBucketTests(TestCase):
         self.assertEqual(_item_bucket("condition"), "conditions")
         with self.assertRaises(EffectError):
             _item_bucket("unknown")
+
+
+class FocusTokensTests(TestCase):
+    """Жетоны собранности: максимум 2 одновременно (правило «Собранность»)."""
+
+    def test_add_focus_capped_at_two(self):
+        inv = Inventory()
+        inv.add_focus(5)
+        self.assertEqual(inv.focus_count(), 2)
+        inv.spend_focus(1)
+        inv.add_focus(2)
+        self.assertEqual(inv.focus_count(), 2)

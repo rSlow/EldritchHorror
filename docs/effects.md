@@ -682,9 +682,12 @@ combat, monster_token_id, use_options, rng)`. Количество кубико�
 `pending kind="check_reroll"` с моделью `PendingCheck` (кубики, порог,
 варианты). Опции (`CheckOffer`): способности имущества `op=reroll_dice`
 (`effect_hooks.inventory_reroll_entries`: `on_check`, в бою также
-`on_combat`, фильтры `skill`/`scope`, `once_per_round`) и правило улик
+`on_combat`, фильтры `skill`/`scope`, `once_per_round`), правило улик
 (`clue` — 1 улика перебрасывает `dice_per_clue` кубиков по пассивке
-`clue_reroll`/Триш). Цена опции (`cost`, `discard_self`) показывается в
+`clue_reroll`/Триш) и правило собранности (`focus` — 1 жетон собранности
+перебрасывает 1 кубик; тратить можно любое число жетонов, максимум 2
+жетона у сыщика — `MAX_FOCUS`). Цена опции (`cost`, `discard_self`)
+показывается в
 `description` и списывается при согласии (`checks.apply_offer`).
 Ответ — `/reaction`: `apply=false` — отказ (результат остаётся как есть,
 намеренный провал возможен), `apply=true` + `choice={"option": id}` —

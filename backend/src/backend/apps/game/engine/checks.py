@@ -261,6 +261,25 @@ def _clue_offer(state: PendingCheck) -> CheckOffer:
     )
 
 
+def _focus_offer(state: PendingCheck) -> CheckOffer:
+    """Опция «потратить жетон собранности» (правило «Собранность»).
+
+    «Сыщик может потратить один жетон собранности, чтобы перебросить один
+    кубик в ходе проверки. На переброс кубиков можно тратить любое число
+    жетонов собранности» — опция остаётся в списке, пока жетоны есть
+    (в `used` не пишется).
+    """
+    return CheckOffer(
+        id="focus",
+        label="Потратить собранность: перебросить 1 кубик",
+        description="1 жетон собранности",
+        kind="focus",
+        amount=1,
+        mode="one",
+        cost=None,
+    )
+
+
 def _offer_from_step(offer_id: str, card_id: int, step) -> CheckOffer:
     """Строит `CheckOffer` из шага DSL `op=reroll_dice` карты."""
     from apps.game.models import Card
@@ -303,6 +322,8 @@ def _offer_affordable(
         return False
     if offer.kind == "clue":
         return inv.inventory.clue_count() > 0
+    if offer.kind == "focus":
+        return inv.inventory.focus_count() > 0
     cost = offer.cost
     if cost is None:
         return True
@@ -326,10 +347,11 @@ def build_offers(game: Game, state: PendingCheck) -> list[CheckOffer]:
     """Собирает доступные варианты переброса для текущего состояния.
 
     Источники: способности имущества (`op=reroll_dice` в картах
-    инвентаря сыщика, см. `effect_hooks.inventory_reroll_entries`) и
-    правило улик (1 улика — переброс `dice_per_clue` кубиков). Опции,
-    которым нечего перебрасывать (нет промахов / нет пары одинаковых)
-    или цена которых не по карману, не предлагаются.
+    инвентаря сыщика, см. `effect_hooks.inventory_reroll_entries`),
+    правило улик (1 улика — переброс `dice_per_clue` кубиков) и правило
+    собранности (1 жетон — переброс 1 кубика, любое число жетонов).
+    Опции, которым нечего перебрасывать (нет промахов / нет пары
+    одинаковых) или цена которых не по карману, не предлагаются.
     """
     from apps.game.engine import effect_hooks
 
@@ -346,6 +368,10 @@ def build_offers(game: Game, state: PendingCheck) -> list[CheckOffer]:
     clue = _clue_offer(state)
     if offer_applicable(state, clue) and _offer_affordable(game, state, clue):
         offers.append(clue)
+    focus = _focus_offer(state)
+    if offer_applicable(state, focus) and _offer_affordable(
+            game, state, focus):
+        offers.append(focus)
     return offers
 
 
@@ -434,9 +460,10 @@ def apply_offer(
 ) -> None:
     """Применяет выбранную игроком опцию переброса (цена + переброс).
 
-    Списывает цену (`cost`/улика/`discard_self`), отмечает «раз в
-    раунд» и перебрасывает кубики согласно `mode`/`amount`. Мутирует
-    `state` (dice/лог/used); `inv` сохраняется в state.
+    Списывает цену (`cost`/улика/жетон собранности/`discard_self`),
+    отмечает «раз в раунд» и перебрасывает кубики согласно
+    `mode`/`amount`. Мутирует `state` (dice/лог/used); `inv` сохраняется
+    в state.
 
     Raises:
         EffectError: не хватает цены.
@@ -455,6 +482,12 @@ def apply_offer(
         log = dice_mod.reroll_worst(
             state.dice, max(1, int(state.dice_per_clue or 1)),
             state.success_min, rng)
+    elif offer.kind == "focus":
+        if inv.inventory.focus_count() < 1:
+            raise effects.EffectError("Нет собранности для переброса")
+        inv.inventory.spend_focus(1)
+        save_investigator(game, state.player_id, inv)
+        log = dice_mod.reroll_worst(state.dice, 1, state.success_min, rng)
     else:
         cost = offer.cost
         if cost is not None:

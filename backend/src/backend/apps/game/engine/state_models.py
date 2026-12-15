@@ -349,6 +349,12 @@ class CardTokens(BaseModel):
     sanity: int = 0
 
 
+# Максимум жетонов собранности у сыщика одновременно (правило
+# «Собранность»: «У сыщика не может быть более двух жетонов собранности
+# одновременно»).
+MAX_FOCUS = 2
+
+
 class Inventory(BaseModel):
     """Инвентарь сыщика: корзины карт + жетоны.
 
@@ -442,8 +448,9 @@ class Inventory(BaseModel):
         del self.clues[:count]
 
     def add_focus(self, count: int) -> None:
-        """Добавляет жетоны собранности."""
-        for _ in range(max(0, count)):
+        """Добавляет жетоны собранности (не больше `MAX_FOCUS` = 2)."""
+        free = max(0, MAX_FOCUS - len(self.focus))
+        for _ in range(min(max(0, count), free)):
             self.focus.append(FocusItem())
 
     def spend_focus(self, count: int) -> None:
@@ -805,12 +812,14 @@ class EffectLossResume(BaseModel):
 class CheckOffer(BaseModel):
     """Вариант переброса кубиков в приостановленной проверке.
 
-    Собирается из карт инвентаря (`op=reroll_dice`) и правила улик.
-    `kind`: `"card"` — способность карты (одноразовая в рамках проверки),
-    `"clue"` — потратить улику. `mode`: `"one"` (N худших промахов),
-    `"any"` (все промахи), `"match"` (пара промахов с одинаковым
-    значением). `cost`/`discard_self` — цена, показывается игроку и
-    списывается при согласии.
+    Собирается из карт инвентаря (`op=reroll_dice`), правила улик и
+    правила собранности. `kind`: `"card"` — способность карты
+    (одноразовая в рамках проверки), `"clue"` — потратить улику,
+    `"focus"` — потратить жетон собранности (1 жетон — переброс 1 кубика,
+    можно тратить любое число жетонов). `mode`: `"one"` (N худших
+    промахов), `"any"` (все промахи), `"match"` (пара промахов с
+    одинаковым значением). `cost`/`discard_self` — цена, показывается
+    игроку и списывается при согласии.
     """
 
     model_config = ConfigDict(extra="allow", use_enum_values=True)
@@ -818,7 +827,7 @@ class CheckOffer(BaseModel):
     id: str
     label: str = ""
     description: str = ""
-    kind: Literal["card", "clue"] = "card"
+    kind: Literal["card", "clue", "focus"] = "card"
     card_id: int | None = None
     amount: int = 1
     mode: Literal["one", "any", "match"] = "one"

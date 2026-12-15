@@ -165,6 +165,36 @@ class AcquireTests(ActionsTestBase):
         with self.assertRaises(actions.ActionError):
             finish_action(self.game, actions.do_acquire, self.game, self.players[0].id, take_loan=True, rng=random.Random(1))
 
+    def test_acquire_loan_blocked_by_debt_code(self):
+        """Запрет ссуды — по КОДУ состояния (debt), а не по имени карты."""
+        debt = Card.objects.create(
+            external_id=95101, name="Bank Debt", card_type="Состояние",
+            data={"meta": {"code": "debt"}}, effect={})
+        self.inv(0)["inventory"]["conditions"].append(
+            {"card_id": debt.id, "name": "Bank Debt", "subtype": ""})
+        self.game.save(update_fields=["state"])
+        rng = random.Random()
+        rng.randint = lambda a, b: 1
+        with self.assertRaises(actions.ActionError):
+            finish_action(
+                self.game, actions.do_acquire, self.game,
+                self.players[0].id, take_loan=True, rng=rng)
+
+    def test_acquire_loan_adds_card_name_from_deck(self):
+        """Состояние добавляется с именем взятой карты (не хардкод «Долг»)."""
+        debt = Card.objects.create(
+            external_id=95102, name="Bank Debt", card_type="Состояние",
+            data={"meta": {"code": "debt"}}, effect={})
+        self.game.state["condition_deck"] = {
+            "cards": [debt.id], "discard": []}
+        self.game.save(update_fields=["state"])
+        res = finish_action(
+            self.game, actions.do_acquire, self.game,
+            self.players[0].id, take_loan=True, rng=random.Random(1))
+        self.assertTrue(res.loan_taken)
+        names = [c["name"] for c in self.inv(0)["inventory"]["conditions"]]
+        self.assertEqual(names, ["Bank Debt"])
+
     def test_acquire_buys_from_reserve_and_refills(self):
         axe = self._asset(95001, "Топор", cost=2)
         next_card = self._asset(95002, "Верёвка", cost=1)

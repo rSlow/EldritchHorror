@@ -487,6 +487,74 @@ class ServiceClueRerollTests(CombatTestBase):
         self.assertEqual(len(self.inv(0)["inventory"]["clues"]), 1)
 
 
+class FocusRerollTests(ActionsTestBase):
+    """Правило «Собранность»: 1 жетон — переброс 1 кубика в проверке.
+
+    «Сыщик может потратить один жетон собранности, чтобы перебросить один
+    кубик в ходе проверки. На переброс кубиков можно тратить любое число
+    жетонов собранности. У сыщика не может быть более двух жетонов
+    собранности одновременно».
+    """
+
+    def _set_focus(self, count, clues=None):
+        self.inv(0)["inventory"]["focus"] = [{} for _ in range(count)]
+        if clues is not None:
+            self.inv(0)["inventory"]["clues"] = clues
+        self.game.save(update_fields=["state"])
+
+    def test_focus_offer_after_miss(self):
+        self._set_focus(1, clues=[])
+        out = checks.perform_check(
+            self.game, self.players[0].id, "Воля", rng=SeqRng([1, 1]))
+        pending = out.pending
+        self.assertIsNotNone(pending)
+        self.assertEqual(pending.options, ["focus"])
+        choice = pending.choices[0]
+        self.assertEqual(choice.kind, "focus")
+        self.assertIn("собранности", choice.description)
+        # Жетон ещё не потрачен — ждём решения игрока
+        self.assertEqual(len(self.inv(0)["inventory"]["focus"]), 1)
+
+    def test_spend_focus_rerolls_one_die(self):
+        self._set_focus(1, clues=[])
+        out = checks.perform_check(
+            self.game, self.players[0].id, "Воля", rng=SeqRng([1, 1]))
+        pending = out.pending
+        res = reactions.resolve(
+            self.game, self.players[0].id, pending.id, apply=True,
+            choice={"option": "focus"}, rng=SeqRng([6]))
+        self.assertEqual(res.check.successes, 1)
+        self.assertEqual(res.check.rolls, [6, 1])
+        self.assertEqual(res.check.clues_spent, 0)
+        self.assertEqual(self.inv(0)["inventory"]["focus"], [])
+
+    def test_any_number_of_focus_may_be_spent(self):
+        self._set_focus(2, clues=[])
+        out = checks.perform_check(
+            self.game, self.players[0].id, "Воля", rng=SeqRng([1, 1]))
+        pending = out.pending
+        res = reactions.resolve(
+            self.game, self.players[0].id, pending.id, apply=True,
+            choice={"option": "focus"}, rng=SeqRng([6]))
+        # [6, 1]: промах остался, жетон ещё есть — новый вопрос
+        self.assertIsNone(res.check)
+        pending2 = reactions.get_pending(self.game)
+        self.assertEqual(pending2.kind, "check_reroll")
+        self.assertEqual(pending2.options, ["focus"])
+        res2 = reactions.resolve(
+            self.game, self.players[0].id, pending2.id, apply=True,
+            choice={"option": "focus"}, rng=SeqRng([6]))
+        self.assertEqual(res2.check.successes, 2)
+        self.assertEqual(res2.check.rolls, [6, 6])
+        self.assertEqual(self.inv(0)["inventory"]["focus"], [])
+
+    def test_focus_and_clue_offers_together(self):
+        self._set_focus(1)  # улики по умолчанию (2) остаются
+        out = checks.perform_check(
+            self.game, self.players[0].id, "Воля", rng=SeqRng([1, 1]))
+        self.assertEqual(out.pending.options, ["clue", "focus"])
+
+
 class CheckSummaryInheritanceTests(SimpleTestCase):
     """`CheckSummary` — единая модель итога проверки (и база боевых)."""
 
