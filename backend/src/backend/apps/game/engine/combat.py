@@ -643,15 +643,23 @@ def _finalize_ambush(game: Game, token_id: int) -> None:
 def _apply_defeat_effects(
     game: Game, monster: Monster, player_id: int, rng=None
 ) -> CardEffectRun | None:
-    """Применяет `on_defeat` монстра («Победив этого монстра…»).
+    """Применяет `on_defeat` монстра и триггеры активных карт Мифа.
 
-    Возвращает `CardEffectRun`, если эффект размечен (применён или с
-    ошибкой), иначе None.
+    Возвращает `CardEffectRun`, если эффект монстра размечен (применён
+    или с ошибкой), иначе None. Триггер `on_defeat` активных карт
+    применяется всегда (например, слух «Когда сыщик побеждает монстра…»).
     """
-    from apps.game.engine import effect_hooks
+    from apps.game.engine import effect_hooks, effects
+    from apps.game.engine.triggers import EffectTrigger
 
     res = effect_hooks.apply_monster_defeat(
         game, monster, player_id=player_id, rng=rng)
+    effect_hooks.apply_ongoing_trigger(
+        game, EffectTrigger.ON_DEFEAT,
+        ctx=effects.EffectContext(
+            player_id=player_id, location=monster.location_id,
+            monster_token_id=monster.token_id),
+    )
     if res.applied or res.error:
         return res
     return None

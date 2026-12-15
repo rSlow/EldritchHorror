@@ -101,6 +101,9 @@ OPS = (
     "place_elder_token",
     "discard_elder_token",
     "modify_sheet_tokens",
+    "discard_ongoing",
+    "place_card_token",
+    "discard_card_token",
     "place_clue",
     "discard_clue",
     "take_clue",
@@ -183,6 +186,8 @@ class EffectContext(BaseModel):
     doom_delta: int = 0
     doom_elder_tokens: int = 0
     awakened: bool = False
+    # Активная карта Мифа (слух/процесс) — источник триггера/эффекта
+    ongoing_card_id: int | None = None
     # Ключ разметки "$self.x" (не путать с первым аргументом методов).
     self: dict[str, Any] | None = None
 
@@ -2759,6 +2764,17 @@ def _elder_token_kwargs(step, ctx: EffectContext, state) -> dict[str, Any]:
                 player_id = int(raw_pid)
             except (TypeError, ValueError):
                 player_id = None
+    card_id = None
+    if place == "ongoing":
+        raw_card = (
+            _resolve(step.card_id, ctx) if step.card_id is not None else None
+        )
+        if raw_card is None:
+            raw_card = (
+                ctx.ongoing_card_id
+                if ctx.ongoing_card_id is not None else ctx.source_card_id
+            )
+        card_id = _to_int(raw_card)
     return {
         "place": place,
         "division": _to_int(division),
@@ -2766,6 +2782,7 @@ def _elder_token_kwargs(step, ctx: EffectContext, state) -> dict[str, Any]:
         "doom_value": _to_int(doom_value),
         "location": location,
         "player_id": player_id,
+        "card_id": card_id,
     }
 
 
@@ -2823,6 +2840,76 @@ def _op_modify_sheet_tokens(
     _save_state(game, state)
     return log_models.ModifySheetTokensLog(
         kind=step.kind, amount=amount or 0, total=total)
+
+
+def _ongoing_card_id(step, ctx: EffectContext) -> int | None:
+    """id активной карты для шага: явный `card_id` или карта-источник."""
+    raw = (
+        _resolve(step.card_id, ctx) if step.card_id is not None else None
+    )
+    if raw is None:
+        raw = (
+            ctx.ongoing_card_id
+            if ctx.ongoing_card_id is not None else ctx.source_card_id
+        )
+    return _to_int(raw)
+
+
+def _op_discard_ongoing(
+    game, step: effect_models.DiscardOngoingStep, ctx: EffectContext
+):
+    """Прекратить слух / сбросить процесс (op=discard_ongoing)."""
+    from apps.game.engine import ongoing as ongoing_mod
+
+    card_id = None
+    if step.card_id is not None:
+        card_id = _to_int(_resolve(step.card_id, ctx))
+    elif not step.name:
+        card_id = _to_int(
+            ctx.ongoing_card_id
+            if ctx.ongoing_card_id is not None else ctx.source_card_id)
+    removed = ongoing_mod.discard_ongoing(
+        game, card_id=card_id, name=step.name, kind=step.kind)
+    return log_models.DiscardOngoingLog(
+        card_id=(removed.card_id if removed is not None else card_id),
+        name=(removed.name if removed is not None else step.name),
+        kind=step.kind,
+        removed=removed is not None,
+    )
+
+
+def _op_place_card_token(
+    game, step: effect_models.PlaceCardTokenStep, ctx: EffectContext
+):
+    """Положить жетоны на активную карту Мифа (op=place_card_token)."""
+    from apps.game.engine import ongoing as ongoing_mod
+
+    state = _state(game)
+    card_id = _ongoing_card_id(step, ctx)
+    count = _to_int(_resolve(step.count, ctx))
+    placed = ongoing_mod.add_card_tokens(
+        state, kind=step.kind, count=count if count is not None else 1,
+        card_id=card_id)
+    _save_state(game, state)
+    return log_models.PlaceCardTokenLog(
+        card_id=card_id, kind=step.kind, placed=placed)
+
+
+def _op_discard_card_token(
+    game, step: effect_models.DiscardCardTokenStep, ctx: EffectContext
+):
+    """Снять жетоны с активной карты Мифа (op=discard_card_token)."""
+    from apps.game.engine import ongoing as ongoing_mod
+
+    state = _state(game)
+    card_id = _ongoing_card_id(step, ctx)
+    count = _to_int(_resolve(step.count, ctx))
+    removed = ongoing_mod.remove_card_tokens(
+        state, kind=step.kind, count=count if count is not None else 1,
+        card_id=card_id, all=bool(step.all))
+    _save_state(game, state)
+    return log_models.DiscardCardTokenLog(
+        card_id=card_id, kind=step.kind, removed=removed)
 
 
 def _op_advance_mystery(
@@ -3308,6 +3395,9 @@ _HANDLERS = {
     "place_elder_token": _op_place_elder_token,
     "discard_elder_token": _op_discard_elder_token,
     "modify_sheet_tokens": _op_modify_sheet_tokens,
+    "discard_ongoing": _op_discard_ongoing,
+    "place_card_token": _op_place_card_token,
+    "discard_card_token": _op_discard_card_token,
     "place_clue": _op_place_clue,
     "discard_clue": _op_discard_clue,
     "take_clue": _op_take_clue,
@@ -3425,11 +3515,33 @@ def evaluate_condition(
         count = ancients_mod.count_elder_tokens(
             state, place=place, division=_to_int(division),
             symbol=condition.symbol, doom_value=_to_int(doom_value),
-            location=location, player_id=player_id)
+            location=location, player_id=player_id,
+            card_id=(
+                _to_int(_resolve(condition.card_id, ctx))
+                if place == "ongoing" and condition.card_id is not None
+                else None
+            ))
         return count >= condition.amount
     if ctype == "sheet_tokens_at_least":
         # Не требует сыщика: жетоны на листе Древнего (рассудок и т.п.).
         return _state(game).elder_tokens.sheet_sanity >= condition.amount
+    if ctype == "ongoing_at_least":
+        # Не требует сыщика: сколько активных карт Мифа в игре.
+        from apps.game.engine import ongoing as ongoing_mod
+
+        return ongoing_mod.count_ongoing(
+            _state(game), kind=condition.kind) >= condition.amount
+    if ctype == "card_tokens_at_least":
+        # Не требует сыщика: жетоны на активной карте Мифа (или сумма по всем).
+        from apps.game.engine import ongoing as ongoing_mod
+
+        card_id = (
+            _to_int(_resolve(condition.card_id, ctx))
+            if condition.card_id is not None else None
+        )
+        return ongoing_mod.count_card_tokens(
+            _state(game), kind=condition.kind,
+            card_id=card_id) >= condition.amount
 
     pid = _target_player_id(condition, ctx)
     inv = _inv(game, pid)

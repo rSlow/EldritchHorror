@@ -532,6 +532,7 @@ class PlaceElderTokenLog(LogEntryBase):
     doom_value: int | None = None
     location: str = ""
     player_id: int | None = None
+    card_id: int | None = None
 
 
 class DiscardElderTokenLog(LogEntryBase):
@@ -545,6 +546,35 @@ class DiscardElderTokenLog(LogEntryBase):
     doom_value: int | None = None
     location: str = ""
     player_id: int | None = None
+    card_id: int | None = None
+
+
+class DiscardOngoingLog(LogEntryBase):
+    """op=discard_ongoing: активная карта Мифа прекращена/сброшена."""
+
+    op: Literal["discard_ongoing"] = "discard_ongoing"
+    card_id: int | None = None
+    name: str = ""
+    kind: str = ""
+    removed: bool = False
+
+
+class PlaceCardTokenLog(LogEntryBase):
+    """op=place_card_token: жетоны положены на активную карту Мифа."""
+
+    op: Literal["place_card_token"] = "place_card_token"
+    card_id: int | None = None
+    kind: str = ""
+    placed: int = 0
+
+
+class DiscardCardTokenLog(LogEntryBase):
+    """op=discard_card_token: жетоны сняты с активной карты Мифа."""
+
+    op: Literal["discard_card_token"] = "discard_card_token"
+    card_id: int | None = None
+    kind: str = ""
+    removed: int = 0
 
 
 class ModifySheetTokensLog(LogEntryBase):
@@ -768,6 +798,9 @@ LOG_MODELS = (
     PlaceElderTokenLog,
     DiscardElderTokenLog,
     ModifySheetTokensLog,
+    DiscardOngoingLog,
+    PlaceCardTokenLog,
+    DiscardCardTokenLog,
     PlaceClueLog,
     DiscardClueLog,
     TakeClueLog,

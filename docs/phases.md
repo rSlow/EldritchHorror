@@ -401,6 +401,44 @@
   «Слухи и Процессы» (расширить места жетонов на `OngoingCard`).
 - Тесты: `test_ancients.py` (34).
 
+## Слухи и Процессы (активные карты Мифа)
+
+Система активных карт Мифа (`engine/ongoing.py`; 69 карт в
+`mythos.json`: 47 «Процесс — слух» (слухи) + 22 «Процесс»):
+
+- **Хранение**: `GameState.rumors` / `GameState.processes` —
+  `list[OngoingCard]`; **несколько активных карт одновременно**
+  разрешено (несколько слухов/процессов). `OngoingCard`: `card_id`,
+  `name`, `kind`, `location_id` (локация слуха), `tokens` (`CardTokens`:
+  `clue`/`elder`/`health`/`sanity`).
+- **Постановка** (`ongoing.register_ongoing`, из `mythos.resolve_mythos`):
+  слух → `rumors` (с локацией из текста: `parse_rumor_location` —
+  «локация N» → `space-N`, названия по карте мира: Аркхэм/Тунгуска/
+  Сердце Африки…; динамические «локация с вратами»/«экспедиционная» —
+  пусто), процесс → `processes`; затем триггер `on_enter` («Когда эта
+  карта входит в игру, …»). Локация слуха включает «Особый контакт»
+  (source="rumor") в `encounters.available_encounters`.
+- **Прекращение/сброс**: `ongoing.discard_ongoing` (операция
+  `discard_ongoing`: по `$ctx.ongoing_card_id` / явному `card_id` / имени
+  `name`, `kind` rumor/process/any).
+- **Триггеры активных карт**: `effect_hooks.apply_ongoing_trigger(game,
+  trigger, ctx, card_id=None)` — обходит ВСЕ активные карты, каждой даёт
+  свой контекст `$ctx.ongoing_card_id`/`source_card_id`. Подключено:
+  `on_enter` (постановка), `on_rest` (`actions.do_rest`), `on_acquire`
+  (`actions.do_acquire`), `on_gate_open` (`mythos.open_gate`),
+  `on_defeat` (`combat._apply_defeat_effects`), `on_reckoning`
+  (`effect_hooks.apply_reckoning`).
+- **Жетоны на карте**: `add_card_tokens`/`remove_card_tokens`/
+  `count_card_tokens` (+ DSL `place_card_token`/`discard_card_token`);
+  жетоны Древних на слухах — `place="ongoing"` в
+  `ancients.*_elder_tokens` и `elder_tokens_at_least(place="ongoing")`
+  (без `card_id` — сумма по всем активным картам).
+- **DSL**: операции `discard_ongoing`, `place_card_token`,
+  `discard_card_token` (+ логи); условия `ongoing_at_least` («столько-то
+  слухов/процессов в игре»), `card_tokens_at_least` (жетоны на карте или
+  сумма по всем).
+- Тесты: `test_ongoing.py` (23).
+
 ## Проверки и кубики
 
 - Кубиков = значение навыка (+ модификаторы от имущества/эффектов),

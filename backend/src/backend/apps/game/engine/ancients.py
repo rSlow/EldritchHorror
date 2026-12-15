@@ -300,6 +300,7 @@ def add_elder_tokens(
     doom_value: int | None = None,
     location: str = "",
     player_id: int | None = None,
+    card_id: int | None = None,
 ) -> int:
     """Кладёт жетоны Древних в указанное место (меняет state в памяти).
 
@@ -309,7 +310,10 @@ def add_elder_tokens(
       с этим символом, напр. «на каждое синее деление»);
     - "doom" — деление шкалы безысходности `doom_value`;
     - "location" — локация поля `location`;
-    - "investigator" — «ваши жетоны Древних» у сыщика `player_id`.
+    - "investigator" — «ваши жетоны Древних» у сыщика `player_id`;
+    - "ongoing" — активная карта Мифа (слух/процесс) `card_id`
+      (`OngoingCard.tokens.elder`; «положите 1 жетон Древних на эту
+      карту»).
 
     Возвращает, сколько жетонов положено.
     """
@@ -342,6 +346,16 @@ def add_elder_tokens(
         pid = int(player_id)
         tokens.investigators[pid] = tokens.investigators.get(pid, 0) + n
         return n
+    if place == "ongoing":
+        from apps.game.engine import ongoing as ongoing_mod
+
+        if card_id is None:
+            return 0
+        entry = ongoing_mod.find_ongoing(state, int(card_id))
+        if entry is None:
+            return 0
+        entry.tokens.elder = int(entry.tokens.elder) + n
+        return n
     raise ValueError(f"Неизвестное место жетона Древних: {place}")
 
 
@@ -356,6 +370,7 @@ def remove_elder_tokens(
     doom_value: int | None = None,
     location: str = "",
     player_id: int | None = None,
+    card_id: int | None = None,
 ) -> int:
     """Снимает жетоны Древних (меняет state в памяти).
 
@@ -394,6 +409,20 @@ def remove_elder_tokens(
         if player_id is None:
             return 0
         return _take(tokens.investigators, player_id, is_int=True)
+    if place == "ongoing":
+        from apps.game.engine import ongoing as ongoing_mod
+
+        if card_id is None:
+            return 0
+        entry = ongoing_mod.find_ongoing(state, int(card_id))
+        if entry is None:
+            return 0
+        have = int(entry.tokens.elder)
+        take = have if all else min(have, n)
+        if take <= 0:
+            return 0
+        entry.tokens.elder = have - take
+        return take
     raise ValueError(f"Неизвестное место жетона Древних: {place}")
 
 
@@ -406,6 +435,7 @@ def count_elder_tokens(
     doom_value: int | None = None,
     location: str = "",
     player_id: int | None = None,
+    card_id: int | None = None,
 ) -> int:
     """Сколько жетонов Древних в указанном месте/местах.
 
@@ -436,6 +466,16 @@ def count_elder_tokens(
         if player_id is None:
             return sum(tokens.investigators.values())
         return tokens.investigators.get(int(player_id), 0)
+    if place == "ongoing":
+        from apps.game.engine import ongoing as ongoing_mod
+
+        if card_id is not None:
+            entry = ongoing_mod.find_ongoing(state, int(card_id))
+            return int(entry.tokens.elder) if entry is not None else 0
+        return sum(
+            int(e.tokens.elder)
+            for e in ongoing_mod.ongoing_entries(state)
+        )
     raise ValueError(f"Неизвестное место жетона Древних: {place}")
 
 

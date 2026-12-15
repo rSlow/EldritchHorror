@@ -460,6 +460,12 @@ def do_rest(
     if rest_effects.applied or rest_effects.errors:
         result.effects = rest_effects
 
+    # Триггеры активных карт Мифа при отдыхе («Когда сыщик отдыхает …»)
+    effect_hooks.apply_ongoing_trigger(
+        game, EffectTrigger.ON_REST,
+        ctx=EffectContext(player_id=player_id, location=inv.location_id),
+    )
+
     return result
 
 
@@ -684,6 +690,13 @@ def do_acquire(
         # discard_self: убираем карту-услугу из инвентаря получателя
         if _effect_discards_self(res):
             _remove_from_inventory(game, recipient_id, card.id)
+
+    # Триггеры активных карт Мифа после приобретения активов
+    # («После того как сыщик совершил действие «Приобретение активов» …»)
+    effect_hooks.apply_ongoing_trigger(
+        game, EffectTrigger.ON_ACQUIRE,
+        ctx=EffectContext(player_id=player_id, location=location),
+    )
 
     return AcquireResult(
         check=CheckSummary.from_check(check),

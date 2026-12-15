@@ -391,6 +391,14 @@ def open_gate(
 
     effect_hooks.apply_monster_spawn(game, monster, rng=rng)
 
+    # Триггер активных карт Мифа: «Когда открываются врата …»
+    effect_hooks.apply_ongoing_trigger(
+        game, EffectTrigger.ON_GATE_OPEN,
+        ctx=EffectContext(
+            rng=rng, location=location, symbol=symbol,
+            doom=int(_state(game).doom)),
+    )
+
     return GateResult(
         location_id=location,
         symbol=symbol,
@@ -740,7 +748,7 @@ def resolve_mythos(
 
     # Слух/Процесс остаются в игре, Событие — в сброс
     if kind in ("Процесс", "Процесс — слух"):
-        _register_ongoing(game, card, kind)
+        _register_ongoing(game, card, kind, rng=rng)
 
     return ResolveMythosResult(
         card=MythosCardInfo(
@@ -771,19 +779,19 @@ def _open_random_gate(
     return open_gate(game, None, rng=rng)
 
 
-def _register_ongoing(game: Game, card: Card, kind: str) -> None:
+def _register_ongoing(
+    game: Game, card: Card, kind: str, *, rng=None
+) -> None:
     """Регистрирует Слух/Процесс как активную карту Мифа.
 
-    Слух кладётся в state["rumors"] (с локацией, если указана в тексте —
-    здесь без разбора, локация пустая). Процесс — в state["processes"].
+    Делегирует в `ongoing.register_ongoing`: слух кладётся в
+    `state["rumors"]` (с локацией, распарсенной из текста), процесс — в
+    `state["processes"]`, затем применяется триггер `on_enter`
+    («Когда эта карта входит в игру, …»).
     """
-    state = _state(game)
-    entry = OngoingCard(card_id=card.id, name=card.name, kind=kind)
-    if kind == "Процесс — слух":
-        state.rumors.append(entry)
-    else:
-        state.processes.append(entry)
-    _save_state(game, state)
+    from apps.game.engine import ongoing
+
+    ongoing.register_ongoing(game, card, kind, rng=rng)
 
 
 def _card_text(card: Card) -> str:

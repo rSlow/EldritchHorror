@@ -155,6 +155,8 @@
 | `on_omen`        | Лист Древнего: жетон знамений передвинулся (`$ctx.omen_index`, `$ctx.omen_symbol`, `$ctx.omen_elder_tokens`, `$ctx.doom`) |
 | `on_doom`        | Лист Древнего: безысходность изменилась (`$ctx.doom`, `$ctx.doom_delta`, `$ctx.doom_elder_tokens`, `$ctx.awakened`) |
 | `on_awakening`   | Лист Древнего: пробуждение (doom дошёл до 0); `$ctx.awakened` |
+| `on_enter`       | Активная карта Мифа (слух/процесс) вошла в игру («Когда эта карта входит в игру, …») |
+| `on_gate_open`   | Открылись врата (`mythos.open_gate`); `$ctx.location`, `$ctx.symbol`, `$ctx.doom` |
 | `passive`        | Пассивка листа сыщика (читается действиями: `do_acquire`, `do_trade` и т.п.) |
 | `manual`         | Только по явному запросу (действие «Особое»)        |
 | `on_event`       | Реакция на событие (см. «Реактивные триггеры»)      |
@@ -558,6 +560,7 @@ class EffectContext(BaseModel):
     doom_delta: int = 0                   # на сколько изменилась (on_doom)
     doom_elder_tokens: int = 0            # жетонов Древних на новом делении шкалы
     awakened: bool = False                # Древний пробудился
+    ongoing_card_id: int | None = None    # активная карта Мифа (слух/процесс)
     self: dict | None = None              # карта-источник ($self.x)
 ```
 
@@ -668,9 +671,12 @@ clue_rerolls, combat, use_options, rng)`. Он: суммирует бонусы 
 | `modify_doom`     | `amount`                                    | Сдвинуть безысходность              |
 | `advance_mystery` | `amount?`, `solve?`                         | Приоткрыть текущую тайну: прогресс +`amount`; разгадка при достижении `target` (из `mystery_target` карты) или `solve: true`; переход к следующей тайне; при `solved ≥ required` — победа (`state.outcome = "victory"`) |
 | `end_game`        | `result` (`victory`/`defeat`), `reason?`    | Завершить партию по правилу карты (`state.outcome`; сервис переводит игру в `finished` и пишет лог) |
-| `place_elder_token` | `place` (`omen`/`doom`/`location`/`investigator`), `count?`, `division?`/`symbol?` (круг знамений), `doom_value?`, `location?` (по умолчанию ctx.location), `player_id?` (по умолчанию ctx.player_id) | Положить жетон(ы) Древних: на деление круга знамений (`division` — индекс или `symbol` — на КАЖДОЕ деление с символом), на деление шкалы безысходности, в локацию, сыщику («ваши жетоны Древних») |
+| `place_elder_token` | `place` (`omen`/`doom`/`location`/`investigator`/`ongoing`), `count?`, `division?`/`symbol?` (круг знамений), `doom_value?`, `location?` (по умолчанию ctx.location), `player_id?` (по умолчанию ctx.player_id), `card_id?` (для `ongoing` — по умолчанию карта-источник) | Положить жетон(ы) Древних: на деление круга знамений (`division` — индекс или `symbol` — на КАЖДОЕ деление с символом), на деление шкалы безысходности, в локацию, сыщику («ваши жетоны Древних»), на активную карту Мифа (слух/процесс) |
 | `discard_elder_token` | те же параметры + `count?`, `all?`         | Снять жетон(ы) Древних (по `count` с каждого подходящего места; `all: true` — все) |
 | `modify_sheet_tokens` | `kind` (`sanity`), `amount?`                | Изменить жетоны на листе Древнего (рассудок; отрицательное — снять, не ниже 0) |
+| `discard_ongoing` | `card_id?` (по умолчанию `$ctx.ongoing_card_id`), `name?`, `kind?` (`rumor`/`process`/`any`) | Прекратить слух / сбросить процесс (убрать активную карту Мифа из игры) |
+| `place_card_token` | `kind` (`clue`/`elder`/`health`/`sanity`), `count?`, `card_id?` (по умолчанию `$ctx.ongoing_card_id`) | Положить жетоны на активную карту Мифа (улика/Древние/здоровье/рассудок) |
+| `discard_card_token` | те же параметры + `all?`               | Снять жетоны с активной карты Мифа |
 | `place_clue`      | `location?`, `count?`, `from_bank?`         | Выложить улику из банка жетонов: без `location` — в локацию с лица жетона; с `location` — в указанную (лицо игнорируется, но помнится в `token_location_id`); `from_bank: false` — не тянуть жетон (шаги после выбора ведущего); пустой банк/сброс → `pending kind="location"` ведущему |
 | `discard_clue`    | `location?`                                 | Сбросить улику с поля               |
 | `take_clue`       | `target`, `location?`                       | Взять улику с поля в локации (в инвентарь сыщика); нет улики — `taken=False` |
@@ -690,6 +696,22 @@ clue_rerolls, combat, use_options, rng)`. Он: суммирует бонусы 
 динамическое `amount` (`"$ctx.omen_elder_tokens"`). Пример (Азатот):
 `{"trigger": "on_omen", "steps": [{"op": "modify_doom", "amount":
 "$ctx.omen_elder_tokens"}]}`.
+
+**Активные карты Мифа (слухи/процессы).** Слух (`Процесс — слух`) и
+процесс лежат в `Game.state["rumors"]`/`["processes"]` (`list[OngoingCard]`
+— можно несколько одновременно); `OngoingCard.location_id` — локация
+слуха (парсится при постановке: «локация N» → `space-N`, названия — по
+карте мира), `OngoingCard.tokens` — жетоны на карте (`CardTokens`:
+`clue`/`elder`/`health`/`sanity`). При постановке применяется `on_enter`
+(«Когда эта карта входит в игру, …»); активные карты также получают
+триггеры `on_rest`/`on_acquire`/`on_gate_open`/`on_defeat`/`on_reckoning`
+через `effect_hooks.apply_ongoing_trigger` (контекст
+`$ctx.ongoing_card_id`/`source_card_id` — своя карта для каждой).
+Операции `discard_ongoing` («прекратите этот слух» / «сбросьте эту
+карту»), `place_card_token`/`discard_card_token`; жетоны Древних на
+слухах — `place="ongoing"` (`place_elder_token` или `place_card_token
+kind="elder"`); условия `ongoing_at_least`, `card_tokens_at_least`
+(без `card_id` — сумма по всем активным картам).
 
 **Тайны (`advance_mystery`, `end_game`).** Активная тайна лежит в
 `Game.state["mysteries"]` (`mysteries.MysteriesState`): `required` —
@@ -918,6 +940,9 @@ pre-flight опции (`engine/options.py`, `pending kind="confirm"`,
 {"type": "elder_tokens_at_least", "place": "location", "amount": 1}
 {"type": "elder_tokens_at_least", "place": "investigator", "amount": 2}  // target/player_id
 {"type": "sheet_tokens_at_least", "kind": "sanity", "amount": 1}         // жетоны на листе
+{"type": "elder_tokens_at_least", "place": "ongoing", "amount": 1}       // сумма по слухам/процессам
+{"type": "ongoing_at_least", "kind": "rumor", "amount": 1}              // слухов/процессов/всех
+{"type": "card_tokens_at_least", "kind": "clue", "amount": 2, "card_id": "$ctx.ongoing_card_id"}
 {"type": "ctx_set", "field": "victim"}  // в контексте есть непустое поле
 {"type": "ctx_equals", "field": "zone", "value": "Море"}  // поле == значение
 {"type": "all", "of": [ ... ]}   // И

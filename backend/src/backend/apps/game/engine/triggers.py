@@ -42,5 +42,8 @@ class EffectTrigger(str, Enum):
     ON_OMEN = "on_omen"
     ON_DOOM = "on_doom"
     ON_AWAKENING = "on_awakening"
+    # Активные карты Мифа (слухи/процессы): вход в игру, открытие врат
+    ON_ENTER = "on_enter"
+    ON_GATE_OPEN = "on_gate_open"
     PASSIVE = "passive"
     MANUAL = "manual"

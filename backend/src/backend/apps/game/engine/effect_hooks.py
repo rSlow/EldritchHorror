@@ -225,6 +225,45 @@ def apply_ancient_start(game, *, rng: Any = None) -> CardEffectRun | None:
     return apply_ancient_trigger(game, EffectTrigger.ON_START, ctx=ctx)
 
 
+def apply_ongoing_trigger(
+    game,
+    trigger: EffectTrigger | str,
+    *,
+    ctx: Any = None,
+    card_id: int | None = None,
+) -> list[tuple[int, CardEffectRun]]:
+    """Применяет эффект активных карт Мифа (слухи/процессы) по триггеру.
+
+    Обходит ВСЕ активные карты (`state.rumors` + `state.processes`; можно
+    ограничить `card_id`). Для каждой берётся её карта (`Card.effect`,
+    сторона 0) и применяется сторона с указанным триггером; в контекст
+    подставляются `ongoing_card_id` и `source_card_id` этой карты (чтобы
+    разметка «на эту карту» работала у каждой карты со своими жетонами).
+    Возвращает список `(card_id, CardEffectRun)`.
+    """
+    from apps.game.engine import ongoing as ongoing_mod
+
+    state = load_game_state(game)
+    entries = ongoing_mod.ongoing_entries(state)
+    if card_id is not None:
+        entries = [e for e in entries if int(e.card_id) == int(card_id)]
+    results: list[tuple[int, CardEffectRun]] = []
+    for entry in entries:
+        card = Card.objects.filter(id=entry.card_id).first()
+        if card is None or not card.effect:
+            continue
+        entry_ctx = (
+            effects.EffectContext.from_any(ctx)
+            if ctx is not None else effects.EffectContext()
+        )
+        entry_ctx.ongoing_card_id = entry.card_id
+        entry_ctx.source_card_id = entry.card_id
+        run = apply_card_effect(
+            game, card, player_id=0, trigger=trigger, side=0, ctx=entry_ctx)
+        results.append((entry.card_id, run))
+    return results
+
+
 def apply_investigator_passive(
     game,
     player_id: int,

@@ -876,10 +876,29 @@ class Ruins(BaseModel):
     location_id: str = ""
 
 
+class CardTokens(BaseModel):
+    """Жетоны на активной карте Мифа (слух/процесс).
+
+    `clue` — улики («положите улику на эту карту»), `elder` — жетоны
+    Древних, `health` — жетоны здоровья, `sanity` — жетоны рассудка
+    (по текстам карт: «каждый жетон здоровья/рассудка на этой карте»).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    clue: int = 0
+    elder: int = 0
+    health: int = 0
+    sanity: int = 0
+
+
 class OngoingCard(BaseModel):
     """Активная карта Мифа — слух или процесс.
 
     Хранится в `GameState.rumors` / `GameState.processes`.
+    `location_id` — локация слуха (для «В качестве контакта сыщик в …»;
+    пусто, если локация не определяется/динамическая). `tokens` —
+    жетоны на карте (улики/Древние/здоровье/рассудок).
     """
 
     model_config = ConfigDict(extra="allow")
@@ -888,6 +907,7 @@ class OngoingCard(BaseModel):
     name: str = ""
     kind: str = ""
     location_id: str = ""
+    tokens: CardTokens = Field(default_factory=CardTokens)
 
 
 class MythosCardRef(BaseModel):

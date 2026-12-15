@@ -267,13 +267,18 @@ class ElderTokensAtLeastCondition(ConditionBase):
     """
 
     type: Literal["elder_tokens_at_least"] = "elder_tokens_at_least"
-    place: Literal["omen", "doom", "location", "investigator"] = "omen"
+    place: Literal[
+        "omen", "doom", "location", "investigator", "ongoing",
+    ] = "omen"
     amount: int
     division: Ref | None = None
     symbol: str | None = None
     doom_value: Ref | None = None
     location: str | None = None
     player_id: Ref | None = None
+    # place="ongoing": конкретная активная карта Мифа; без card_id — сумма
+    # жетонов Древних по ВСЕМ активным картам (напр. «на всех слухах»).
+    card_id: Ref | None = None
 
 
 class SheetTokensAtLeastCondition(ConditionBase):
@@ -282,6 +287,33 @@ class SheetTokensAtLeastCondition(ConditionBase):
     type: Literal["sheet_tokens_at_least"] = "sheet_tokens_at_least"
     kind: Literal["sanity"] = "sanity"
     amount: int
+
+
+class OngoingAtLeastCondition(ConditionBase):
+    """Активных карт Мифа (слухов/процессов) не меньше N.
+
+    type=ongoing_at_least; `kind`: "rumor" (слухи), "process" (процессы)
+    или "any" (все активные карты).
+    """
+
+    type: Literal["ongoing_at_least"] = "ongoing_at_least"
+    kind: Literal["rumor", "process", "any"] = "any"
+    amount: int
+
+
+class CardTokensAtLeastCondition(ConditionBase):
+    """Жетонов на активной карте Мифа не меньше N (type=card_tokens_at_least).
+
+    `kind` — вид жетона (clue/elder/health/sanity); `card_id` — активная
+    карта (например, `"$ctx.ongoing_card_id"`); без `card_id` — сумма по
+    ВСЕМ активным картам (напр. «на всех картах слухов нет жетонов
+    Древних»).
+    """
+
+    type: Literal["card_tokens_at_least"] = "card_tokens_at_least"
+    kind: Literal["clue", "elder", "health", "sanity"] = "clue"
+    amount: int
+    card_id: Ref | None = None
 
 
 # Условие — union по полю type (см. effects.evaluate_condition).
@@ -312,6 +344,8 @@ CONDITION_MODELS = (
     AncientAwakenedCondition,
     ElderTokensAtLeastCondition,
     SheetTokensAtLeastCondition,
+    OngoingAtLeastCondition,
+    CardTokensAtLeastCondition,
 )
 Condition = Annotated[
     Union[CONDITION_MODELS],
@@ -841,13 +875,17 @@ class PlaceElderTokenStep(StepBase):
     """
 
     op: Literal["place_elder_token"] = "place_elder_token"
-    place: Literal["omen", "doom", "location", "investigator"] = "omen"
+    place: Literal[
+        "omen", "doom", "location", "investigator", "ongoing",
+    ] = "omen"
     count: Ref = 1
     division: Ref | None = None
     symbol: str | None = None
     doom_value: Ref | None = None
     location: str | None = None
     player_id: Ref | None = None
+    # place="ongoing": активная карта Мифа (по умолчанию карта-источник)
+    card_id: Ref | None = None
 
 
 class DiscardElderTokenStep(StepBase):
@@ -858,7 +896,9 @@ class DiscardElderTokenStep(StepBase):
     """
 
     op: Literal["discard_elder_token"] = "discard_elder_token"
-    place: Literal["omen", "doom", "location", "investigator"] = "omen"
+    place: Literal[
+        "omen", "doom", "location", "investigator", "ongoing",
+    ] = "omen"
     count: Ref = 1
     all: bool = False
     division: Ref | None = None
@@ -866,6 +906,48 @@ class DiscardElderTokenStep(StepBase):
     doom_value: Ref | None = None
     location: str | None = None
     player_id: Ref | None = None
+    card_id: Ref | None = None
+
+
+class DiscardOngoingStep(StepBase):
+    """Прекратить слух / сбросить процесс (op=discard_ongoing).
+
+    `card_id` — активная карта (по умолчанию `$ctx.ongoing_card_id` —
+    карта-источник эффекта); `name` — поиск по имени, если id не задан;
+    `kind`: "rumor" (только слухи), "process" (процессы) или "any".
+    """
+
+    op: Literal["discard_ongoing"] = "discard_ongoing"
+    card_id: Ref | None = None
+    name: str = ""
+    kind: Literal["rumor", "process", "any"] = "any"
+
+
+class PlaceCardTokenStep(StepBase):
+    """Положить жетоны на активную карту Мифа (op=place_card_token).
+
+    `kind`: "clue" (улика), "elder" (жетон Древних), "health" (здоровье),
+    "sanity" (рассудок); `count` — сколько; `card_id` — карта (по
+    умолчанию `$ctx.ongoing_card_id` — карта-источник).
+    """
+
+    op: Literal["place_card_token"] = "place_card_token"
+    kind: Literal["clue", "elder", "health", "sanity"] = "clue"
+    count: Ref = 1
+    card_id: Ref | None = None
+
+
+class DiscardCardTokenStep(StepBase):
+    """Снять жетоны с активной карты Мифа (op=discard_card_token).
+
+    Параметры как у `place_card_token`; `all: true` — снять все.
+    """
+
+    op: Literal["discard_card_token"] = "discard_card_token"
+    kind: Literal["clue", "elder", "health", "sanity"] = "clue"
+    count: Ref = 1
+    all: bool = False
+    card_id: Ref | None = None
 
 
 class ModifySheetTokensStep(StepBase):
@@ -1270,6 +1352,9 @@ STEP_MODELS = (
     PlaceElderTokenStep,
     DiscardElderTokenStep,
     ModifySheetTokensStep,
+    DiscardOngoingStep,
+    PlaceCardTokenStep,
+    DiscardCardTokenStep,
     PlaceClueStep,
     DiscardClueStep,
     TakeClueStep,
