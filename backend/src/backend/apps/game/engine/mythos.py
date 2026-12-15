@@ -218,10 +218,17 @@ def modify_doom(game: Game, amount: int) -> DoomResult:
         new_doom = 0
 
     state.doom = new_doom
+    just_awakened = False
     if new_doom <= 0 and not awakened:
         state.ancient_awakened = True
         awakened = True
+        just_awakened = True
     _save_state(game, state)
+    if just_awakened:
+        # Древний пробудился: открывается последняя тайна (is_final).
+        from apps.game.engine import mysteries
+
+        mysteries.on_awakening(game)
 
     return DoomResult(doom=new_doom, awakened=awakened, delta=amount)
 

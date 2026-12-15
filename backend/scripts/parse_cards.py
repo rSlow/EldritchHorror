@@ -166,6 +166,10 @@ def _parse_tc(section) -> dict[str, Any]:
     tc = section.select_one(".tc")
     if tc is None:
         return out
+    # Блок тайны (tc--mystery) — не контакт: свой формат (title/subtitle/
+    # flavor/text), разбирается отдельно в _parse_sides.
+    if "tc--mystery" in (tc.get("class") or []):
+        return out
 
     title = tc.select_one(".t")
     if title:
@@ -268,6 +272,31 @@ def _parse_sides(soup: BeautifulSoup) -> list[dict[str, Any]]:
             p = body.find("p")
             side["kind"] = kind.get_text(strip=True) if kind else ""
             side["body_text"] = _text_with_icons(p)
+
+        # Тайны: div.tc.tc--mystery (название, метка «Тайна · Древний»,
+        # флавор .fl и абзацы правил .pt p). Пример: /eh/card/3401
+        mystery = section.select_one(".tc--mystery")
+        if mystery:
+            m_title = mystery.select_one(".t")
+            if m_title and "title" not in side:
+                side["title"] = m_title.get_text(strip=True)
+            anc_tag = mystery.select_one(".anc-tag")
+            if anc_tag and "subtitle" not in side:
+                side["subtitle"] = anc_tag.get_text(strip=True)
+            flavor_el = mystery.select_one(".fl")
+            if flavor_el:
+                flavor = " ".join(
+                    _text_with_icons(p)
+                    for p in flavor_el.find_all("p")
+                ).strip()
+                if flavor:
+                    side["flavor"] = flavor
+            mystery_text = [
+                _text_with_icons(p) for p in mystery.select(".pt p")
+            ]
+            mystery_text = [txt for txt in mystery_text if txt]
+            if mystery_text:
+                side["text"] = mystery_text
 
         recl = section.select_one(".recl")
         if recl:

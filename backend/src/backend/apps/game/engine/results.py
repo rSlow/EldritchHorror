@@ -329,3 +329,26 @@ class MonsterRemoveResult(ResultBase):
 # CombatResumeResult.defeat_effects ссылается на CardEffectRun, определённый
 # ниже в файле (прямая ссылка до объявления не резолвится).
 CombatResumeResult.model_rebuild()
+
+
+class MysteryResult(ResultBase):
+    """Результат продвижения тайны (`mysteries.advance_mystery`).
+
+    `progress`/`target` — прогресс активной тайны и её порог (если
+    задан); `solved` — тайна разгадана этим шагом; `solved_count` /
+    `required` — разгадано всего и нужно для победы (из листа Древнего);
+    `victory` — сыщики победили (разгадано `required` тайн);
+    `is_final` — это последняя тайна (после пробуждения Древнего);
+    `skipped` — причина, по которой шаг ничего не сделал.
+    """
+
+    card_id: int | None = None
+    name: str = ""
+    progress: int = 0
+    target: int | None = None
+    solved: bool = False
+    solved_count: int = 0
+    required: int = 3
+    victory: bool = False
+    is_final: bool = False
+    skipped: str | None = None

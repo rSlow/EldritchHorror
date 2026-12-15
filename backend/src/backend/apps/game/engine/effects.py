@@ -96,6 +96,8 @@ OPS = (
     "acquire_gift",
     "trade_anywhere",
     "modify_doom",
+    "advance_mystery",
+    "end_game",
     "place_clue",
     "discard_clue",
     "take_clue",
@@ -2699,6 +2701,46 @@ def _op_modify_doom(game, step: effect_models.ModifyDoomStep, ctx: EffectContext
         amount=amount, doom=state.doom)
 
 
+def _op_advance_mystery(
+    game, step: effect_models.AdvanceMysteryStep, ctx: EffectContext
+):
+    """Приоткрыть текущую тайну (op=advance_mystery).
+
+    Прогресс тайны растёт на `amount` (может быть ссылкой `$ctx.x` или
+    отрицательным); при достижении `target` или `solve: true` тайна
+    разгадывается. Победа при `solved >= required` (число — из листа
+    Древнего) ставит `state.outcome = "victory"`.
+    """
+    from apps.game.engine import mysteries
+
+    raw_amount = _resolve(step.amount, ctx)
+    try:
+        amount = int(raw_amount)
+    except (TypeError, ValueError):
+        amount = 0
+    res = mysteries.advance_mystery(
+        game, amount, solve=bool(step.solve), rng=ctx.rng)
+    return log_models.AdvanceMysteryLog(
+        card_id=res.card_id, name=res.name, progress=res.progress,
+        target=res.target, solved=res.solved,
+        solved_count=res.solved_count, required=res.required,
+        victory=res.victory, is_final=res.is_final, skipped=res.skipped)
+
+
+def _op_end_game(
+    game, step: effect_models.EndGameStep, ctx: EffectContext
+):
+    """Завершить партию по правилу карты (op=end_game).
+
+    Ставит `state.outcome` ("victory"/"defeat"); в `finished` партию
+    переводит сервис (`services._apply_outcome`) после сохранения state.
+    """
+    state = _state(game)
+    state.outcome = step.result
+    _save_state(game, state)
+    return log_models.EndGameLog(result=step.result, reason=step.reason)
+
+
 def _op_place_clue(game, step: effect_models.PlaceClueStep, ctx: EffectContext):
     """Выкладывает улику(и) на поле из банка жетонов улик.
 
@@ -3137,6 +3179,8 @@ _HANDLERS = {
     "acquire_gift": _op_acquire_gift,
     "trade_anywhere": _op_trade_anywhere,
     "modify_doom": _op_modify_doom,
+    "advance_mystery": _op_advance_mystery,
+    "end_game": _op_end_game,
     "place_clue": _op_place_clue,
     "discard_clue": _op_discard_clue,
     "take_clue": _op_take_clue,
@@ -3204,6 +3248,20 @@ def evaluate_condition(
     if ctype == "ctx_equals":
         # Не требует сыщика: сравнение поля контекста (напр. зона контакта).
         return _resolve(f"$ctx.{condition.field}", ctx) == condition.value
+    if ctype == "ancient_awakened":
+        # Не требует сыщика: пробуждение Древнего (doom дошёл до нуля).
+        return bool(_state(game).ancient_awakened)
+    if ctype == "mystery_at_least":
+        # Не требует сыщика: сколько тайн разгадано.
+        ms = _state(game).mysteries
+        solved = len(ms.solved) if ms is not None else 0
+        return solved >= condition.amount
+    if ctype == "mystery_progress_at_least":
+        # Не требует сыщика: прогресс активной тайны.
+        ms = _state(game).mysteries
+        current = ms.current if ms is not None else None
+        progress = current.progress if current is not None else 0
+        return progress >= condition.amount
 
     pid = _target_player_id(condition, ctx)
     inv = _inv(game, pid)

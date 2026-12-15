@@ -233,6 +233,29 @@ class CtxEqualsCondition(ConditionBase):
     value: str
 
 
+class MysteryAtLeastCondition(ConditionBase):
+    """Разгадано не меньше N тайн (type=mystery_at_least)."""
+
+    type: Literal["mystery_at_least"] = "mystery_at_least"
+    amount: int
+
+
+class MysteryProgressAtLeastCondition(ConditionBase):
+    """На активной тайне не меньше N пунктов прогресса.
+
+    (type=mystery_progress_at_least).
+    """
+
+    type: Literal["mystery_progress_at_least"] = "mystery_progress_at_least"
+    amount: int
+
+
+class AncientAwakenedCondition(ConditionBase):
+    """Древний пробудился (type=ancient_awakened)."""
+
+    type: Literal["ancient_awakened"] = "ancient_awakened"
+
+
 # Условие — union по полю type (см. effects.evaluate_condition).
 CONDITION_MODELS = (
     AllCondition,
@@ -256,6 +279,9 @@ CONDITION_MODELS = (
     RoundAtLeastCondition,
     CtxSetCondition,
     CtxEqualsCondition,
+    MysteryAtLeastCondition,
+    MysteryProgressAtLeastCondition,
+    AncientAwakenedCondition,
 )
 Condition = Annotated[
     Union[CONDITION_MODELS],
@@ -1087,6 +1113,32 @@ class LogStep(StepBase):
     message: str = ""
 
 
+class AdvanceMysteryStep(StepBase):
+    """Приоткрыть текущую тайну (op=advance_mystery).
+
+    `amount` — на сколько продвинуть прогресс тайны (может быть ссылкой
+    `$ctx.x` или отрицательным); `solve: true` — разгадать тайну сразу
+    (независимо от порога прогресса).
+    """
+
+    op: Literal["advance_mystery"] = "advance_mystery"
+    amount: Ref = 1
+    solve: bool = False
+
+
+class EndGameStep(StepBase):
+    """Завершить партию по правилу карты (op=end_game).
+
+    `result` — "victory" (сыщики победили) или "defeat" (проиграли);
+    `reason` — текст для лога. Партию в `finished` переводит сервис
+    (`services._apply_outcome`), когда увидит `state.outcome`.
+    """
+
+    op: Literal["end_game"] = "end_game"
+    result: Literal["victory", "defeat"] = "defeat"
+    reason: str = ""
+
+
 # Шаг эффекта — union по полю `op` (полный список = effects.OPS).
 STEP_MODELS = (
     RestoreStep,
@@ -1150,6 +1202,8 @@ STEP_MODELS = (
     RollDieStep,
     OptionalStep,
     GrantActionStep,
+    AdvanceMysteryStep,
+    EndGameStep,
     LogStep,
 )
 Step = Annotated[
@@ -1182,6 +1236,9 @@ class EffectSide(BaseModel):
     `trigger` — единый энум `EffectTrigger`; `event`/`optional`/`targets`
     используются реакциями (`on_event`); `steps` — список шагов;
     `extra` — дополнительные триггеры этой же стороны.
+    `mystery_target` — порог прогресса тайны (карты «Тайна»): сколько
+    раз нужно «приоткрыть тайну», чтобы она была разгадана (см.
+    `mysteries.mystery_target`).
     """
 
     model_config = ConfigDict(
@@ -1193,6 +1250,7 @@ class EffectSide(BaseModel):
     targets: str | None = None
     steps: list[Step] = Field(default_factory=list)
     extra: list[ExtraEffect] = Field(default_factory=list)
+    mystery_target: int | None = None
 
 
 class CardEffect(BaseModel):

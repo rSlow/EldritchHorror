@@ -656,10 +656,27 @@ clue_rerolls, combat, use_options, rng)`. Он: суммирует бонусы 
 | `start_combat`    | `token_id?`, `player_id?`                   | Немедленный бой (pending kind=combat) |
 | `ambush`          | `card_external_id?`/`card_id?`, `name?`, `player_id?`, `victory_steps?`, `otherwise_steps?` | Засада: бой сразу; после контакта применяются `victory_steps` («если победили») или `otherwise_steps` («в противном случае»); монстр сбрасывается |
 | `modify_doom`     | `amount`                                    | Сдвинуть безысходность              |
+| `advance_mystery` | `amount?`, `solve?`                         | Приоткрыть текущую тайну: прогресс +`amount`; разгадка при достижении `target` (из `mystery_target` карты) или `solve: true`; переход к следующей тайне; при `solved ≥ required` — победа (`state.outcome = "victory"`) |
+| `end_game`        | `result` (`victory`/`defeat`), `reason?`    | Завершить партию по правилу карты (`state.outcome`; сервис переводит игру в `finished` и пишет лог) |
 | `place_clue`      | `location?`, `count?`, `from_bank?`         | Выложить улику из банка жетонов: без `location` — в локацию с лица жетона; с `location` — в указанную (лицо игнорируется, но помнится в `token_location_id`); `from_bank: false` — не тянуть жетон (шаги после выбора ведущего); пустой банк/сброс → `pending kind="location"` ведущему |
 | `discard_clue`    | `location?`                                 | Сбросить улику с поля               |
 | `take_clue`       | `target`, `location?`                       | Взять улику с поля в локации (в инвентарь сыщика); нет улики — `taken=False` |
 | `move_clue`       | `from?`, `to`                               | Переместить улику с поля (в занятую локацию можно — по справочнику) |
+
+**Тайны (`advance_mystery`, `end_game`).** Активная тайна лежит в
+`Game.state["mysteries"]` (`mysteries.MysteriesState`): `required` —
+сколько тайн нужно разгадать для победы (из листа Древнего: 3 по
+умолчанию, 4 — «Возрождение Старцев», 2 — Ньярлатхотеп/Хастур),
+`solved`, `current` (`ActiveMystery`: `progress`, `target`, `is_final`).
+`advance_mystery` двигает прогресс, разгадывает тайну при достижении
+порога (`Card.effect["mystery_target"]`, см. `mysteries.mystery_target`)
+или `solve: true`, открывает следующую тайну из `mystery_deck`; при
+`len(solved) >= required` ставит `state.outcome = "victory"`. После
+пробуждения Древнего (`mythos.modify_doom`, doom → 0) тайны получают
+`is_final`/`final_active`. `end_game` ставит `state.outcome`
+(`"victory"`/`"defeat"`) для разметки правил поражения. Партию в
+`Game.Status.FINISHED` переводит сервис (`services._apply_outcome`)
+после сохранения state.
 
 **Засада (`ambush`).** По правилу «Засада» нападающий монстр НЕ
 выкладывается на поле обычным образом: его `on_spawn` не разыгрывается,
@@ -865,6 +882,9 @@ pre-flight опции (`engine/options.py`, `pending kind="confirm"`,
 {"type": "monsters_in_location", "location?": "Аркхэм"}
 {"type": "doom_at_most", "amount": 5}
 {"type": "round_at_least", "amount": 3}
+{"type": "mystery_at_least", "amount": 1}          // разгадано ≥ N тайн
+{"type": "mystery_progress_at_least", "amount": 2} // прогресс активной тайны ≥ N
+{"type": "ancient_awakened"}                       // Древний пробудился
 {"type": "ctx_set", "field": "victim"}  // в контексте есть непустое поле
 {"type": "ctx_equals", "field": "zone", "value": "Море"}  // поле == значение
 {"type": "all", "of": [ ... ]}   // И

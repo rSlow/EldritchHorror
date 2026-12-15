@@ -49,6 +49,8 @@ Transport = Literal["train", "ship", "airship", "caravan"]
 # `unique` — уникальные активы/задачи: отдельная колода `unique_deck` и
 # отдельная корзина `Inventory.uniques` (не смешиваются с обычными активами).
 ItemType = Literal["asset", "spell", "artifact", "condition", "unique"]
+# Итог партии по правилам (`GameState.outcome`): победа/поражение сыщиков.
+GameOutcome = Literal["victory", "defeat"]
 
 class Choice(BaseModel):
     """Произвольный выбор игрока (ключи задаёт разметка карты).
@@ -900,6 +902,53 @@ class MythosCardRef(BaseModel):
     stage: str | None = None
 
 
+class ActiveMystery(BaseModel):
+    """Текущая (активная) тайна партии (`MysteriesState.current`).
+
+    `progress` — сколько жетонов/пунктов прогресса накоплено на тайне
+    («приоткрыть тайну»). `target` — порог из разметки карты (None —
+    порог не задан, тайна разгадывается явным `solve=True`).
+    `is_final` — «последняя тайна» (открыта после пробуждения Древнего).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    card_id: int
+    name: str = ""
+    progress: int = 0
+    target: int | None = None
+    is_final: bool = False
+    location_id: str = ""
+    epic_monster_token_id: int | None = None
+
+
+class SolvedMysteryRef(BaseModel):
+    """Разгаданная тайна (элемент `MysteriesState.solved`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    card_id: int
+    name: str = ""
+
+
+class MysteriesState(BaseModel):
+    """Состояние тайн партии (`Game.state["mysteries"]`).
+
+    `required` — сколько тайн нужно разгадать для победы: берётся из
+    листа Древнего («Если разгаданы N тайн, сыщики побеждают») и НЕ
+    является константой (2 / 3 / 4 в зависимости от Древнего).
+    `solved` — разгаданные тайны; `current` — активная тайна;
+    `final_active` — Древний пробудился, идёт последняя тайна.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    required: int = 3
+    solved: list[SolvedMysteryRef] = Field(default_factory=list)
+    current: ActiveMystery | None = None
+    final_active: bool = False
+
+
 class GameState(BaseModel):
     """Корневая модель состояния партии.
 
@@ -943,6 +992,12 @@ class GameState(BaseModel):
     # mythos_deck — ссылки на карты в порядке колоды (этапы I → II → III)
     mythos_deck: list[MythosCardRef] = Field(default_factory=list)
     mythos_index: int = 0
+    # Тайны (Mysteries): колода тайн (Card.id) и состояние тайн партии;
+    # порядок колоды скрыт от клиентов (см. services._public_state).
+    mystery_deck: Deck[int] | None = None
+    mysteries: MysteriesState | None = None
+    # Итог партии по правилам ("victory"/"defeat"); партию завершает сервис.
+    outcome: GameOutcome | None = None
     monster_deck: Deck[int] = Field(default_factory=Deck)
     condition_deck: Deck[int] = Field(default_factory=Deck)
     # Предметные колоды (фаза 2 колод): активы/артефакты/заклинания/

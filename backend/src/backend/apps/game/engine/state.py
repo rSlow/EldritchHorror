@@ -249,6 +249,26 @@ def build_item_deck(
     return Deck(cards=ids)
 
 
+def build_mystery_deck(
+    game: Game,
+    *,
+    rng: random.Random | None = None,
+) -> Deck:
+    """Собирает и перемешивает колоду тайн партии.
+
+    Карты типа «Тайна» (`Card.card_type`), только включённые дополнения
+    и текущий Древний (`meta.Древний` → `Card.ancient`). Возвращает
+    `Deck(cards=[Card.id, ...])` (порядок — порядок вытягивания).
+    """
+    rng = rng or random.Random()
+    expansion_codes = set(game.expansions.values_list("code", flat=True))
+    ancient_name = game.ancient.name if game.ancient else None
+    ids = _deck_card_ids(
+        "Тайна", expansion_codes, ancient_name, filter_ancient=True)
+    rng.shuffle(ids)
+    return Deck(cards=ids)
+
+
 def draw_condition(
     game: Game,
     *,
@@ -921,9 +941,18 @@ def build_initial_state(
         discard=list(asset_deck.discard),
     )
 
+    # Тайны: колода Древнего + первая активная тайна
+    from apps.game.engine import mysteries as mysteries_mod
+
+    mystery_deck = build_mystery_deck(game, rng=rng)
+    mysteries_state = mysteries_mod.init_mysteries(
+        game, mystery_deck, rng=rng)
+
     return GameState(
         mythos_deck=list(mythos_deck),
         mythos_index=0,
+        mystery_deck=mystery_deck,
+        mysteries=mysteries_state,
         investigators=investigators,
         doom=doom,
         rumors=[],

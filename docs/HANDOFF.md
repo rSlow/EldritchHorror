@@ -22,7 +22,9 @@
 
 ## Текущий статус (эстафета, 15.12.2026)
 
-- Ветка `master`, **690 тестов OK**, `manage.py check` чистый.
+- Ветка `master`, **720 тестов OK**, `manage.py check` чистый.
+- Блок «Тайны (Mysteries)» и парсер текстов тайн — см. сессию 15.12.2026
+  (продолжение-4) в конце файла.
 - Последний коммит — «Контакты Антарктиды: поисковая колода только при
   улике» (см. сессию 15.12.2026 в конце файла): `antarctica` — поисковая
   колода (не базовая), при улике на антарктическом поле даётся
@@ -642,9 +644,11 @@
 **Договорённость (15.12.2026): сначала делаем ВЕСЬ КАРКАС (механики),
 разметка контента — потом, в автоматическом/полуавтоматическом режиме.**
 Каркас по порядку (подробнее — backlog «Каркас: оставшиеся механики»):
-1. **Тайны + победа/поражение + пробуждение Древнего** (системы нет:
-   текущая тайна, прогресс, «приоткрыть тайну», 3 разгаданные → победа,
-   пробуждение → последняя тайна/новые условия).
+1. ~~**Тайны + победа/поражение + пробуждение Древнего**~~ — СДЕЛАНО
+   (15.12.2026, см. сессию «продолжение-4» ниже): `engine/mysteries.py`,
+   `GameState.mystery_deck/mysteries/outcome`, `advance_mystery` /
+   `end_game` + условия, победа по числу тайн из листа Древнего (2/3/4),
+   пробуждение → `is_final`, `services._apply_outcome` → `finished`.
 2. **Лист Древнего** (17 листов): способности/сетап, жетоны Древних,
    зелёное знамение, панели монстров/культистов, текст победы/поражения.
 3. **Слухи и Процессы** (активные карты Мифа): розыгрыш по фазам,
@@ -660,10 +664,10 @@
 7. **Мелочи**: `LocationType`/`Phase` enum, переворот жетонов врат (Мир
    грёз), «посмотреть N верхних жетонов».
 
-Статус на 15.12.2026: перебросы уликами, пассивка Триш, колоды (фаза 4) и
-поисковые контакты Антарктиды закрыты; начаты тексты карт Мифа (8
-core-карт размечено). Всё сделанное — в коммитах до 15.12.2026
-включительно, **690 тестов OK**, дерево чистое.
+Статус на 15.12.2026: перебросы уликами, пассивка Триш, колоды (фаза 4),
+поисковые контакты Антарктиды и блок «Тайны» (каркас) закрыты; начаты
+тексты карт Мифа (8 core-карт размечено). Всё сделанное — в коммитах до
+15.12.2026 включительно, **720 тестов OK**, дерево чистое.
 Жетоны врат/улик (стопка/банк, случайные локации, действие Акачи)
 сделаны на обобщённом `Deck[T]`; слой опций «можете» — вариант C (при
 необходимости дорастить до B поверх того же реестра опций).
@@ -1468,6 +1472,78 @@ core-пассивка (Триш). **665 тестов OK.**
   тестовом world у `plateau-of-leng` добавлено `field: "antarctica"`.
 - Доки: `docs/phases.md` (таблица контактов + «поисковые колоды не
   базовые»), `docs/effects.md` (состав `clue_tokens` по дополнениям).
+
+### Сессия 15.12.2026 (продолжение-4) — тайны (Mysteries), победа/поражение
+
+Блок 1 каркаса («Тайны + победа/поражение + пробуждение Древнего»).
+**720 тестов OK** (+30: `tests/test_mysteries.py`), `manage.py check` чист.
+
+- **Модели** (`state_models.py`): `ActiveMystery` (`card_id`, `name`,
+  `progress`, `target`, `is_final`, `location_id`,
+  `epic_monster_token_id`), `SolvedMysteryRef`, `MysteriesState`
+  (`required`, `solved`, `current`, `final_active`); в `GameState`:
+  `mystery_deck: Deck[int] | None`, `mysteries: MysteriesState | None`,
+  `outcome` (`GameOutcome = Literal["victory","defeat"]`).
+  `results.py`: `MysteryResult`.
+- **Число тайн для победы — из листа Древнего, НЕ константа**:
+  `mysteries.mysteries_required(ancient)` парсит `ancient.abilities`
+  фразой «Если разгаданы N тайн, сыщики побеждают» → 3 по умолчанию,
+  **4 — «Возрождение Старцев» (107)**, **2 — Ньярлатхотеп (116) и
+  Хастур (111)**. Фразы пробуждения («разгаданы 2 тайны или …»,
+  Сизигия 108) не считаются. Особые Древние (Сизигия, Ми-го 117) —
+  блок «Лист Древнего».
+- **Модуль `engine/mysteries.py`**: `mysteries_required`,
+  `init_mysteries(game, deck)` (первая тайна из колоды + required),
+  `mystery_target(card)` (порог из `Card.effect["mystery_target"]` —
+  плоский или `front`; в `EffectSide` добавлено поле `mystery_target`),
+  `advance_mystery(game, amount=1, *, solve=False)` (прогресс; разгадка
+  по `target`/`solve`; сброс карты в `mystery_deck.discard`; следующая
+  тайна; при `solved >= required` → `outcome="victory"`; `skipped`
+  `no_mystery`/`game_over`), `on_awakening(game)` (`final_active`,
+  `is_final`).
+- **`state.py`**: `build_mystery_deck(game)` («Тайна» + дополнения +
+  `ancient=game.ancient.name`), в `build_initial_state` — колода тайн,
+  `mysteries=init_mysteries(...)`.
+- **`mythos.modify_doom`**: при doom→0 (переход в пробуждение) вызывает
+  `mysteries.on_awakening` — текущая/следующие тайны становятся
+  последними (`is_final`).
+- **DSL** (`effects.py`, `effect_models.py`, `log_models.py`):
+  операции `advance_mystery` (`amount: Ref`, `solve`) и `end_game`
+  (`result`: victory/defeat, `reason`); условия `mystery_at_least`,
+  `mystery_progress_at_least`, `ancient_awakened` (не требуют сыщика);
+  логи `AdvanceMysteryLog`, `EndGameLog`.
+- **Завершение партии по правилам** (`services._apply_outcome(game)`):
+  видит `state["outcome"]` → `Game.Status.FINISHED`, `finished_at`, лог
+  «Сыщики победили!/проиграли», broadcast; вызывается после действий
+  (`_execute_action`), боя (`_execute_fight`), контакта
+  (`_execute_encounter`), `local_move`, `pass_turn`, `resolve_mythos`,
+  `resolve_reaction`. Ручной `finish_game` (хост) оставлен как есть.
+- **Публичный state**: `mystery_deck` добавлена в `HIDDEN_DECK_KEYS`
+  (порядок скрыт, `remaining` + открытый сброс); `mysteries` и `outcome`
+  видны.
+- **Тесты** (`test_mysteries.py`, 30): `mysteries_required` (3/4/2,
+  Сизигия), сборка колоды по Древнему/дополнениям, `init_mysteries`,
+  `advance_mystery` (прогресс, `target`, `solve`, следующая тайна,
+  клэмп 0, победа при 2/3/4, `skipped`), DSL-валидация/применение
+  (`advance_mystery`, `end_game`, `if` + условия, `mystery_target`),
+  пробуждение (`is_final`), публичный state, `_apply_outcome`
+  (victory/defeat/идемпотентность).
+- **Данные (парсер тайн)**: `parse_cards._parse_sides` теперь разбирает
+  `div.tc.tc--mystery` (путь
+  `/html/body/main/div/div[2]/div[2]/section[1]/div[2]`, пример
+  `/eh/card/3401`): `title` (`.t`), `subtitle` (`.anc-tag` — «Тайна ·
+  Древний»), `flavor` (`.fl`), `text` (`.pt p` — абзацы правил, иконки в
+  квадратных скобках `[Внимание]`, `[число сыщиков]`). `_parse_tc`
+  пропускает `.tc--mystery` (это не контакт). Перепарсены все 105 карт
+  тайн (`data/cards/*/mysteries.json`), импортированы в БД.
+- Доки: `docs/phases.md` (раздел «Тайны»), `docs/effects.md`
+  (`advance_mystery`, `end_game`, условия, `mystery_target`),
+  `docs/data.md` (формат стороны тайны), `docs/backlog.md` (п. 1 каркаса
+  закрыт).
+
+**Следующий шаг:** блок 2 каркаса — **Лист Древнего (17)**: способности /
+сетап, жетоны Древних, зелёное знамение, панели монстров/культистов,
+текст победы/поражения (плюс особые Древние Сизигия/Ми-го из блока 1).
 
 ## ВАЖНО (окружение)
 

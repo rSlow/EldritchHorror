@@ -658,6 +658,36 @@ class LogLog(LogEntryBase):
     message: str = ""
 
 
+class AdvanceMysteryLog(LogEntryBase):
+    """op=advance_mystery: продвижение текущей тайны («приоткрыть тайну»).
+
+    `progress` — накопленный прогресс; `solved` — тайна разгадана этим
+    шагом; `solved_count`/`required` — разгадано всего и нужно для
+    победы; `victory` — победа сыщиков; `is_final` — последняя тайна;
+    `skipped` — причина, по которой шаг ничего не сделал.
+    """
+
+    op: Literal["advance_mystery"] = "advance_mystery"
+    card_id: int | None = None
+    name: str = ""
+    progress: int = 0
+    target: int | None = None
+    solved: bool = False
+    solved_count: int = 0
+    required: int = 3
+    victory: bool = False
+    is_final: bool = False
+    skipped: str | None = None
+
+
+class EndGameLog(LogEntryBase):
+    """op=end_game: партия завершена по правилу карты (победа/поражение)."""
+
+    op: Literal["end_game"] = "end_game"
+    result: str = "defeat"
+    reason: str = ""
+
+
 LOG_MODELS = (
     RestoreLog,
     LoseLog,
@@ -720,6 +750,8 @@ LOG_MODELS = (
     RollDieLog,
     OptionalLog,
     GrantActionLog,
+    AdvanceMysteryLog,
+    EndGameLog,
     LogLog,
 )
 

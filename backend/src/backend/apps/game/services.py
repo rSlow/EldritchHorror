@@ -573,6 +573,28 @@ def broadcast_game_update(game: Game, event: dict[str, Any] | None = None) -> No
 # ---------------------------------------------------------------------------
 
 
+def _apply_outcome(game: Game) -> dict[str, Any] | None:
+    """Завершает партию по правилам, если в state задан `outcome`.
+
+    `state["outcome"]` выставляют правила: `advance_mystery` при победе
+    (разгадано `required` тайн) или `op=end_game` (поражение/победа по
+    карте). Партия переводится в `finished`, пишется лог и broadcast.
+    Возвращает `{"outcome": ...}` или None, если завершать нечего.
+    """
+    state = game.state or {}
+    outcome = state.get("outcome")
+    if not outcome or game.status == Game.Status.FINISHED:
+        return None
+    game.status = Game.Status.FINISHED
+    game.finished_at = timezone.now()
+    game.save(update_fields=["status", "finished_at"])
+    victory = outcome == "victory"
+    log(game, "Сыщики победили!" if victory else "Сыщики проиграли")
+    broadcast_game_update(
+        game, {"action": "game_finished", "outcome": outcome})
+    return {"outcome": outcome}
+
+
 def _require_in_progress(game: Game) -> None:
     """Действия доступны только в идущей партии."""
     if game.status != Game.Status.IN_PROGRESS:
@@ -617,6 +639,7 @@ def _execute_action(
     log(game, f"{name}: действие {action}")
     data = result.model_dump(by_alias=True)
     broadcast_game_update(game, {"action": "action_performed", "result": data})
+    _apply_outcome(game)
     return data
 
 
@@ -656,6 +679,7 @@ def _execute_fight(
     if aftermath is not None:
         data["aftermath"] = aftermath.model_dump(by_alias=True)
     broadcast_game_update(game, {"action": "combat", "result": data})
+    _apply_outcome(game)
     return data
 
 
@@ -685,6 +709,7 @@ def _execute_encounter(
     log(game, f"{name}: контакт «{result.card.name}»")
     data = result.model_dump(by_alias=True)
     broadcast_game_update(game, {"action": "encounter_resolved", "result": data})
+    _apply_outcome(game)
     return data
 
 
@@ -780,6 +805,7 @@ def local_move(user, game: Game, to_location: str) -> dict[str, Any]:
               f"{result.from_location} -> {result.to_location}")
     data = result.model_dump(by_alias=True)
     broadcast_game_update(game, {"action": "local_move", "result": data})
+    _apply_outcome(game)
     return data
 
 
@@ -801,6 +827,7 @@ def pass_turn(user, game: Game) -> dict[str, Any]:
     log(game, f"{user.name}: ход завершён")
     turn_dict = new_turn.model_dump()
     broadcast_game_update(game, {"action": "turn_passed", "turn": turn_dict})
+    _apply_outcome(game)
     return turn_dict
 
 
@@ -927,6 +954,7 @@ def resolve_mythos(user, game: Game) -> dict[str, Any]:
     payload = result.model_dump(by_alias=True)
     broadcast_game_update(game, {
         "action": "mythos_resolved", "result": payload})
+    _apply_outcome(game)
     return payload
 
 
@@ -1015,6 +1043,7 @@ def resolve_reaction(
         "action": "reaction_resolved",
         "result": payload,
     })
+    _apply_outcome(game)
     return payload
 
 
@@ -1077,6 +1106,7 @@ def transfer_lead(user, game: Game, to_player_id: int) -> dict[str, Any]:
 HIDDEN_DECK_KEYS = (
     "monster_deck", "condition_deck", "asset_deck", "artifact_deck",
     "spell_deck", "unique_deck", "gate_deck", "clue_deck",
+    "mystery_deck",
 )
 
 

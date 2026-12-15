@@ -309,6 +309,51 @@
 - Сервис `services.resolve_mythos` (проверка фазы Мифа и хода ведущего),
   эндпоинт `POST /games/{code}/mythos`. Тесты `test_mythos.py` (27).
 
+## Тайны (Mysteries) — победа/поражение и пробуждение
+
+Система тайн (`engine/mysteries.py`):
+
+- **Колода тайн** (`GameState.mystery_deck: Deck[int]`): карты типа
+  «Тайна» (`data/cards/<set>/mysteries.json`), фильтр по включённым
+  дополнениям и `meta.Древний` (`Card.ancient`). При старте партии
+  (`state.build_initial_state` → `mysteries.init_mysteries`) верхняя тайна
+  становится активной, `required` берётся из листа Древнего.
+- **Число тайн для победы — не константа**: `mysteries.mysteries_required`
+  ищет в `ancient.data["ancient"]["abilities"]` фразу «Если разгаданы N
+  тайн, сыщики побеждают» (по умолчанию 3; 4 — «Возрождение Старцев»;
+  2 — Ньярлатхотеп и Хастур). Фразы пробуждения вида «разгаданы 2 тайны
+  или … переверните лист» (Сизигия) числом победы не считаются — особые
+  Древние (Сизигия, Ми-го) разбираются в блоке «Лист Древнего».
+- **Состояние** (`GameState.mysteries` — `MysteriesState`): `required`,
+  `solved` (разгаданные тайны), `current` (`ActiveMystery`: `card_id`,
+  `name`, `progress`, `target`, `is_final`), `final_active`.
+- **`advance_mystery(game, amount=1, *, solve=False)`** — «приоткрыть
+  тайну»: `progress += amount` (не ниже 0); тайна разгадана при
+  достижении `target` или `solve=True`. Порог `target` берётся из
+  разметки карты: `Card.effect["mystery_target"]` (плоский эффект или
+  `front`), пример `{"mystery_target": 4, "steps": []}`. Разгаданная тайна
+  уходит в `solved` (карта — в сброс колоды), открывается следующая.
+  При `len(solved) >= required` — `state.outcome = "victory"`.
+- **Пробуждение**: `mythos.modify_doom` при doom → 0 вызывает
+  `mysteries.on_awakening` — `final_active=True`, активная тайна получает
+  `is_final=True` (следующие открытые тайны тоже последние).
+- **DSL**: операции `advance_mystery` (`amount`, `solve`), `end_game`
+  (`result`: victory/defeat, `reason`); условия `mystery_at_least`,
+  `mystery_progress_at_least`, `ancient_awakened`.
+- **Завершение партии по правилам**: `services._apply_outcome(game)`
+  видит `state.outcome` и переводит партию в `Game.Status.FINISHED`
+  (`finished_at`, лог «Сыщики победили!/проиграли», broadcast). Сервис
+  вызывает его после действий, боя, контакта, местного пути, передачи
+  хода, карты Мифа и реакций.
+- **Публичный `/state`**: порядок `mystery_deck` скрыт (`remaining`,
+  сброс открыт); активная тайна, разгаданные и `required` видны.
+- **Данные**: текст лицевой стороны карт тайн парсится из
+  `div.tc.tc--mystery` (`parse_cards._parse_sides`): `title`, `subtitle`
+  («Тайна · Древний»), `flavor`, `text` — абзацы правил (иконки в
+  скобках, напр. `[Внимание]`, `[число сыщиков]`); `mysteries.json`
+  перепарсены (105 карт). Блок тайны не считается контактом в `_parse_tc`.
+- Тесты: `test_mysteries.py` (30).
+
 ## Проверки и кубики
 
 - Кубиков = значение навыка (+ модификаторы от имущества/эффектов),
