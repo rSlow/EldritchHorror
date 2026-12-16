@@ -5618,8 +5618,15 @@
     "front": {
       "steps": [
         {
-          "name": "$choice.condition",
-          "op": "discard_condition",
+          "op": "optional",
+          "prompt": "Сбросить 1 состояние?",
+          "steps": [
+            {
+              "op": "discard_condition",
+              "select": true,
+              "target": "self"
+            }
+          ],
           "target": "self"
         },
         {
@@ -5910,36 +5917,42 @@
         "op": "for_each_investigator",
         "steps": [
           {
-            "op": "choose_effect",
-            "prompt": "Выберите, что сделать: получить 1 улику, взять 1 актив или взять 1 заклинание",
-            "variants": [
+            "op": "optional",
+            "prompt": "Сделать одно из следующего? (можно отказаться)",
+            "steps": [
               {
-                "label": "Получить 1 улику",
-                "steps": [
+                "op": "choose_effect",
+                "prompt": "Выберите, что сделать: получить 1 улику, взять 1 актив или взять 1 заклинание",
+                "variants": [
                   {
-                    "clues": 1,
-                    "op": "gain",
-                    "target": "self"
-                  }
-                ]
-              },
-              {
-                "label": "Взять 1 актив",
-                "steps": [
+                    "label": "Получить 1 улику",
+                    "steps": [
+                      {
+                        "clues": 1,
+                        "op": "gain",
+                        "target": "self"
+                      }
+                    ]
+                  },
                   {
-                    "item_type": "asset",
-                    "op": "gain_item",
-                    "target": "self"
-                  }
-                ]
-              },
-              {
-                "label": "Взять 1 заклинание",
-                "steps": [
+                    "label": "Взять 1 актив",
+                    "steps": [
+                      {
+                        "item_type": "asset",
+                        "op": "gain_item",
+                        "target": "self"
+                      }
+                    ]
+                  },
                   {
-                    "item_type": "spell",
-                    "op": "gain_item",
-                    "target": "self"
+                    "label": "Взять 1 заклинание",
+                    "steps": [
+                      {
+                        "item_type": "spell",
+                        "op": "gain_item",
+                        "target": "self"
+                      }
+                    ]
                   }
                 ]
               }
@@ -7749,8 +7762,23 @@
     "back": {
       "steps": [
         {
-          "op": "remove_monster",
-          "token_id": "$choice.monster_token_id"
+          "op": "optional",
+          "prompt": "Сбросить 1 монстра на свой выбор?",
+          "steps": [
+            {
+              "any_location": true,
+              "epic": false,
+              "op": "choose_monster",
+              "prompt": "Какого монстра сбросить?",
+              "steps": [
+                {
+                  "op": "remove_monster",
+                  "token_id": "$choice.monster_token_id"
+                }
+              ]
+            }
+          ],
+          "target": "self"
         },
         {
           "op": "flip_self"
@@ -7785,8 +7813,17 @@
     "back": {
       "steps": [
         {
-          "op": "remove_monster",
-          "token_id": "$choice.monster_token_id"
+          "op": "optional",
+          "prompt": "Отдохнуть: восстановить 2 здоровья и 2 рассудка?",
+          "steps": [
+            {
+              "health": 2,
+              "op": "restore",
+              "sanity": 2,
+              "target": "self"
+            }
+          ],
+          "target": "self"
         },
         {
           "op": "flip_self"

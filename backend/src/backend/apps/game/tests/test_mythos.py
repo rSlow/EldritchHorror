@@ -1104,20 +1104,41 @@ class MythosTextMarkupTests(MythosTestBase):
 
     # --- 3014 «Помощь Серебряных Сумерек» ---
 
-    def test_3014_each_investigator_chooses_one_effect(self):
+    def test_3014_each_investigator_may_choose_one_effect(self):
         other = self._add_investigator()
         res = self._resolve(3014, "Помощь Серебряных Сумерек")
         self.assertEqual(res.effect_errors, [])
         queue = reactions.get_pending_queue(self.game)
         self.assertEqual(len(queue), 2)
-        self.assertEqual({p.kind for p in queue}, {"choose_effect"})
-        for _ in range(2):
-            pending = reactions.get_pending(self.game)
-            reactions.resolve(
-                self.game, pending.player_id, pending.id, apply=True,
-                choice={"variant": 0})
-        for pid in (self.player.id, other.id):
-            self.assertEqual(len(self._inv_of(pid)["inventory"]["clues"]), 1)
+        self.assertEqual({p.kind for p in queue}, {"optional"})
+        # 1-й соглашается → затем выбор эффекта; 2-й отказывается.
+        first_pending = reactions.get_pending(self.game)
+        first = first_pending.player_id
+        reactions.resolve(self.game, first, first_pending.id, apply=True)
+        second_pending = reactions.get_pending(self.game)
+        self.assertEqual(second_pending.kind, "optional")
+        second = second_pending.player_id
+        self.assertEqual(second, other.id)
+        reactions.resolve(self.game, second, second_pending.id, apply=False)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "choose_effect")
+        self.assertEqual(pending.player_id, first)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            choice={"variant": 0})
+        self.assertEqual(len(self._inv_of(first)["inventory"]["clues"]), 1)
+        self.assertEqual(self._inv_of(second)["inventory"]["clues"], [])
+
+    def test_3014_can_decline(self):
+        res = self._resolve(3014, "Помощь Серебряных Сумерек")
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=False)
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(
+            self._inv_of(self.player.id)["inventory"]["clues"], [])
 
     # --- 3023 «Разорванный на куски» ---
 

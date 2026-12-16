@@ -3483,3 +3483,106 @@ class OptionalCostRefTests(EffectsTestBase):
         self.assertIsNone(reactions.get_pending(self.game))
         self.assertTrue(logs[-1].skipped)
 
+
+class MaybeOptionalMarkupTests(EffectsTestBase):
+    """«может» = строгий optional (218, 828, 830): отказ возможен."""
+
+    def _load(self, ext_id):
+        import io as _io
+        import json as _json
+        data = _json.load(
+            _io.open("data/effects/core.json", encoding="utf-8"))
+        return data[str(ext_id)]
+
+    def _add_condition_item(self, name):
+        card = self.cond_cards[name]
+        self.inv(1)["inventory"]["conditions"].append({
+            "card_id": card.id, "name": name, "side": 0})
+        self.game.save(update_fields=["state"])
+        return card
+
+    def _add_monster(self, token_id):
+        self.game.state.setdefault("monsters", []).append({
+            "token_id": token_id, "name": "Гуль", "location_id": "arkham",
+            "toughness": 2, "current_health": 0,
+            "horror": None, "damage": None, "epic": False, "abilities": []})
+        self.game.save(update_fields=["state"])
+
+    def _apply(self, ext_id, *, side=0, trigger, pid=1):
+        return effects.apply_effect(
+            self.game, self._load(ext_id), {"player_id": pid},
+            side=side, trigger=trigger)
+
+    # --- 218 «Святилище» ---
+
+    def test_218_decline_keeps_condition(self):
+        self._add_condition_item("Проклятие")
+        self._apply(218, trigger="on_acquire")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=False)
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(
+            [c["name"] for c in self.inv(1)["inventory"]["conditions"]],
+            ["Проклятие"])
+
+    def test_218_accept_chooses_condition_to_discard(self):
+        self._add_condition_item("Проклятие")
+        self._add_condition_item("Долг")
+        self._apply(218, trigger="on_acquire")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=True)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "condition")
+        reactions.resolve(
+            self.game, 1, pending.id, apply=True,
+            choice={"condition": "Проклятие"})
+        self.assertEqual(
+            [c["name"] for c in self.inv(1)["inventory"]["conditions"]],
+            ["Долг"])
+
+    # --- 828 «Благословение Ноденса» ---
+
+    def test_828_decline_keeps_monster(self):
+        self._add_monster(1)
+        self._apply(828, side=1, trigger="on_play")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=False)
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(len(self.game.state["monsters"]), 1)
+
+    def test_828_accept_removes_chosen_monster(self):
+        self._add_monster(1)
+        self._add_monster(2)
+        self._apply(828, side=1, trigger="on_play")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=True)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "monster")
+        reactions.resolve(
+            self.game, 1, pending.id, apply=True,
+            choice={"monster_token_id": 2})
+        self.assertEqual(
+            [m["token_id"] for m in self.game.state["monsters"]], [1])
+
+    # --- 830 «Возлюбленный Баст» ---
+
+    def test_830_accept_restores_health_and_sanity(self):
+        self._apply(830, side=1, trigger="on_play")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=True)
+        self.assertEqual(self.inv(1)["health"], 5)
+        self.assertEqual(self.inv(1)["sanity"], 5)
+
+    def test_830_decline_keeps_health_and_sanity(self):
+        self._apply(830, side=1, trigger="on_play")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, 1, pending.id, apply=False)
+        self.assertEqual(self.inv(1)["health"], 3)
+        self.assertEqual(self.inv(1)["sanity"], 3)
+

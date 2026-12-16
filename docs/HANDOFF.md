@@ -29,7 +29,7 @@
 
 ## Текущий статус (эстафета, 16.12.2026)
 
-- Ветка `master`, **1116 тестов OK**, `manage.py check` чистый, дерево чистое.
+- Ветка `master`, **1123 теста OK**, `manage.py check` чистый, дерево чистое.
 - Последний коммит `2928987` (16.12.2026): механики блока 17 (`has_item` по
   подтипу, `reckoning.scope`/`ones`, `count.half`/`subtract`, `spend.clamp`,
   ссылки `$ctx.*` в цене `optional`, контакт слуха `kind="rumor:<id>"`,
@@ -260,6 +260,13 @@
     13 `test_mythos.py`), всего **1116 тестов OK**, `mark_effects --validate`:
     208 карт, 0 ошибок; разметка применена к БД. Отложенные 9 карт —
     `docs/backlog.md`. Подробности — `docs/HISTORY.md` («продолжение-25»).
+    **Аудит «может» → строгий `optional` (продолжение-26):** исправлены
+    3014 (`optional` вокруг `choose_effect` — отказ возможен), 218
+    (`optional` + `discard_condition select`), 828 (`optional` +
+    `choose_monster epic=false` + `remove_monster`), 830 (оборот ошибочно
+    повторял 828 — теперь `optional` + `restore 2/2`). Правило записано в
+    `docs/effects.md` («Принципы»). +7 тестов (всего **1123**), подробности —
+    `docs/HISTORY.md` («продолжение-26»).
 
 ## Ключевые решения (не менять без обсуждения)
 
