@@ -24,6 +24,7 @@ from apps.game.engine.state_models import (
     INVENTORY_BUCKETS,
     ITEM_BUCKETS,
     ITEM_CLASSES,
+    CardTokenKind,
     Choice,
     Deck,
     EncounterDeck,
@@ -147,6 +148,69 @@ class InventoryBucketTests(TestCase):
         self.assertEqual(_item_bucket("condition"), "conditions")
         with self.assertRaises(EffectError):
             _item_bucket("unknown")
+
+
+class CardTokenKindTests(TestCase):
+    """Виды жетонов на карте: единый enum `CardTokenKind`.
+
+    Значения enum — поля `CardTokens`, а также виды жетонов в
+    `ongoing.CARD_TOKEN_KINDS`, `personal.TOKEN_KINDS` и DSL
+    (`place_card_token`/`discard_card_token`/`count`/`card_tokens_at_least`).
+    """
+
+    def test_enum_values_are_card_tokens_fields(self):
+        """Каждое значение enum — поле модели `CardTokens` (и наоборот)."""
+        from apps.game.engine.state_models import CARD_TOKEN_KINDS, CardTokens
+
+        self.assertEqual(CARD_TOKEN_KINDS, tuple(k.value for k in CardTokenKind))
+        self.assertEqual(set(CARD_TOKEN_KINDS), set(CardTokens.model_fields))
+
+    def test_engine_lists_use_same_enum(self):
+        """`ongoing`/`personal` не дублируют список видов жетонов."""
+        from apps.game.engine import ongoing, personal
+        from apps.game.engine.state_models import CARD_TOKEN_KINDS
+
+        self.assertEqual(ongoing.CARD_TOKEN_KINDS, CARD_TOKEN_KINDS)
+        self.assertEqual(personal.TOKEN_KINDS, CARD_TOKEN_KINDS)
+
+    def test_focus_is_card_token_kind(self):
+        """Жетон собранности (`focus`) — жетон карты (4450 «Исследовать руины»)."""
+        from apps.game.engine import ongoing
+        from apps.game.engine.state_models import CardTokens
+
+        self.assertIn(CardTokenKind.FOCUS.value, ongoing.CARD_TOKEN_KINDS)
+        tokens = CardTokens(focus=2)
+        self.assertEqual(tokens.focus, 2)
+        self.assertEqual(tokens.clue, 0)
+
+    def test_unknown_kind_rejected(self):
+        """Неизвестный вид жетона — `ValueError` в `ongoing`/`personal`."""
+        from apps.game.engine import ongoing, personal
+        from apps.game.engine.state_models import GameState
+
+        state = GameState()
+        with self.assertRaises(ValueError):
+            ongoing.add_card_tokens(state, kind="unknown", card_id=1)
+        with self.assertRaises(ValueError):
+            personal.count_personal_tokens(state, 1, kind="unknown")
+
+    def test_dsl_accepts_enum_kinds(self):
+        """DSL валидирует `kind` по enum: `focus` — ок, мусор — ошибка."""
+        from apps.game.engine import effect_models
+
+        step = effect_models.parse_step(
+            {"op": "place_card_token", "kind": "focus"})
+        self.assertEqual(step.kind, "focus")
+        cond = effect_models.parse_condition(
+            {"type": "card_tokens_at_least", "kind": "focus", "amount": 1})
+        self.assertEqual(cond.kind, "focus")
+        with self.assertRaises(ValidationError):
+            effect_models.parse_step(
+                {"op": "place_card_token", "kind": "unknown"})
+        with self.assertRaises(ValidationError):
+            effect_models.parse_condition(
+                {"type": "card_tokens_at_least", "kind": "unknown",
+                 "amount": 1})
 
 
 class FocusTokensTests(TestCase):

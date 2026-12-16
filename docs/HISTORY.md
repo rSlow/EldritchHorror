@@ -2671,3 +2671,43 @@ for_each_investigator ×2, close_gate_ends_rumor ×2); `test_mythos.py` —
 `docs/backlog.md` («Разметка Мифа (core): отложенное закрыто» — Миф core
 51/51), `docs/HANDOFF.md` (блок 18, следующий шаг — Миф других дополнений
 или листы Древнего/тайны/слухи и т.д.).
+
+### Сессия 16.12.2026 (продолжение-28) — enum `CardTokenKind` (виды жетонов на карте)
+
+Виды жетонов на активной карте Мифа / личной истории дублировались: кортеж
+`ongoing.CARD_TOKEN_KINDS = ("clue", "elder", "health", "sanity", "monster")`,
+кортеж `personal.TOKEN_KINDS = ("clue", "elder", "health", "sanity")` и
+четыре `Literal["clue", "elder", "health", "sanity", "monster"]` в
+`effect_models.py` (`PlaceCardTokenStep`, `DiscardCardTokenStep`,
+`CountStep`, `CardTokensAtLeastCondition`). Любое расширение (монстр — 3046,
+собранность — 4450) требовало правок в 6 местах.
+
+Сделано:
+
+- `state_models.CardTokenKind(str, Enum)` — единый источник: `clue`,
+  `elder`, `health`, `sanity`, `monster`, `focus`; рядом
+  `state_models.CARD_TOKEN_KINDS = tuple(k.value for k in CardTokenKind)`.
+- В `CardTokens` добавлено поле `focus: int = 0` (жетоны собранности на
+  карте — 4450–4452 «Исследовать руины»: «положите 1 жетон собранности на
+  эту карту»; раньше поле отсутствовало — `extra="allow"` молча принимал
+  его, но `getattr` в `ongoing.add_card_tokens` падал бы). Тест
+  `CardTokenKindTests.test_enum_values_are_card_tokens_fields` сверяет
+  значения enum с полями `CardTokens`.
+- `ongoing.CARD_TOKEN_KINDS` — импорт из `state_models` (без своего
+  кортежа); `ongoing._token_field` нормализует вид через
+  `CardTokenKind(kind).value` (неизвестный — `ValueError`);
+  `personal.TOKEN_KINDS = state_models.CARD_TOKEN_KINDS`, `personal._check_kind`
+  так же нормализует (личные истории теперь принимают и `monster`/`focus` —
+  модель жетонов та же `CardTokens`).
+- В `effect_models.py` четыре `Literal[...]` заменены на
+  `kind: CardTokenKind = CardTokenKind.CLUE` / `.ELDER` (конфиг `StepBase`/
+  `ConditionBase` — `use_enum_values=True`, так что в разметке/логах
+  остаются строки; JSON-формат `Game.state` и `Card.effect` не меняется).
+- `docs/effects.md`: строка `place_card_token` — список видов жетонов
+  ссылается на enum `CardTokenKind` (+ `focus`).
+
+**Тесты (+5, всего 1167 OK):** `test_state_models.py` —
+`CardTokenKindTests` (значения enum = поля `CardTokens`, `ongoing`/`personal`
+используют тот же список, `focus` — жетон карты, неизвестный вид —
+`ValueError`, DSL принимает `focus` и отвергает мусор).
+`manage.py check` чистый, `mark_effects --validate`: 217 карт, 0 ошибок.

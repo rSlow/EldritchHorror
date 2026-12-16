@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from apps.game.engine.state import load_game_state, save_game_state
 from apps.game.engine.state_models import (
+    CARD_TOKEN_KINDS,
+    CardTokenKind,
     GameState,
     PersonalStoryState,
 )
@@ -26,7 +28,9 @@ from apps.game.models import Card, Game
 
 TASK_TYPE = Card.CardType.TASK.value
 OUTCOME_TYPE = Card.CardType.OUTCOME.value
-TOKEN_KINDS = ("clue", "elder", "health", "sanity")
+# Виды жетонов на карте задания — единый источник `CardTokenKind`
+# (`state_models`), как и у активных карт Мифа.
+TOKEN_KINDS = CARD_TOKEN_KINDS
 
 
 def _side(card: Card, index: int) -> dict:
@@ -171,9 +175,11 @@ def _story_tokens(state: GameState, player_id: int):
 
 
 def _check_kind(kind: str) -> str:
-    if kind not in TOKEN_KINDS:
+    """Проверяет вид жетона карты (`CardTokenKind`) и возвращает его значение."""
+    try:
+        return CardTokenKind(kind).value
+    except ValueError:
         raise ValueError(f"Неизвестный вид жетона карты: {kind}")
-    return kind
 
 
 def add_personal_tokens(

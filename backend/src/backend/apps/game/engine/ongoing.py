@@ -27,6 +27,8 @@ import re
 
 from apps.game.engine.state import load_game_state, save_game_state
 from apps.game.engine.state_models import (
+    CARD_TOKEN_KINDS,
+    CardTokenKind,
     GameState,
     OngoingCard,
     WorldLocation,
@@ -38,8 +40,8 @@ RUMOR_KIND = MythosKind.RUMOR.value
 PROCESS_KIND = MythosKind.PROCESS.value
 ONGOING_KINDS = (RUMOR_KIND, PROCESS_KIND)
 
-# Виды жетонов на активной карте (OngoingCard.tokens)
-CARD_TOKEN_KINDS = ("clue", "elder", "health", "sanity", "monster")
+# Виды жетонов на активной карте — `state_models.CARD_TOKEN_KINDS`
+# (единый источник — enum `CardTokenKind`; импортирован выше).
 
 # «локация 8» в тексте контакта → space-8 (номер клетки; см. state._parse_start_location)
 _LOCATION_NUM_RE = re.compile(r"локаци\w*\s+(\d+)", re.IGNORECASE)
@@ -207,10 +209,15 @@ def discard_ongoing(
 
 
 def _token_field(kind: str) -> str:
-    """Проверяет вид жетона карты и возвращает имя поля CardTokens."""
-    if kind not in CARD_TOKEN_KINDS:
+    """Проверяет вид жетона карты и возвращает имя поля CardTokens.
+
+    Принимает значение `CardTokenKind` (и его str-значение); неизвестный
+    вид — `ValueError`.
+    """
+    try:
+        return CardTokenKind(kind).value
+    except ValueError:
         raise ValueError(f"Неизвестный вид жетона карты: {kind}")
-    return kind
 
 
 def add_card_tokens(

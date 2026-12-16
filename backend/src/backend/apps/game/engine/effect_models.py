@@ -37,6 +37,7 @@ from pydantic import (
 )
 
 from apps.game.engine.state_models import (
+    CardTokenKind,
     ConditionCode,
     ItemType,
     LocationType,
@@ -357,14 +358,15 @@ class OngoingAtLeastCondition(ConditionBase):
 class CardTokensAtLeastCondition(ConditionBase):
     """Жетонов на активной карте Мифа не меньше N (type=card_tokens_at_least).
 
-    `kind` — вид жетона (clue/elder/health/sanity); `card_id` — активная
+    `kind` — вид жетона (`CardTokenKind`: clue/elder/health/sanity/
+    monster/focus); `card_id` — активная
     карта (например, `"$ctx.ongoing_card_id"`); без `card_id` — сумма по
     ВСЕМ активным картам (напр. «на всех картах слухов нет жетонов
     Древних»).
     """
 
     type: Literal["card_tokens_at_least"] = "card_tokens_at_least"
-    kind: Literal["clue", "elder", "health", "sanity", "monster"] = "clue"
+    kind: CardTokenKind = CardTokenKind.CLUE
     amount: int
     card_id: Ref | None = None
     # "ongoing" — активная карта Мифа (card_id/сумма), "personal" — карта
@@ -1349,14 +1351,15 @@ class DiscardOngoingStep(StepBase):
 class PlaceCardTokenStep(StepBase):
     """Положить жетоны на активную карту Мифа (op=place_card_token).
 
-    `kind`: "clue" (улика), "elder" (жетон Древних), "health" (здоровье),
-    "sanity" (рассудок), "monster" (побеждённый монстр, 3046 «Возвращение
-    Древних»); `count` — сколько; `card_id` — карта (по
+    `kind` (`CardTokenKind`): "clue" (улика), "elder" (жетон Древних),
+    "health" (здоровье), "sanity" (рассудок), "monster" (побеждённый
+    монстр, 3046 «Возвращение Древних»), "focus" (жетон собранности,
+    4450 «Исследовать руины»); `count` — сколько; `card_id` — карта (по
     умолчанию `$ctx.ongoing_card_id` — карта-источник).
     """
 
     op: Literal["place_card_token"] = "place_card_token"
-    kind: Literal["clue", "elder", "health", "sanity", "monster"] = "clue"
+    kind: CardTokenKind = CardTokenKind.CLUE
     count: Ref = 1
     card_id: Ref | None = None
     # "ongoing" — активная карта Мифа, "personal" — личная история сыщика
@@ -1371,7 +1374,7 @@ class DiscardCardTokenStep(StepBase):
     """
 
     op: Literal["discard_card_token"] = "discard_card_token"
-    kind: Literal["clue", "elder", "health", "sanity", "monster"] = "clue"
+    kind: CardTokenKind = CardTokenKind.CLUE
     count: Ref = 1
     all: bool = False
     card_id: Ref | None = None
@@ -1955,7 +1958,7 @@ class CountStep(StepBase):
     ]
     location: str | None = None
     symbol: str | None = None
-    kind: Literal["clue", "elder", "health", "sanity", "monster"] = "elder"
+    kind: CardTokenKind = CardTokenKind.ELDER
     card_id: Ref | None = None
     name: str = ""
     subtype: str | None = None
