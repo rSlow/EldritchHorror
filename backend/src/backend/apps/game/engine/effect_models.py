@@ -913,6 +913,30 @@ class HealMonsterStep(StepBase):
     all: bool = False
 
 
+class SurgeStep(StepBase):
+    """Наплыв монстров (op=surge; 3057 «Призванные в наш мир»).
+
+    `location` — локация наплыва (по умолчанию `ctx.location`, т.е.
+    локация сыщика/слуха); число монстров — по памятке фазы Мифа
+    (`mythos.mythos_scaling`). Без локации — обычный наплыв по вратам
+    текущего знака (`mythos.monster_surge`).
+    """
+
+    op: Literal["surge"] = "surge"
+    location: str | None = None
+
+
+class DrawMythosStep(StepBase):
+    """Разыграть следующую карту Мифа (op=draw_mythos; 3054).
+
+    Тянет верхнюю карту колоды мифов и разыгрывает её целиком (символы и
+    текст) через `mythos.resolve_mythos`. Пустая колода — шаг пропускается
+    (в логе `error`).
+    """
+
+    op: Literal["draw_mythos"] = "draw_mythos"
+
+
 class MoveMonsterStep(StepBase):
     """Переместить монстра (op=move_monster)."""
 
@@ -2198,6 +2222,8 @@ STEP_MODELS = (
     RemoveMonstersInLocationStep,
     SpawnMonsterStep,
     HealMonsterStep,
+    SurgeStep,
+    DrawMythosStep,
     MoveMonsterStep,
     MoveTowardStep,
     NearestLocationStep,

@@ -616,6 +616,48 @@ def monster_surge(
     return SurgeResult(symbol=symbol, spawned=spawned)
 
 
+def surge_in_location(
+    game: Game, location: str, *, rng: random.Random | None = None
+) -> SurgeResult:
+    """Наплыв монстров в одну локацию (слух 3057 «Призванные в наш мир»).
+
+    В отличие от `monster_surge` (по монстру в каждую локацию с вратами
+    текущего знака) выкладывает монстров по памятке фазы Мифа
+    (`mythos_scaling`: 1–2 игрока — 1; 3–6 — 2; 7–8 — 3) в указанную
+    локацию. Врата не открываются, даже если врат нет.
+
+    Параметры:
+        game — партия;
+        location — id локации, куда приходит наплыв;
+        rng — источник случайности (выбор карт монстров).
+
+    Возвращает `SurgeResult` (symbol/spawned); у каждого монстра
+    срабатывает триггер `on_spawn`.
+    """
+    state = _state(game)
+    scaling = mythos_scaling(game)
+    monsters = _load_monsters(state)
+    spawned: list[int] = []
+    new_monsters: list[Monster] = []
+    for _ in range(scaling.monsters):
+        token_id = _next_token_id(monsters)
+        monster = _make_monster(game, token_id, location, rng=rng)
+        monsters.append(monster)
+        new_monsters.append(monster)
+        spawned.append(token_id)
+
+    state.monsters = _dump_monsters(monsters)
+    _save_state(game, state)
+
+    # «Когда этот монстр выкладывается на поле…»
+    from apps.game.engine import effect_hooks
+
+    for monster in new_monsters:
+        effect_hooks.apply_monster_spawn(game, monster, rng=rng)
+
+    return SurgeResult(symbol=omen_symbol(game), spawned=spawned)
+
+
 # ---------------------------------------------------------------------------
 # Улики
 # ---------------------------------------------------------------------------

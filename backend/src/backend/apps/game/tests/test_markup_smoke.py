@@ -1,9 +1,9 @@
-"""Авто-smoke разметки эффектов (core.json / dl.json / investigators.json).
+"""Авто-smoke разметки эффектов (core.json / dl.json / fl.json / investigators.json).
 
 Стратегия тестирования разметки (docs/backlog.md, «Тесты разметки контента:
 гибрид + авто-smoke»): механика — юнит-тестами, сложные карты — детальными
 семантическими тестами, простые — этим авто-smoke. Здесь КАЖДАЯ размеченная
-карта из `data/effects/{core,dl,investigators}.json` прогоняется через движок
+карта из `data/effects/{core,dl,fl,investigators}.json` прогоняется через движок
 в песочнице:
 
 - все стороны карты и все триггеры (основной + `extra`);
@@ -45,7 +45,7 @@ from apps.game.models import Card, Game, Player
 from apps.users.models import User
 
 # Разметка, которую прогоняем (файлы data/effects/<имя>.json)
-MARKUP_FILES = ("core", "dl", "investigators")
+MARKUP_FILES = ("core", "dl", "fl", "investigators")
 # Детерминированный rng: провал (1) и успех (6) проверки
 RNG_VALUES = (1, 6)
 # Зоны контакта (fallback, если у карты нет зон в данных)
@@ -623,6 +623,10 @@ class MarkupSmokeTests(TestCase):
     def test_dl_smoke(self):
         """Все размеченные карты dl.json."""
         self._smoke_file("dl")
+
+    def test_fl_smoke(self):
+        """Все размеченные карты fl.json."""
+        self._smoke_file("fl")
 
     def test_investigators_smoke(self):
         """Все размеченные листы сыщиков investigators.json."""

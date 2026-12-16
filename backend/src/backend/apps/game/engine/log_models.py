@@ -440,6 +440,34 @@ class HealMonsterLog(LogEntryBase):
     healed_total: int = 0
 
 
+class SurgeLog(LogEntryBase):
+    """op=surge: наплыв монстров (3057 «Призванные в наш мир»).
+
+    `location` — локация наплыва (пусто — обычный наплыв по вратам
+    знамения); `spawned` — id выложенных монстров.
+    """
+
+    op: Literal["surge"] = "surge"
+    location: str = ""
+    symbol: str = ""
+    spawned: list[int] = Field(default_factory=list)
+
+
+class DrawMythosLog(LogEntryBase):
+    """op=draw_mythos: розыгрыш следующей карты Мифа (3054).
+
+    `card_id`/`name`/`kind` — вытянутая карта; `log` — вложенный лог её
+    розыгрыша; `error` — сообщение, если колода мифов исчерпана.
+    """
+
+    op: Literal["draw_mythos"] = "draw_mythos"
+    card_id: int | None = None
+    name: str = ""
+    kind: str = ""
+    log: list["EffectLogEntry"] = Field(default_factory=list)
+    error: str = ""
+
+
 class MoveMonsterLog(LogEntryBase):
     """op=move_monster: перемещение монстра."""
 
@@ -1220,6 +1248,8 @@ LOG_MODELS = (
     RemoveMonstersInLocationLog,
     SpawnMonsterLog,
     HealMonsterLog,
+    SurgeLog,
+    DrawMythosLog,
     MoveMonsterLog,
     MoveTowardLog,
     NearestLocationLog,
@@ -1324,6 +1354,7 @@ for _model in (
     CloseGateLog,
     ModifyDoomLog,
     SpawnMonsterLog,
+    DrawMythosLog,
     PlayDisasterLog,
     ReckoningLog,
 ):

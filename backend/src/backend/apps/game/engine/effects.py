@@ -89,6 +89,8 @@ OPS = (
     "remove_monsters_in_location",
     "spawn_monster",
     "heal_monster",
+    "surge",
+    "draw_mythos",
     "move_monster",
     "move_toward",
     "nearest_location",
@@ -2688,6 +2690,53 @@ def _op_heal_monster(
         token_id=int(token_id),
         healed=before - target.current_health,
         current_health=target.current_health,
+    )
+
+
+def _op_surge(game, step: effect_models.SurgeStep, ctx: EffectContext):
+    """Наплыв монстров (op=surge; слух 3057 «Призванные в наш мир»).
+
+    Выкладывает монстров по памятке фазы Мифа в локацию `location`
+    (по умолчанию `ctx.location` — локация сыщика/слуха). Без локации —
+    обычный наплыв по вратам текущего знамения (`mythos.monster_surge`).
+    """
+    from apps.game.engine import mythos
+
+    location = _resolve(step.location, ctx) or ctx.location
+    if not location:
+        res = mythos.monster_surge(game, rng=ctx.rng)
+        return log_models.SurgeLog(
+            symbol=res.symbol, spawned=list(res.spawned))
+    loc = _board_location(_state(game), location, ctx.location)
+    if not loc:
+        raise EffectError("Не указана локация для наплыва")
+    res = mythos.surge_in_location(game, loc, rng=ctx.rng)
+    return log_models.SurgeLog(
+        location=loc, symbol=res.symbol, spawned=list(res.spawned))
+
+
+def _op_draw_mythos(
+    game, step: effect_models.DrawMythosStep, ctx: EffectContext
+):
+    """Разыгрывает следующую карту Мифа (op=draw_mythos; 3054).
+
+    Тянет верхнюю карту колоды мифов и разыгрывает её целиком
+    (`mythos.resolve_mythos`): символы карты (знамение/расплата/врата/
+    наплыв/улики) и текст. Пустая колода — шаг пропускается (в логе
+    `error`).
+    """
+    from apps.game.engine import mythos
+
+    try:
+        res = mythos.resolve_mythos(game, rng=ctx.rng)
+    except mythos.MythosError as exc:
+        return log_models.DrawMythosLog(error=str(exc))
+    return log_models.DrawMythosLog(
+        card_id=res.card.id,
+        name=res.card.name,
+        kind=res.card.kind,
+        log=list(res.log or []),
+        error="; ".join(res.effect_errors),
     )
 
 
@@ -5364,6 +5413,8 @@ _HANDLERS = {
     "remove_monsters_in_location": _op_remove_monsters_in_location,
     "spawn_monster": _op_spawn_monster,
     "heal_monster": _op_heal_monster,
+    "surge": _op_surge,
+    "draw_mythos": _op_draw_mythos,
     "move_monster": _op_move_monster,
     "move_toward": _op_move_toward,
     "nearest_location": _op_nearest_location,

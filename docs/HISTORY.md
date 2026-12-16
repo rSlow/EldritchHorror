@@ -2711,3 +2711,55 @@ for_each_investigator ×2, close_gate_ends_rumor ×2); `test_mythos.py` —
 используют тот же список, `focus` — жетон карты, неизвестный вид —
 `ValueError`, DSL принимает `focus` и отвергает мусор).
 `manage.py check` чистый, `mark_effects --validate`: 217 карт, 0 ошибок.
+
+### Сессия 16.12.2026 (продолжение-29) — разметка Мифа других дополнений: fl (6/6) + `surge`/`draw_mythos`
+
+**Сделано:** начата разметка Мифа других дополнений. Первым закрыт
+малый набор «Забытые тайны» (fl) — все 6 карт Мифа (`data/effects/fl.json`):
+- 3052 «Жажда странствий» — `for_each_investigator` → `location_has_gate`
+  → проверка Воли −2; провал → `gain_condition code="lost_in_time"`.
+- 3053 «Доведённый до безумия» — `for_each_investigator` → `discard_items
+  select` (активы, subtype «Союзник») → `count items` → `lose sanity` →
+  `if ctx_at_least(lost_sanity, 1)` → состояние «Безумие» (как 3016/3018;
+  пустой выбор = отказ).
+- 3054 «Зло никогда не спит» — `op=draw_mythos`.
+- 3055 «Испорченное продовольствие» — `optional` (цена-выбор: взять
+  «Отравление» `code="poisoning"`, `else` → потеря 3 здоровья).
+- 3056 «Белый корабль» (слух, локация 18 — парсится из текста) —
+  `on_encounter`: проверка Внимания → `count investigators half` →
+  `optional` (цена в уликах) → `discard_ongoing` (по образцу 3047).
+- 3057 «Призванные в наш мир» (слух, локация 10) — то же с проверкой
+  Внимания −1; провал (`else`) → `op=surge` (наплыв в эту локацию).
+
+**Новые механики:**
+- `mythos.surge_in_location(game, location, rng=None)` — наплыв монстров
+  по памятке фазы Мифа (`mythos_scaling`) в ОДНУ локацию; врата не
+  открываются; у каждого монстра `on_spawn`. `op=surge` (`SurgeStep`,
+  `SurgeLog`): с `location` — `surge_in_location`, без локации — обычный
+  `monster_surge` по вратам знамения; локация по умолчанию — `ctx.location`.
+- `op=draw_mythos` (`DrawMythosStep`, `DrawMythosLog`): «вытяните и
+  разыграйте следующую карту Мифов» — `mythos.resolve_mythos` целиком
+  (символы + текст); пустая колода — шаг пропускается, причина в
+  `DrawMythosLog.error`; ошибки вложенного эффекта тоже пишутся в `error`.
+- `docs/effects.md`: строки `surge` (таблица «Монстры и поле») и
+  `draw_mythos` (рядом с `advance_omen`).
+- Авто-smoke: `fl` добавлен в `MARKUP_FILES` + `test_fl_smoke`.
+
+**Замечание (техдолг, в backlog):** `optional` в СЕРЕДИНЕ цепочки шагов —
+остаток цепочки выполняется СРАЗУ, до ответа игрока (`_stop_for_pending`
+откладывает только `item`/`items`/`check_reroll`). Такие места есть в
+core: 218 (`discard_self`), 828/830 (`flip_self`) после `optional`.
+Поэтому 3053 размечена через `discard_items select`, а не `optional`.
+
+**Тесты (+20, всего 1187 OK):** `test_mythos.py` —
+`FlMythosMarkupTests` (13: 3052 ×3, 3053 ×2, 3054 ×2, 3055 ×2, 3056 ×2,
+3057 ×2), `SurgeLocationTests` (4: масштаб по числу сыщиков, врата не
+открываются, `op=surge` с локацией и без), `DrawMythosStepTests` (2:
+розыгрыш следующей карты, пустая колода) + 1 smoke
+(`test_fl_smoke`). Изменены тесты 3053 в процессе (сначала размечено
+через `optional` — выяснилось ограничение движка).
+`manage.py check` чистый, `mark_effects --validate`: 223 карты, 0 ошибок;
+разметка применена к БД (`mark_effects --file fl.json`).
+
+**Прогресс Мифа:** размечено 57 из 217 (core 51/51, fl 6/6). Осталось 160:
+dl 22 (2 из 24), sr 20, soc 24, cir 24, utp 22, mom 26, mon 20.
