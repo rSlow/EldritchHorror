@@ -6,7 +6,7 @@ import random
 
 from django.test import TestCase
 
-from apps.game.engine import effects, mythos, reactions
+from apps.game.engine import effect_hooks, effects, mythos, reactions
 from apps.game.engine.results import (
     DoomResult,
     GateResult,
@@ -777,12 +777,22 @@ class OnSpawnMarkupTests(MythosTestBase):
 class MythosTextMarkupTests(MythosTestBase):
     """Разметка текстов карт Мифа (`on_mythos`) из data/effects/core.json.
 
-    Проверяются core-карты: 3002, 3005, 3008, 3012, 3015, 3019, 3029, 3039.
+    Проверяются core-карты: 3001, 3002, 3005, 3008, 3009, 3010, 3012,
+    3014, 3015, 3019, 3023, 3029, 3034, 3035, 3036, 3037, 3038, 3039;
+    пассивные правила активных карт 3024 (`forbid_rest`) и 3040
+    (`forbid_close_gate`) проверяются в `test_passive_rules.py`.
     В контексте текста `player_id` — ведущий сыщик.
     """
 
-    EXT_IDS = (3002, 3005, 3008, 3012, 3015, 3019, 3029, 3039)
+    EXT_IDS = (3001, 3002, 3005, 3008, 3009, 3010, 3012, 3014, 3015, 3019,
+               3023, 3029, 3034, 3035, 3036, 3037, 3038, 3039)
     _seq = 0
+
+    def _rng(self, value: int) -> random.Random:
+        """Детерминированный rng: `randint` всегда возвращает value."""
+        rng = random.Random()
+        rng.randint = lambda a, b: value
+        return rng
 
     def setUp(self):
         super().setUp()
@@ -831,6 +841,25 @@ class MythosTextMarkupTests(MythosTestBase):
 
     def _resolve(self, ext_id: int, name: str, rng=None):
         self._text_card(ext_id, name)
+        return mythos.resolve_mythos(self.game, rng=rng or random.Random(1))
+
+    def _ongoing_card(self, ext_id: int, name: str,
+                      kind: str = "Процесс") -> Card:
+        """Карта-Процесс/слух с разметкой (без символов) в колоде мифов."""
+        card = Card.objects.create(
+            external_id=ext_id, name=name, card_type="Карта Мифа",
+            data={"meta": {"Признак": kind},
+                  "sides": [{"body_text": "текст"}], "symbols": []},
+            effect=self._load_effect(ext_id),
+        )
+        self.state()["mythos_deck"].append({"card_id": card.id, "name": name})
+        self.game.save(update_fields=["state"])
+        return card
+
+    def _resolve_ongoing(self, ext_id: int, name: str,
+                         kind: str = "Процесс", rng=None):
+        """Разыгрывает карту Мифа, которая остаётся активной в игре."""
+        self._ongoing_card(ext_id, name, kind)
         return mythos.resolve_mythos(self.game, rng=rng or random.Random(1))
 
     def test_markup_valid(self):
@@ -1019,6 +1048,198 @@ class MythosTextMarkupTests(MythosTestBase):
         self.assertEqual(
             [c["name"] for c in inv["inventory"]["conditions"]],
             ["Благословение"])
+
+    # --- 3001 «Древние хранители» ---
+
+    def test_3001_spawns_two_monsters_in_expedition_location(self):
+        self.state()["expedition"] = {"location_id": "amazon"}
+        self.game.save(update_fields=["state"])
+        res = self._resolve(3001, "Древние хранители")
+        self.assertEqual(res.effect_errors, [])
+        monsters = self.state()["monsters"]
+        self.assertEqual(len(monsters), 2)
+        self.assertEqual({m["location_id"] for m in monsters}, {"amazon"})
+
+    def test_3001_no_expedition_spawns_nothing(self):
+        res = self._resolve(3001, "Древние хранители")
+        self.assertEqual(res.effect_errors, [])
+        self.assertEqual(self.state()["monsters"], [])
+
+    # --- 3009 «Звёзды сбивают с толку» ---
+
+    def test_3009_moves_omen_back_and_raises_doom_for_matching_gates(self):
+        # omen=0 («зелёный»), −1 деление → индекс 3 («синий»)
+        self.add_gate("arkham", "синий")
+        self.add_gate("london", "синий")
+        self.add_gate("amazon", "красный")
+        res = self._resolve(3009, "Звёзды сбивают с толку")
+        self.assertEqual(res.effect_errors, [])
+        self.assertEqual(self.state()["omen"], 3)
+        self.assertEqual(self.state()["doom"], 17)
+
+    # --- 3010 «Неусыпная слежка» ---
+
+    def test_3010_low_roll_loses_health_and_sanity(self):
+        res = self._resolve(3010, "Неусыпная слежка", rng=self._rng(1))
+        self.assertEqual(res.effect_errors, [])
+        inv = self._inv_of(self.player.id)
+        self.assertEqual((inv["health"], inv["sanity"]), (3, 3))
+
+    def test_3010_mid_roll_ambush(self):
+        self._resolve(3010, "Неусыпная слежка", rng=self._rng(3))
+        pending = reactions.get_pending(self.game)
+        self.assertIsNotNone(pending)
+        self.assertEqual(pending.kind, "combat")
+        inv = self._inv_of(self.player.id)
+        self.assertEqual((inv["health"], inv["sanity"]), (5, 5))
+
+    def test_3010_high_roll_nothing_happens(self):
+        self._resolve(3010, "Неусыпная слежка", rng=self._rng(6))
+        self.assertIsNone(reactions.get_pending(self.game))
+        inv = self._inv_of(self.player.id)
+        self.assertEqual((inv["health"], inv["sanity"]), (5, 5))
+
+    # --- 3014 «Помощь Серебряных Сумерек» ---
+
+    def test_3014_each_investigator_chooses_one_effect(self):
+        other = self._add_investigator()
+        res = self._resolve(3014, "Помощь Серебряных Сумерек")
+        self.assertEqual(res.effect_errors, [])
+        queue = reactions.get_pending_queue(self.game)
+        self.assertEqual(len(queue), 2)
+        self.assertEqual({p.kind for p in queue}, {"choose_effect"})
+        for _ in range(2):
+            pending = reactions.get_pending(self.game)
+            reactions.resolve(
+                self.game, pending.player_id, pending.id, apply=True,
+                choice={"variant": 0})
+        for pid in (self.player.id, other.id):
+            self.assertEqual(len(self._inv_of(pid)["inventory"]["clues"]), 1)
+
+    # --- 3023 «Разорванный на куски» ---
+
+    def test_3023_loses_health_per_matching_gate(self):
+        self.add_gate("arkham", "зелёный")   # omen=0 → «зелёный»
+        self.add_gate("london", "зелёный")
+        self.add_gate("amazon", "красный")
+        other = self._add_investigator()
+        res = self._resolve(3023, "Разорванный на куски")
+        self.assertEqual(res.effect_errors, [])
+        for pid in (self.player.id, other.id):
+            self.assertEqual(self._inv_of(pid)["health"], 3)
+
+    # --- 3035 «Пространственная нестабильность» ---
+
+    def test_3035_discards_matching_gates_and_raises_doom(self):
+        self.add_gate("arkham", "зелёный")
+        self.add_gate("london", "зелёный")
+        self.add_gate("amazon", "красный")
+        res = self._resolve(3035, "Пространственная нестабильность")
+        self.assertEqual(res.effect_errors, [])
+        self.assertEqual(self.state()["doom"], 17)
+        self.assertEqual(
+            [g["location_id"] for g in self.state()["gates"]], ["amazon"])
+
+    # --- 3036 «Нет покоя павшим» ---
+
+    def test_3036_removes_defeated_investigators_and_their_items(self):
+        other = self._add_investigator()
+        asset = Card.objects.create(
+            external_id=96330, name="Тяжёлый крест", card_type="Актив",
+            subtype="Вещь", cost=1, data={"meta": {}}, effect={})
+        inv = self._inv_of(other.id)
+        inv["defeated"] = True
+        inv["inventory"]["assets"].append(
+            {"card_id": asset.id, "name": "Тяжёлый крест", "side": 0})
+        self.game.save(update_fields=["state"])
+        res = self._resolve(3036, "Нет покоя павшим")
+        self.assertEqual(res.effect_errors, [])
+        self.assertNotIn(str(other.id), self.state()["investigators"])
+        self.assertIn(str(self.player.id), self.state()["investigators"])
+
+    # --- 3037 «Гнездо порока» ---
+
+    def _artifact_card(self) -> Card:
+        card = Card.objects.create(
+            external_id=96340, name="Странный камень", card_type="Артефакт",
+            data={"meta": {}}, effect={})
+        self.state()["artifact_deck"] = {"cards": [card.id], "discard": []}
+        self.game.save(update_fields=["state"])
+        return card
+
+    def test_3037_artifact_and_low_roll_penalty(self):
+        self._artifact_card()
+        res = self._resolve(3037, "Гнездо порока", rng=self._rng(1))
+        self.assertEqual(res.effect_errors, [])
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(
+            [a["name"] for a in inv["inventory"]["artifacts"]],
+            ["Странный камень"])
+        self.assertEqual((inv["health"], inv["sanity"]), (3, 3))
+
+    def test_3037_high_roll_keeps_health(self):
+        self._artifact_card()
+        res = self._resolve(3037, "Гнездо порока", rng=self._rng(6))
+        self.assertEqual(res.effect_errors, [])
+        inv = self._inv_of(self.player.id)
+        self.assertEqual((inv["health"], inv["sanity"]), (5, 5))
+
+    # --- 3038 «Покупка информации» ---
+
+    def test_3038_clues_equal_successes(self):
+        res = self._resolve(3038, "Покупка информации", rng=self._rng(6))
+        self.assertEqual(res.effect_errors, [])
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(len(inv["inventory"]["clues"]), 2)
+
+    def test_3038_failed_check_gives_no_clues(self):
+        res = self._resolve(3038, "Покупка информации", rng=self._rng(1))
+        self.assertEqual(res.effect_errors, [])
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["inventory"]["clues"], [])
+
+    # --- 3034 «Охрана границ» (Процесс: on_enter + Расплата) ---
+
+    def _imprisonment_card(self) -> None:
+        card = Card.objects.create(
+            external_id=96334, name="Заключение", card_type="Состояние",
+            subtype="Препятствие",
+            data={"meta": {"code": "imprisonment"}})
+        self.state()["condition_deck"]["cards"].append(card.id)
+        self.game.save(update_fields=["state"])
+
+    def test_3034_enter_delays_chosen_investigator(self):
+        other = self._add_investigator()
+        res = self._resolve_ongoing(3034, "Охрана границ")
+        self.assertEqual(res.effect_errors, [])
+        self.assertEqual(len(self.state()["processes"]), 1)
+        pending = reactions.get_pending(self.game)
+        self.assertIsNotNone(pending)
+        self.assertEqual(pending.kind, "player")
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            choice={"player_id": other.id})
+        self.assertTrue(self._inv_of(other.id)["delayed"])
+        self.assertFalse(self._inv_of(self.player.id)["delayed"])
+
+    def test_3034_single_investigator_delayed_without_question(self):
+        self._resolve_ongoing(3034, "Охрана границ")
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertTrue(self._inv_of(self.player.id)["delayed"])
+
+    def test_3034_reckoning_failed_check_delays_and_imprisons(self):
+        self._imprisonment_card()
+        self._resolve_ongoing(3034, "Охрана границ")
+        # Сбрасываем задержание от входа в игру, чтобы увидеть Расплату
+        self.state()["investigators"][str(self.player.id)]["delayed"] = False
+        self.game.save(update_fields=["state"])
+        effect_hooks.apply_reckoning(self.game, rng=self._rng(1))
+        inv = self._inv_of(self.player.id)
+        self.assertTrue(inv["delayed"])
+        self.assertEqual(
+            [c["name"] for c in inv["inventory"]["conditions"]],
+            ["Заключение"])
+        self.assertEqual(self.state()["processes"], [])
 
 
 class MythosKindTests(MythosTestBase):

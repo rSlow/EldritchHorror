@@ -5629,6 +5629,16 @@
       "trigger": "on_acquire"
     }
   },
+  "3001": {
+    "steps": [
+      {
+        "count": 2,
+        "location": "expedition",
+        "op": "spawn_monster"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
   "3002": {
     "steps": [
       {
@@ -5728,6 +5738,51 @@
     ],
     "trigger": "on_mythos"
   },
+  "3009": {
+    "steps": [
+      {
+        "op": "advance_omen",
+        "steps": -1
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3010": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "branches": [
+              {
+                "max": 2,
+                "min": 1,
+                "steps": [
+                  {
+                    "health": 2,
+                    "op": "lose",
+                    "sanity": 2,
+                    "target": "self"
+                  }
+                ]
+              },
+              {
+                "max": 5,
+                "min": 3,
+                "steps": [
+                  {
+                    "op": "ambush"
+                  }
+                ]
+              }
+            ],
+            "op": "roll_die"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
   "3012": {
     "steps": [
       {
@@ -5735,6 +5790,52 @@
         "op": "gain_item",
         "subtype": "Союзник",
         "target": "self"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3014": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "choose_effect",
+            "prompt": "Выберите, что сделать: получить 1 улику, взять 1 актив или взять 1 заклинание",
+            "variants": [
+              {
+                "label": "Получить 1 улику",
+                "steps": [
+                  {
+                    "clues": 1,
+                    "op": "gain",
+                    "target": "self"
+                  }
+                ]
+              },
+              {
+                "label": "Взять 1 актив",
+                "steps": [
+                  {
+                    "item_type": "asset",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              },
+              {
+                "label": "Взять 1 заклинание",
+                "steps": [
+                  {
+                    "item_type": "spell",
+                    "op": "gain_item",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       }
     ],
     "trigger": "on_mythos"
@@ -5796,12 +5897,176 @@
     ],
     "trigger": "on_mythos"
   },
+  "3023": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "count",
+            "symbol": "omen",
+            "what": "gates"
+          },
+          {
+            "health": "$ctx.count",
+            "op": "lose",
+            "target": "self"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3024": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "op": "discard_ongoing"
+          }
+        ],
+        "trigger": "on_reckoning"
+      }
+    ],
+    "steps": [
+      {
+        "op": "forbid_rest"
+      }
+    ],
+    "trigger": "passive"
+  },
   "3029": {
     "steps": [
       {
         "code": "debt",
         "op": "gain_condition",
         "target": "self"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3034": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "op": "for_each_investigator",
+            "steps": [
+              {
+                "condition": {
+                  "type": "location_type",
+                  "value": "city"
+                },
+                "op": "if",
+                "then": [
+                  {
+                    "else": [
+                      {
+                        "op": "delay",
+                        "target": "self"
+                      },
+                      {
+                        "code": "imprisonment",
+                        "op": "gain_condition",
+                        "target": "self"
+                      }
+                    ],
+                    "op": "check",
+                    "skill": "Внимание",
+                    "then": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "discard_ongoing"
+          }
+        ],
+        "trigger": "on_reckoning"
+      }
+    ],
+    "steps": [
+      {
+        "exclude_self": false,
+        "op": "choose_player",
+        "prompt": "Выберите сыщика, который становится задержан",
+        "steps": [
+          {
+            "op": "delay",
+            "target": "$choice.player_id"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_enter"
+  },
+  "3035": {
+    "steps": [
+      {
+        "op": "count",
+        "symbol": "omen",
+        "what": "gates"
+      },
+      {
+        "amount": "$ctx.count",
+        "op": "modify_doom"
+      },
+      {
+        "op": "discard_gates",
+        "symbol": "omen"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3036": {
+    "steps": [
+      {
+        "op": "discard_defeated",
+        "remove": true
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3037": {
+    "steps": [
+      {
+        "item_type": "artifact",
+        "op": "gain_item",
+        "target": "self"
+      },
+      {
+        "branches": [
+          {
+            "max": 2,
+            "min": 1,
+            "steps": [
+              {
+                "health": 2,
+                "op": "lose",
+                "sanity": 2,
+                "target": "self"
+              }
+            ]
+          }
+        ],
+        "op": "roll_die"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3038": {
+    "steps": [
+      {
+        "op": "check",
+        "skill": "Общение",
+        "then": [
+          {
+            "clues": "$ctx.successes",
+            "op": "gain",
+            "target": "self"
+          }
+        ]
       }
     ],
     "trigger": "on_mythos"
@@ -5815,6 +6080,14 @@
       }
     ],
     "trigger": "on_mythos"
+  },
+  "3040": {
+    "steps": [
+      {
+        "op": "forbid_close_gate"
+      }
+    ],
+    "trigger": "passive"
   },
   "3602": {
     "back": {

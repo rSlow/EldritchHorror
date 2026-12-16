@@ -13,6 +13,10 @@
 
 from __future__ import annotations
 
+import io
+import json
+import random
+
 from django.test import TestCase
 
 from apps.game.engine import (
@@ -162,6 +166,32 @@ class ForbidCloseGateTests(PassiveRulesBase):
         logs = effects.apply_steps(
             self.game, [{"op": "close_gate", "location": "arkham"}])
         self.assertFalse(logs[0].forbidden)
+
+
+class MythosPassiveMarkupTests(PassiveRulesBase):
+    """Реальные пассивные карты Мифа из `core.json`: 3024 и 3040."""
+
+    def _load(self, ext_id: int) -> dict:
+        """Разметка карты из `data/effects/core.json`."""
+        data = json.load(io.open("data/effects/core.json", encoding="utf-8"))
+        return data[str(ext_id)]
+
+    def test_3024_real_markup_forbids_rest_and_discards_on_reckoning(self):
+        card = self.activate(
+            self.make_mythos(self._load(3024), name="Под наблюдением"))
+        with self.assertRaises(actions.ActionError):
+            actions.do_rest(self.game, 1)
+        self.assertEqual(
+            [p["card_id"] for p in self.game.state["processes"]], [card.id])
+        effect_hooks.apply_reckoning(self.game, rng=random.Random(1))
+        self.assertEqual(self.game.state["processes"], [])
+
+    def test_3040_real_markup_forbids_close_gate(self):
+        self.activate(
+            self.make_mythos(self._load(3040), name="Таинственное сияние"))
+        logs = effects.apply_steps(
+            self.game, [{"op": "close_gate", "location": "arkham"}])
+        self.assertTrue(logs[0].forbidden)
 
 
 class ForbidExpeditionTests(PassiveRulesBase):
