@@ -17,7 +17,10 @@
   врата → Контакт в Ином мире; улика → Поисковый контакт (на антарктическом
   поле — своя колода «Поисковый контакт в Антарктиде»);
   жетон экспедиции → Экспедиционный контакт; жетон руин → Контакт в
-  таинственных руинах; слух → Особый контакт (слух).
+  таинственных руинах; слух → контакт самого слуха (`kind="rumor:<id>"`,
+  применяется его `on_encounter`: «В качестве контакта сыщик в локации N
+  может …»); у слуха без разметки контакта — прежний fallback «Особый
+  контакт» (колода `SPECIAL`).
 - Поисковые колоды (`search`, `antarctica`) НЕ считаются базовыми, даже
   если перечислены в `world.json` у локации (у антарктических локаций
   карта мира перечисляет и базовую, и поисковую колоды): они доступны
@@ -59,6 +62,54 @@ class EncounterError(Exception):
 # («Поисковый контакт в Антарктиде»), в остальных локациях — общая.
 SEARCH_DECKS = frozenset({EncounterDeck.SEARCH, EncounterDeck.ANTARCTICA})
 FIELD_SEARCH_DECKS = {"antarctica": EncounterDeck.ANTARCTICA}
+
+# Контакт самого слуха: код вида «rumor:<card_id>» (не колода — эффект
+# берётся с активной карты Мифа, триггер on_encounter).
+RUMOR_KIND_PREFIX = "rumor:"
+
+
+def rumor_kind(card_id: int) -> str:
+    """Код контакта слуха для активной карты Мифа (`rumor:<card_id>`)."""
+    return f"{RUMOR_KIND_PREFIX}{int(card_id)}"
+
+
+def is_rumor_encounter_kind(kind: str) -> bool:
+    """Является ли код контакта контактом слуха (`rumor:<id>`)."""
+    return isinstance(kind, str) and kind.startswith(RUMOR_KIND_PREFIX)
+
+
+def _rumor_card_id(kind: str) -> int:
+    """id карты слуха из кода контакта `rumor:<card_id>` (0 — не разобрать)."""
+    try:
+        return int(kind[len(RUMOR_KIND_PREFIX):])
+    except (TypeError, ValueError):
+        return 0
+
+
+def effect_has_encounter(effect: dict | None) -> bool:
+    """Есть ли в разметке карты триггер `on_encounter` (любая сторона).
+
+    Проверяет основной триггер стороны (`front`/`back` или плоский эффект)
+    и дополнительные (`extra`). Нужно, чтобы отличить слух с собственным
+    контактом (3042/3045/3047/3050) от слуха без разметки.
+    """
+    if not isinstance(effect, dict) or not effect:
+        return False
+    if "front" in effect or "back" in effect:
+        sides = [effect.get("front"), effect.get("back")]
+    else:
+        sides = [effect]
+    for side in sides:
+        if not isinstance(side, dict):
+            continue
+        if str(side.get("trigger") or "") == EffectTrigger.ON_ENCOUNTER.value:
+            return True
+        for extra in side.get("extra") or []:
+            if (isinstance(extra, dict)
+                    and str(extra.get("trigger") or "")
+                    == EffectTrigger.ON_ENCOUNTER.value):
+                return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -157,7 +208,9 @@ def available_encounters(game: Game, player_id: int) -> list[EncounterOption]:
                       поле — «Поисковый контакт в Антарктиде»);
         "expedition"— жетон текущей экспедиции;
         "ruins"     — жетон таинственных руин;
-        "rumor"     — активный слух (Особый контакт).
+        "rumor"     — активный слух (контакт самого слуха
+                      `rumor:<id>`; у слуха без разметки — «Особый
+                      контакт» из колоды `SPECIAL`).
     """
     if pending_combat(game, player_id):
         return []
@@ -209,7 +262,24 @@ def available_encounters(game: Game, player_id: int) -> list[EncounterOption]:
     if _has_ruins(state, location):
         add(EncounterDeck.RUINS, "ruins")
     if _has_rumor(state, location):
-        add(EncounterDeck.SPECIAL, "rumor")
+        # Контакт самого слуха («В качестве контакта сыщик в локации N
+        # может …»): у карты слуха есть разметка on_encounter. У слуха без
+        # разметки — прежний fallback «Особый контакт» (колода SPECIAL).
+        unmarked_rumor = False
+        for rumor in state.rumors:
+            if rumor.location_id != location:
+                continue
+            card = Card.objects.filter(id=rumor.card_id).first()
+            if card is not None and effect_has_encounter(card.effect):
+                kind = rumor_kind(rumor.card_id)
+                if kind not in seen:
+                    seen.add(kind)
+                    result.append(EncounterOption(
+                        kind=kind, card_type=card.card_type, source="rumor"))
+            else:
+                unmarked_rumor = True
+        if unmarked_rumor:
+            add(EncounterDeck.SPECIAL, "rumor")
     if any(a.location_id == location for a in state.adventures):
         add(EncounterDeck.SPECIAL, "adventure")
 
@@ -327,6 +397,11 @@ def resolve_encounter(
     if not is_encounter_available(game, player_id, kind):
         raise EncounterError(f"Контакт «{kind}» недоступен в этой локации")
 
+    if is_rumor_encounter_kind(kind):
+        return resolve_rumor_encounter(
+            game, player_id, kind, zone=zone, choice=choice,
+            use_options=use_options, rng=rng)
+
     if not ignore_ambush and effect_hooks.ongoing_has_passive_op(
             game, "search_ambush") and _is_search_kind(kind):
         # «Если сыщик должен разыграть поисковый контакт, вместо этого
@@ -368,11 +443,73 @@ def resolve_encounter(
     )
 
 
+def resolve_rumor_encounter(
+    game: Game,
+    player_id: int,
+    kind: str,
+    *,
+    zone: str | None = None,
+    choice: Choice | None = None,
+    use_options: list[str] | None = None,
+    rng: random.Random | None = None,
+) -> EncounterResult:
+    """Разыгрывает контакт самого слуха (`kind="rumor:<card_id>"`).
+
+    Контакт слуха — это текст активной карты Мифа («В качестве контакта
+    сыщик в локации N может …»): вместо вытягивания карты из колоды
+    применяется триггер `on_encounter` карты слуха. В контекст передаются
+    `ongoing_card_id`/`source_card_id` этой карты (чтобы «прекратите этот
+    слух» работало через `discard_ongoing`), локация сыщика, зона и выбор
+    игрока. Карта из колоды не тянется.
+
+    Возвращает `EncounterResult` (card — карта слуха, text — её текст).
+    """
+    state = _state(game)
+    card_id = _rumor_card_id(kind)
+    location = _location(game, player_id)
+    entry = next(
+        (r for r in state.rumors
+         if int(r.card_id) == card_id and r.location_id == location),
+        None,
+    )
+    if entry is None:
+        raise EncounterError("Слух недоступен в этой локации")
+    card = Card.objects.filter(id=card_id).first()
+    if card is None:
+        raise EncounterError(f"Карта слуха {card_id} не найдена")
+
+    ctx = EffectContext(
+        player_id=player_id,
+        location=location,
+        zone=zone,
+        encounter_kind=kind,
+        choice=choice or {},
+        use_options=list(use_options or []),
+        rng=rng,
+        ongoing_card_id=card_id,
+        source_card_id=card_id,
+    )
+    res = effect_hooks.apply_card_effect(
+        game, card, player_id=player_id,
+        trigger=EffectTrigger.ON_ENCOUNTER, side=0, ctx=ctx,
+    )
+    return EncounterResult(
+        card=EncounterCardInfo(
+            id=card.id, name=card.name, card_type=card.card_type),
+        text=_card_text(card, zone),
+        zone=zone,
+        log=res.log,
+        effect_errors=[res.error] if res.error else [],
+    )
+
+
 def _card_text(card: Card, zone: str | None = None) -> str:
     """Текст лицевой стороны карты контакта (для лога/UI).
 
     У контактов текст разбит по зонам (Город/Глушь/Море). Если zone задан —
     возвращаем текст этой зоны; иначе — все зоны через пустую строку.
+    Для карт Мифа (контакт слуха) зон нет — берём `body_text` стороны
+    (или тексты `parts`).
     """
     sides = (card.data or {}).get("sides") or []
     if not sides:
@@ -383,4 +520,13 @@ def _card_text(card: Card, zone: str | None = None) -> str:
             if isinstance(z, dict) and z.get("name") == zone:
                 return z.get("text", "")
     texts = [z.get("text", "") for z in zones if isinstance(z, dict)]
-    return "\n\n".join(t for t in texts if t)
+    if texts:
+        return "\n\n".join(t for t in texts if t)
+    body = sides[0].get("body_text")
+    if body:
+        return str(body)
+    parts = sides[0].get("parts") or []
+    return "\n\n".join(
+        str(p.get("text") or "") for p in parts
+        if isinstance(p, dict) and p.get("text")
+    )

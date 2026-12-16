@@ -28,6 +28,26 @@ SUCCESS_MIN = 5
 DICE_FACES = 6
 
 
+class OnesRng:
+    """Заглушка rng: на всех бросках кубиков выпадает 1.
+
+    Нужна разметке «считая, что на всех бросках выпадают единицы»
+    (3027 «Связанный тёмной волной»: Расплата состояний). Всё, что не
+    бросок кубика (`shuffle`, `choice`), делегируется обычному rng.
+    """
+
+    def __init__(self, inner: random.Random | None = None) -> None:
+        self._inner = inner if inner is not None else random.Random()
+
+    def randint(self, a: int, b: int) -> int:
+        """Всегда минимальное значение диапазона (для d6 это 1)."""
+        return int(a)
+
+    def __getattr__(self, name: str):
+        """Остальные методы (choice/shuffle/…) — у обычного rng."""
+        return getattr(self._inner, name)
+
+
 @dataclass
 class CheckResult:
     """Результат проверки навыка.

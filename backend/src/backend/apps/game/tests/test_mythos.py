@@ -6,7 +6,7 @@ import random
 
 from django.test import TestCase
 
-from apps.game.engine import effect_hooks, effects, mythos, reactions
+from apps.game.engine import encounters, effect_hooks, effects, mythos, reactions
 from apps.game.engine.results import (
     DoomResult,
     GateResult,
@@ -785,9 +785,10 @@ class MythosTextMarkupTests(MythosTestBase):
     В контексте текста `player_id` — ведущий сыщик.
     """
 
-    EXT_IDS = (3001, 3002, 3004, 3005, 3008, 3009, 3010, 3012, 3013, 3014,
-               3015, 3016, 3017, 3018, 3019, 3023, 3028, 3029, 3032, 3033,
-               3034, 3035, 3036, 3037, 3038, 3039, 3041, 3043, 3049, 3051)
+    EXT_IDS = (3001, 3002, 3003, 3004, 3005, 3006, 3008, 3009, 3010, 3012,
+               3013, 3014, 3015, 3016, 3017, 3018, 3019, 3020, 3023, 3025,
+               3027, 3028, 3029, 3031, 3032, 3033, 3034, 3035, 3036, 3037,
+               3038, 3039, 3041, 3042, 3043, 3045, 3047, 3049, 3050, 3051)
     _seq = 0
 
     def _rng(self, value: int) -> random.Random:
@@ -1581,6 +1582,316 @@ class MythosTextMarkupTests(MythosTestBase):
         self.assertEqual(len(self.state()["rumors"]), 1)
         deck = self.state()["encounter_decks"]["expedition"]
         self.assertEqual(deck["cards"], [other.id])
+
+
+    # --- Механики блока 17: has_item по подтипу, reckoning.scope,
+    #     контакт слуха, сброс улик с ограничением ---
+
+    def _condition_card(self, ext_id: int, name: str, subtype: str,
+                        code: str = "test") -> Card:
+        """Карта состояния с признаком (без добавления в колоду)."""
+        return Card.objects.create(
+            external_id=ext_id, name=name, card_type="Состояние",
+            subtype=subtype, data={"meta": {"code": code}})
+
+    def _condition_in_deck(self, ext_id: int, name: str, subtype: str,
+                           code: str = "test") -> Card:
+        """Карта состояния + в колоде состояний партии."""
+        card = self._condition_card(ext_id, name, subtype, code)
+        self.state()["condition_deck"]["cards"].append(card.id)
+        self.game.save(update_fields=["state"])
+        return card
+
+    def _add_condition_item(self, pid: int, name: str, subtype: str,
+                            card: Card) -> None:
+        inv = self._inv_of(pid)
+        inv["inventory"]["conditions"].append({
+            "card_id": card.id, "name": name, "subtype": subtype, "side": 0})
+        self.game.save(update_fields=["state"])
+
+    def _add_object(self, ext_id: int, card_type: str, name: str = "Вещь",
+                    subtype: str = "", effect=None) -> Card:
+        """Карта-объект (актив/состояние/монстр/карта Мифа) в БД."""
+        return Card.objects.create(
+            external_id=ext_id, name=name, card_type=card_type,
+            subtype=subtype, data={"meta": {}}, effect=effect or {})
+
+    # --- 3003 «Становится только хуже» ---
+
+    def test_3003_loses_by_conditions_and_clamped_clues(self):
+        other = self._add_investigator()
+        injury = self._condition_card(96701, "Травма", "Травма", "injury")
+        madness = self._condition_card(96702, "Безумие", "Безумие", "madness")
+        agreement = self._condition_card(
+            96703, "Соглашение", "Соглашение", "agreement")
+        self._add_condition_item(self.player.id, "Травма", "Травма", injury)
+        self._add_condition_item(self.player.id, "Безумие", "Безумие", madness)
+        self._add_condition_item(
+            self.player.id, "Соглашение", "Соглашение", agreement)
+        self._inv_of(self.player.id)["inventory"]["clues"] = [
+            {"location_id": ""}]
+        self._inv_of(other.id)["inventory"]["clues"] = [{"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        res = self._resolve(3003, "Становится только хуже")
+        self.assertEqual(res.effect_errors, [])
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["health"], 4)
+        self.assertEqual(inv["sanity"], 4)
+        self.assertEqual(inv["inventory"]["clues"], [])
+        other_inv = self._inv_of(other.id)
+        self.assertEqual(other_inv["health"], 5)
+        self.assertEqual(other_inv["sanity"], 5)
+        self.assertEqual(len(other_inv["inventory"]["clues"]), 1)
+
+    # --- 3006 «Буря» ---
+
+    def test_3006_discards_clues_equal_rumors(self):
+        other = self._add_investigator()
+        self.state()["rumors"] = [
+            {"card_id": 1, "location_id": "arkham"},
+            {"card_id": 2, "location_id": "london"},
+        ]
+        self._inv_of(self.player.id)["inventory"]["clues"] = [
+            {"location_id": ""}] * 3
+        self._inv_of(other.id)["inventory"]["clues"] = [{"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        res = self._resolve(3006, "Буря")
+        self.assertEqual(res.effect_errors, [])
+        self.assertEqual(
+            len(self._inv_of(self.player.id)["inventory"]["clues"]), 1)
+        self.assertEqual(self._inv_of(other.id)["inventory"]["clues"], [])
+
+    # --- 3020 «Аресты по делу об убийствах» ---
+
+    def test_3020_city_with_weapon_fail_discards_weapon_and_imprisons(self):
+        self._imprisonment_card()
+        other = self._add_investigator()
+        weapon = self._add_object(96720, "Актив", "Нож", "Вещь — Оружие")
+        self._inv_of(self.player.id)["inventory"]["assets"].append({
+            "card_id": weapon.id, "name": "Нож",
+            "subtype": "Вещь — Оружие", "side": 0})
+        self.game.save(update_fields=["state"])
+        res = self._resolve(
+            3020, "Аресты по делу об убийствах", rng=self._rng(1))
+        self.assertEqual(res.effect_errors, [])
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["inventory"]["assets"], [])
+        self.assertEqual(
+            [c["code"] for c in inv["inventory"]["conditions"]],
+            ["imprisonment"])
+        self.assertEqual(self._inv_of(other.id)["inventory"]["conditions"], [])
+
+    def test_3020_success_keeps_weapon(self):
+        self._imprisonment_card()
+        weapon = self._add_object(96721, "Актив", "Нож", "Вещь — Оружие")
+        self._inv_of(self.player.id)["inventory"]["assets"].append({
+            "card_id": weapon.id, "name": "Нож",
+            "subtype": "Вещь — Оружие", "side": 0})
+        self.game.save(update_fields=["state"])
+        res = self._resolve(
+            3020, "Аресты по делу об убийствах", rng=self._rng(6))
+        self.assertEqual(res.effect_errors, [])
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(len(inv["inventory"]["assets"]), 1)
+        self.assertEqual(inv["inventory"]["conditions"], [])
+
+    # --- 3025 «Нарастающий ужас» ---
+
+    def test_3025_reckoning_monsters_twice(self):
+        monster = self._add_object(96725, "Монстр", "Гуль", effect={
+            "back": {"trigger": "on_reckoning", "steps": [
+                {"op": "modify_doom", "amount": 1}]}})
+        self.state()["monsters"] = [{
+            "token_id": 1, "card_id": monster.id, "name": "Гуль",
+            "location_id": "arkham", "toughness": 2, "current_health": 0,
+            "horror": None, "damage": None, "epic": False, "abilities": []}]
+        rumor = self._add_object(96726, "Карта Мифа", "Слух", effect={
+            "trigger": "on_reckoning", "steps": [
+                {"op": "place_card_token", "kind": "clue"}]})
+        self.state()["rumors"] = [{
+            "card_id": rumor.id, "name": "Слух", "location_id": "arkham"}]
+        self.game.save(update_fields=["state"])
+        before = self.state()["doom"]
+        res = self._resolve(3025, "Нарастающий ужас")
+        self.assertEqual(res.effect_errors, [])
+        self.assertEqual(self.state()["doom"], before + 2)
+        self.assertEqual(
+            self.state()["rumors"][0].get("tokens", {}).get("clue", 0), 0)
+
+    # --- 3027 «Связанный тёмной волей» ---
+
+    def test_3027_reckoning_conditions_with_ones(self):
+        cond = self._add_object(96727, "Состояние", "Связанный", effect={
+            "trigger": "on_reckoning", "steps": [{
+                "op": "check", "target": "self", "skill": "Воля",
+                "then": [{"op": "gain", "target": "self", "clues": 1}],
+                "else": [{"op": "lose", "target": "self", "sanity": 1}],
+            }]})
+        self._add_condition_item(
+            self.player.id, "Связанный", "Напасть", cond)
+        monster = self._add_object(96728, "Монстр", "Гуль", effect={
+            "back": {"trigger": "on_reckoning", "steps": [
+                {"op": "modify_doom", "amount": 1}]}})
+        self.state()["monsters"] = [{
+            "token_id": 1, "card_id": monster.id, "name": "Гуль",
+            "location_id": "arkham", "toughness": 2, "current_health": 0,
+            "horror": None, "damage": None, "epic": False, "abilities": []}]
+        self.game.save(update_fields=["state"])
+        before_doom = self.state()["doom"]
+        res = self._resolve(3027, "Связанный тёмной волей", rng=self._rng(6))
+        self.assertEqual(res.effect_errors, [])
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["sanity"], 4)
+        self.assertEqual(inv["inventory"]["clues"], [])
+        self.assertEqual(self.state()["doom"], before_doom)
+
+    # --- 3031 «Неожиданное предательство» ---
+
+    def test_3031_ally_holder_loses_health_and_ally(self):
+        other = self._add_investigator()
+        ally = self._add_object(96731, "Актив", "Доктор", "Союзник")
+        self._inv_of(self.player.id)["inventory"]["assets"].append({
+            "card_id": ally.id, "name": "Доктор",
+            "subtype": "Союзник", "side": 0})
+        self.game.save(update_fields=["state"])
+        res = self._resolve(3031, "Неожиданное предательство")
+        self.assertEqual(res.effect_errors, [])
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["health"], 2)
+        self.assertEqual(inv["inventory"]["assets"], [])
+        other_inv = self._inv_of(other.id)
+        self.assertEqual(other_inv["health"], 5)
+        self.assertEqual(other_inv["inventory"]["assets"], [])
+
+    # --- Контакт слуха: 3042 / 3045 / 3047 / 3050 ---
+
+    def _rumor_in_state(self, ext_id: int, name: str, *,
+                        location: str = "arkham", tokens=None) -> Card:
+        """Карта-слух с разметкой и активная запись в state (с жетонами)."""
+        card = Card.objects.create(
+            external_id=ext_id, name=name, card_type="Карта Мифа",
+            data={"meta": {"Признак": "Процесс — слух"},
+                  "sides": [{"body_text": "текст"}]},
+            effect=self._load_effect(ext_id))
+        self.state()["rumors"].append({
+            "card_id": card.id, "name": name, "kind": "Процесс — слух",
+            "location_id": location, "tokens": dict(tokens or {})})
+        self.game.save(update_fields=["state"])
+        return card
+
+    def test_3042_contact_success_spends_half_to_end_rumor(self):
+        self._add_investigator()
+        card = self._rumor_in_state(3042, "Растущее безумие")
+        self._inv_of(self.player.id)["inventory"]["clues"] = [
+            {"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        res = encounters.resolve_encounter(
+            self.game, self.player.id, f"rumor:{card.id}",
+            rng=self._rng(6))
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.cost.clues, 1)  # половина [2 сыщиков]
+        reactions.resolve(self.game, self.player.id, pending.id, apply=True)
+        self.assertEqual(self.state()["rumors"], [])
+        self.assertEqual(
+            self._inv_of(self.player.id)["inventory"]["clues"], [])
+
+    def test_3042_contact_fail_keeps_rumor(self):
+        card = self._rumor_in_state(3042, "Растущее безумие")
+        res = encounters.resolve_encounter(
+            self.game, self.player.id, f"rumor:{card.id}",
+            rng=self._rng(1))
+        self.assertEqual(res.effect_errors, [])
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(len(self.state()["rumors"]), 1)
+
+    def test_3042_reckoning_gains_madness_and_discards_elder_tokens(self):
+        self._condition_in_deck(96740, "Безумие", "Безумие", "madness")
+        self._rumor_in_state(
+            3042, "Растущее безумие", tokens={"elder": 2})
+        effect_hooks.apply_reckoning(self.game, rng=self._rng(1))
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(
+            [c["name"] for c in inv["inventory"]["conditions"]], ["Безумие"])
+        tokens = self.state()["rumors"][0]["tokens"]
+        self.assertEqual(tokens["elder"], 1)
+
+    def test_3045_contact_cost_reduced_by_health_tokens(self):
+        self._add_investigator()
+        card = self._rumor_in_state(
+            3045, "Эпидемия", tokens={"health": 1})
+        self._inv_of(self.player.id)["inventory"]["clues"] = [
+            {"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        res = encounters.resolve_encounter(
+            self.game, self.player.id, f"rumor:{card.id}",
+            rng=self._rng(1))
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        # 2 сыщика - 1 жетон здоровья = 1 улика
+        self.assertEqual(pending.cost.clues, 1)
+        reactions.resolve(self.game, self.player.id, pending.id, apply=True)
+        self.assertEqual(self.state()["rumors"], [])
+
+    def test_3045_reckoning_places_health_token_and_hurts_all(self):
+        other = self._add_investigator()
+        self._rumor_in_state(3045, "Эпидемия", tokens={"health": 1})
+        effect_hooks.apply_reckoning(self.game, rng=self._rng(1))
+        self.assertEqual(
+            self.state()["rumors"][0]["tokens"]["health"], 2)
+        self.assertEqual(self._inv_of(self.player.id)["health"], 3)
+        self.assertEqual(self._inv_of(other.id)["health"], 3)
+
+    def test_3047_contact_success_spends_half_to_end_rumor(self):
+        self._add_investigator()
+        card = self._rumor_in_state(
+            3047, "Миры сталкиваются", tokens={"elder": 2})
+        self._inv_of(self.player.id)["inventory"]["clues"] = [
+            {"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        res = encounters.resolve_encounter(
+            self.game, self.player.id, f"rumor:{card.id}",
+            rng=self._rng(6))
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.cost.clues, 1)
+        reactions.resolve(self.game, self.player.id, pending.id, apply=True)
+        self.assertEqual(self.state()["rumors"], [])
+
+    def test_3047_reckoning_discards_half_of_gates_elder_tokens(self):
+        self.add_gate("arkham", "синий")
+        self.add_gate("london", "зелёный")
+        self.add_gate("arkham", "красный")
+        self._rumor_in_state(
+            3047, "Миры сталкиваются", tokens={"elder": 3})
+        effect_hooks.apply_reckoning(self.game, rng=self._rng(1))
+        # половина от 3 врат = 2 (вверх)
+        self.assertEqual(
+            self.state()["rumors"][0]["tokens"]["elder"], 1)
+
+    def test_3050_contact_success_spends_half_to_end_rumor(self):
+        self._add_investigator()
+        card = self._rumor_in_state(3050, "Звёзды выстроились")
+        self._inv_of(self.player.id)["inventory"]["clues"] = [
+            {"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        res = encounters.resolve_encounter(
+            self.game, self.player.id, f"rumor:{card.id}",
+            rng=self._rng(6))
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, self.player.id, pending.id, apply=True)
+        self.assertEqual(self.state()["rumors"], [])
+
+    def test_3050_reckoning_advances_omen(self):
+        self._rumor_in_state(3050, "Звёзды выстроились")
+        before = self.state()["omen"]
+        effect_hooks.apply_reckoning(self.game, rng=self._rng(1))
+        self.assertEqual(self.state()["omen"], (before + 1) % 4)
 
 
 class MythosKindTests(MythosTestBase):

@@ -786,6 +786,12 @@ class Deck(BaseModel, Generic[T]):
         return not self.cards and not self.discard
 
 
+# Число или ссылка "$ctx.x"/"$choice.x" (разметка цены «можете»).
+# Ссылки в цене разрешаются в `effects._op_optional` ДО сохранения
+# pending, поэтому в `Game.state` попадают только числа.
+CostAmount = int | Annotated[str, Field(pattern=r"^\$")]
+
+
 class OptionalCost(BaseModel):
     """Цена необязательного шага (`op=optional`, `PendingChoice.cost`).
 
@@ -796,13 +802,18 @@ class OptionalCost(BaseModel):
     `subtype` — уточнение предмета по признаку («Союзник», «оружие»,
     «Ореол»; см. `traits.parse_traits`). Если подходящего предмета нет,
     шаг не предлагается.
+
+    Количества цены могут быть ссылками `$ctx.*` (например, «потратить
+    улики в количестве, равном половине [число сыщиков]»: контакт слуха
+    3042/3047/3048/3050) — в движке они разрешаются до проверки цены и
+    до записи pending, так что в `Game.state` остаются числа.
     """
 
     model_config = ConfigDict(extra="allow", use_enum_values=True)
 
-    clues: int | None = None
-    focus: int | None = None
-    resources: int | None = None
+    clues: CostAmount | None = None
+    focus: CostAmount | None = None
+    resources: CostAmount | None = None
     item_type: ItemType | None = None
     subtype: TraitTag | None = None
 

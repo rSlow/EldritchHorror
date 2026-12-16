@@ -866,12 +866,16 @@ def apply_inventory_trigger(
     *,
     ctx: effects.EffectContext | dict[str, Any] | None = None,
     loss_guard: Any = None,
+    buckets: tuple[str, ...] | None = None,
 ) -> InventoryTriggerResult:
     """Применяет эффекты всех карт инвентаря сыщика с данным триггером.
 
     Например, `trigger="on_rest"` — пассивные эффекты состояний/активов,
     срабатывающие при отдыхе. Для каждой карты берётся её текущая сторона
     (item["side"], по умолчанию 0).
+
+    `buckets` — ограничить корзины инвентаря (например, `("conditions",)`
+    для Расплаты только состояний — 3027 «Связанный тёмной волей»).
 
     Возвращает `InventoryTriggerResult` (модель).
     """
@@ -885,7 +889,7 @@ def apply_inventory_trigger(
     log: list[EffectLogEntry] = []
     errors: list[EffectRunError] = []
 
-    for bucket in INVENTORY_BUCKETS:
+    for bucket in (buckets if buckets is not None else INVENTORY_BUCKETS):
         for item in list(getattr(inv.inventory, bucket)):
             card_id = item.card_id
             if card_id is None:
@@ -913,8 +917,9 @@ def apply_reckoning(
     game: Game,
     *,
     rng: Any = None,
+    scope: str = "all",
 ) -> ReckoningResult:
-    """Расплата: применяет эффекты on_reckoning всех источников на поле.
+    """Расплата: применяет эффекты on_reckoning источников на поле.
 
     По правилам в фазе Мифа (шаг «Расплата») срабатывает всё с красным
     значком: монстры на поле, Древний, слухи/процессы, а также карты в
@@ -923,13 +928,33 @@ def apply_reckoning(
     Для каждого источника берётся его карта (Card.effect) и применяется
     сторона с trigger="on_reckoning".
 
+    `scope` ограничивает источники: `all` — все (по умолчанию),
+    `monsters` — только монстры на поле, `mythos` — только активные
+    карты Мифа (слухи/процессы), `conditions` — только состояния в
+    инвентарях сыщиков («Расплата каждого монстра / каждой карты Мифа /
+    каждого состояния»: 3025/3026/3027).
+
     Возвращает `ReckoningResult` (модель). Меняет Game.state в памяти;
     сохранение/broadcast — в сервисе.
     """
+    if scope not in ("all", "monsters", "mythos", "conditions"):
+        raise ValueError(f"Неизвестный scope Расплаты: {scope}")
     state = load_game_state(game)
     applied: list[ReckoningEntry] = []
     log: list[EffectLogEntry] = []
     errors: list[EffectRunError] = []
+
+    # «Ведущий сыщик …» в Расплате (слухи/Древний/монстры) адресуется
+    # `target: "self"`: в контекст этих источников кладём ведущего.
+    lead_id = getattr(game, "lead_investigator_id", None)
+    if lead_id not in state.investigators:
+        lead_id = min(state.investigators) if state.investigators else None
+
+    def _ctx(**extra: Any) -> effects.EffectContext:
+        """Контекст источника: rng + ведущий сыщик (+ доп. поля)."""
+        if lead_id is not None:
+            extra.setdefault("player_id", int(lead_id))
+        return effects.EffectContext(rng=rng, **extra)
 
     def _run(
         card_id: int | None,
@@ -956,43 +981,48 @@ def apply_reckoning(
             log.extend(res.log)
 
     # 1) Монстры на поле (способности — на обороте карты, side=1)
-    for m in list(state.monsters):
-        _run(m.card_id, source="monster", side=1, ctx=effects.EffectContext(
-            rng=rng,
-            monster_token_id=m.token_id,
-            location=m.location_id,
-        ))
+    if scope in ("all", "monsters"):
+        for m in list(state.monsters):
+            _run(
+                m.card_id, source="monster", side=1,
+                ctx=_ctx(
+                    monster_token_id=m.token_id,
+                    location=m.location_id,
+                ),
+            )
 
-    # 2) Древний
-    if game.ancient is not None:
-        _run(game.ancient.id, source="ancient",
-             ctx=effects.EffectContext(rng=rng))
+    if scope == "all":
+        # 2) Древний
+        if game.ancient is not None:
+            _run(game.ancient.id, source="ancient", ctx=_ctx())
 
-    # 2b) Прелюдия партии и активные приключения (если у них есть Расплата)
-    if state.prelude is not None:
-        _run(state.prelude.card_id, source="prelude",
-             ctx=effects.EffectContext(rng=rng))
-    for adventure in list(state.adventures):
-        _run(adventure.card_id, source="adventure",
-             ctx=effects.EffectContext(rng=rng))
+        # 2b) Прелюдия партии и активные приключения (если есть Расплата)
+        if state.prelude is not None:
+            _run(state.prelude.card_id, source="prelude", ctx=_ctx())
+        for adventure in list(state.adventures):
+            _run(adventure.card_id, source="adventure", ctx=_ctx())
 
-    # 3) Слухи и процессы
-    for key, source in (("rumors", "rumor"), ("processes", "process")):
-        for entry in list(getattr(state, key)):
-            _run(entry.card_id, source=source,
-                 ctx=effects.EffectContext(rng=rng))
+    # 3) Слухи и процессы («каждая карта Мифа в игре»)
+    if scope in ("all", "mythos"):
+        for key, source in (("rumors", "rumor"), ("processes", "process")):
+            for entry in list(getattr(state, key)):
+                _run(entry.card_id, source=source, ctx=_ctx())
 
     # 4) Инвентарь сыщиков: активы, уникальные активы, заклинания
-    #    (чары/ритуалы/ауры), артефакты, состояния — всё с on_reckoning
-    for pid in list(state.investigators.keys()):
-        res = apply_inventory_trigger(
-            game, int(pid), EffectTrigger.ON_RECKONING,
-            ctx=effects.EffectContext(rng=rng),
-        )
-        for cid in res.applied:
-            applied.append(ReckoningEntry(
-                source="inventory", card_id=cid, player_id=int(pid)))
-        log.extend(res.log)
-        errors.extend(res.errors)
+    #    (чары/ритуалы/ауры), артефакты, состояния — всё с on_reckoning.
+    #    scope="conditions" — только состояния (3027).
+    if scope in ("all", "conditions"):
+        buckets = ("conditions",) if scope == "conditions" else None
+        for pid in list(state.investigators.keys()):
+            res = apply_inventory_trigger(
+                game, int(pid), EffectTrigger.ON_RECKONING,
+                ctx=effects.EffectContext(rng=rng),
+                buckets=buckets,
+            )
+            for cid in res.applied:
+                applied.append(ReckoningEntry(
+                    source="inventory", card_id=cid, player_id=int(pid)))
+            log.extend(res.log)
+            errors.extend(res.errors)
 
     return ReckoningResult(applied=applied, log=log, errors=errors)

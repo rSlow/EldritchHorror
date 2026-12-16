@@ -3176,3 +3176,310 @@ class DiscardItemsTests(EffectsTestBase):
         self.assertFalse(effects.evaluate_condition(
             self.game, near_exp, {"player_id": 1}))
 
+
+class HasItemSubtypeTests(EffectsTestBase):
+    """Условие has_item по подтипу (3020 «оружие», 3031 «Союзник»)."""
+
+    def _give_asset(self, name, subtype, pid=1):
+        card = Card.objects.create(
+            external_id=94000 + len(self.inv(pid)["inventory"]["assets"]),
+            name=name, card_type="Актив", data={"meta": {}}, effect={},
+            subtype=subtype,
+        )
+        self.inv(pid)["inventory"]["assets"].append({
+            "card_id": card.id, "name": name, "side": 0, "subtype": subtype,
+        })
+        self.game.save(update_fields=["state"])
+        return card
+
+    def test_weapon_subtype(self):
+        cond = {"type": "has_item", "item_type": "asset",
+                "subtype": "оружие"}
+        self.assertFalse(effects.evaluate_condition(
+            self.game, cond, {"player_id": 1}))
+        self._give_asset("Нож", "Вещь — Оружие")
+        self.assertTrue(effects.evaluate_condition(
+            self.game, cond, {"player_id": 1}))
+        self.assertFalse(effects.evaluate_condition(
+            self.game, cond, {"player_id": 2}))
+
+    def test_ally_subtype_and_plain_asset(self):
+        cond = {"type": "has_item", "item_type": "asset",
+                "subtype": "Союзник"}
+        self._give_asset("Книга", "Вещь — Книга")
+        self.assertFalse(effects.evaluate_condition(
+            self.game, cond, {"player_id": 1}))
+        self._give_asset("Доктор", "Союзник")
+        self.assertTrue(effects.evaluate_condition(
+            self.game, cond, {"player_id": 1}))
+
+
+class SpendClampTests(EffectsTestBase):
+    """Сброс улик с ограничением: spend clamp (3003/3006)."""
+
+    def test_clamp_spends_available_only(self):
+        logs = effects.apply_steps(
+            self.game,
+            [{"op": "spend", "target": "self", "clues": 5, "clamp": True}],
+            {"player_id": 1},
+        )
+        self.assertEqual(logs[0].clues, 2)
+        self.assertEqual(self.inv(1)["inventory"]["clues"], [])
+
+    def test_clamp_zero_available_is_noop(self):
+        self.inv(1)["inventory"]["clues"] = []
+        self.game.save(update_fields=["state"])
+        logs = effects.apply_steps(
+            self.game,
+            [{"op": "spend", "target": "self", "clues": 3, "clamp": True}],
+            {"player_id": 1},
+        )
+        self.assertEqual(logs[0].clues, 0)
+
+    def test_without_clamp_raises_on_shortage(self):
+        with self.assertRaises(effects.EffectError):
+            effects.apply_steps(
+                self.game,
+                [{"op": "spend", "target": "self", "clues": 5}],
+                {"player_id": 1},
+            )
+
+    def test_clamp_resources_and_focus(self):
+        self.inv(1)["inventory"]["resources"] = [{}]
+        self.game.save(update_fields=["state"])
+        logs = effects.apply_steps(
+            self.game,
+            [{"op": "spend", "target": "self", "resources": 4,
+              "focus": 2, "clamp": True}],
+            {"player_id": 1},
+        )
+        self.assertEqual(logs[0].resources, 1)
+        self.assertEqual(logs[0].focus, 0)
+
+
+class CountHalfSubtractTests(EffectsTestBase):
+    """op=count: half (вверх) и subtract (не меньше нуля)."""
+
+    def _count(self, step, pid=1):
+        logs = effects.apply_steps(self.game, [step], {"player_id": pid})
+        return logs[-1].count
+
+    def test_half_investigators_round_up(self):
+        # В базе 2 сыщика → половина 1; с третьим → 2 (вверх).
+        self.assertEqual(self._count({
+            "op": "count", "what": "investigators", "half": True}), 1)
+        self.game.state["investigators"]["3"] = self._inv("arkham")
+        self.game.save(update_fields=["state"])
+        self.assertEqual(self._count({
+            "op": "count", "what": "investigators", "half": True}), 2)
+
+    def test_half_gates(self):
+        self.game.state["gates"] = [
+            {"location_id": "arkham", "symbol": "синий"}] * 3
+        self.game.save(update_fields=["state"])
+        self.assertEqual(self._count({
+            "op": "count", "what": "gates", "half": True}), 2)
+
+    def test_subtract_value_and_ref(self):
+        self.assertEqual(self._count({
+            "op": "count", "what": "investigators", "subtract": 1}), 1)
+        self.assertEqual(self._count({
+            "op": "count", "what": "investigators", "subtract": 5}), 0)
+        self.game.state["gates"] = [
+            {"location_id": "arkham", "symbol": "синий"}] * 3
+        self.game.save(update_fields=["state"])
+        logs = effects.apply_steps(self.game, [
+            {"op": "count", "what": "investigators", "store_as": "n"},
+            {"op": "count", "what": "gates", "subtract": "$ctx.n",
+             "store_as": "rest"},
+        ], {"player_id": 1})
+        self.assertEqual(logs[1].count, 1)
+
+
+class ReckoningScopeTests(EffectsTestBase):
+    """op=reckoning: scope (monsters/mythos/conditions) и ones (3025/3027)."""
+
+    _ext = 95000
+
+    def _make_card(self, name, card_type, effect):
+        type(self)._ext += 1
+        return Card.objects.create(
+            external_id=type(self)._ext, name=name, card_type=card_type,
+            data={"meta": {}}, effect=effect,
+        )
+
+    def _setup_sources(self):
+        """Три источника Расплаты: монстр, слух, состояние сыщика 1."""
+        monster = self._make_card("Гуль", "Монстр", {
+            "back": {"trigger": "on_reckoning", "steps": [
+                {"op": "modify_doom", "amount": 1}]}})
+        self.game.state["monsters"] = [{
+            "token_id": 1, "card_id": monster.id, "name": "Гуль",
+            "location_id": "arkham", "toughness": 2, "current_health": 0,
+            "horror": None, "damage": None, "epic": False, "abilities": []}]
+        rumor = self._make_card("Слух", "Карта Мифа", {
+            "trigger": "on_reckoning", "steps": [
+                {"op": "place_card_token", "kind": "clue", "count": 1}]})
+        self.game.state["rumors"] = [{
+            "card_id": rumor.id, "name": "Слух", "kind": "Процесс — слух",
+            "location_id": "arkham"}]
+        cond = self._make_card("Травма", "Состояние", {
+            "trigger": "on_reckoning", "steps": [
+                {"op": "lose", "target": "self", "sanity": 1}]})
+        self.inv(1)["inventory"]["conditions"].append(
+            {"card_id": cond.id, "name": "Травма", "side": 0})
+        self.game.save(update_fields=["state"])
+
+    def _repo(self):
+        return state_module.load_game_state(self.game)
+
+    def test_scope_monsters_only(self):
+        self._setup_sources()
+        effects.apply_steps(
+            self.game, [{"op": "reckoning", "scope": "monsters"}],
+            {"player_id": 1})
+        self.assertEqual(self.game.state["doom"], 16)
+        self.assertEqual(self._repo().rumors[0].tokens.clue, 0)
+        self.assertEqual(self.inv(1)["sanity"], 3)
+
+    def test_scope_monsters_times_two(self):
+        self._setup_sources()
+        logs = effects.apply_steps(
+            self.game,
+            [{"op": "reckoning", "scope": "monsters", "times": 2}],
+            {"player_id": 1})
+        self.assertEqual(logs[0].times, 2)
+        self.assertEqual(self.game.state["doom"], 17)
+
+    def test_scope_mythos_only(self):
+        self._setup_sources()
+        effects.apply_steps(
+            self.game, [{"op": "reckoning", "scope": "mythos"}],
+            {"player_id": 1})
+        self.assertEqual(self.game.state["doom"], 15)
+        self.assertEqual(self._repo().rumors[0].tokens.clue, 1)
+        self.assertEqual(self.inv(1)["sanity"], 3)
+
+    def test_scope_conditions_only(self):
+        self._setup_sources()
+        effects.apply_steps(
+            self.game, [{"op": "reckoning", "scope": "conditions"}],
+            {"player_id": 1})
+        self.assertEqual(self.game.state["doom"], 15)
+        self.assertEqual(self._repo().rumors[0].tokens.clue, 0)
+        self.assertEqual(self.inv(1)["sanity"], 2)
+
+    def test_scope_conditions_ones_forces_failure(self):
+        # Расплата состояния с проверкой: «на всех бросках единицы».
+        cond = self._make_card("Связанный", "Состояние", {
+            "trigger": "on_reckoning",
+            "steps": [{
+                "op": "check", "target": "self", "skill": "Воля",
+                "then": [{"op": "gain", "target": "self", "clues": 1}],
+                "else": [{"op": "lose", "target": "self", "sanity": 1}],
+            }]})
+        self.inv(1)["inventory"]["conditions"].append(
+            {"card_id": cond.id, "name": "Связанный", "side": 0})
+        # Улик нет — строгий optional перебросов не встаёт.
+        self.inv(1)["inventory"]["clues"] = []
+        self.game.save(update_fields=["state"])
+        rng = random.Random(1)
+        rng.randint = lambda a, b: 6  # без `ones` был бы успех
+        effects.apply_steps(
+            self.game,
+            [{"op": "reckoning", "scope": "conditions", "ones": True}],
+            {"player_id": 1, "rng": rng})
+        self.assertEqual(self.inv(1)["sanity"], 2)
+        self.assertEqual(self.inv(1)["inventory"]["clues"], [])
+
+
+class SetExpeditionTests(EffectsTestBase):
+    """op=set_expedition: постановка/перемещение/снятие жетона экспедиции."""
+
+    def setUp(self):
+        super().setUp()
+        self.game.state["world"] = {
+            "london": {"id": "london", "name": "Лондон", "type": "city"},
+            "space-8": {"id": "space-8", "name": "Клетка 8", "type": "sea"},
+            "arkham": {"id": "arkham", "name": "Аркхэм", "type": "city"},
+        }
+        self.game.state["expedition"] = None
+        self.game.save(update_fields=["state"])
+
+    def _expedition(self):
+        exp = state_module.load_game_state(self.game).expedition
+        return exp.location_id if exp is not None else None
+
+    def test_set_by_id_and_name(self):
+        logs = effects.apply_steps(
+            self.game, [{"op": "set_expedition", "location": "london"}], {})
+        self.assertEqual(logs[0].location_id, "london")
+        self.assertFalse(logs[0].removed)
+        self.assertEqual(self._expedition(), "london")
+        logs = effects.apply_steps(
+            self.game, [{"op": "set_expedition", "location": "Клетка 8"}], {})
+        self.assertEqual(logs[0].location_id, "space-8")
+        self.assertEqual(self._expedition(), "space-8")
+
+    def test_set_by_choice_ref_and_ctx_location(self):
+        effects.apply_steps(
+            self.game,
+            [{"op": "set_expedition", "location": "$choice.location"}],
+            {"choice": {"location": "london"}})
+        self.assertEqual(self._expedition(), "london")
+        effects.apply_steps(
+            self.game, [{"op": "set_expedition"}], {"location": "arkham"})
+        self.assertEqual(self._expedition(), "arkham")
+
+    def test_remove_expedition(self):
+        effects.apply_steps(
+            self.game, [{"op": "set_expedition", "location": "london"}], {})
+        logs = effects.apply_steps(
+            self.game, [{"op": "set_expedition", "remove": True}], {})
+        self.assertTrue(logs[0].removed)
+        self.assertIsNone(self._expedition())
+
+    def test_unknown_location_raises(self):
+        with self.assertRaises(effects.EffectError):
+            effects.apply_steps(
+                self.game,
+                [{"op": "set_expedition", "location": "Атлантида"}], {})
+        with self.assertRaises(effects.EffectError):
+            effects.apply_steps(self.game, [{"op": "set_expedition"}], {})
+
+
+class OptionalCostRefTests(EffectsTestBase):
+    """Цена `optional` со ссылкой `$ctx.*` («половина [число сыщиков]»)."""
+
+    def _optional_effect(self):
+        return [
+            {"op": "count", "what": "investigators", "half": True,
+             "store_as": "need"},
+            {"op": "optional", "target": "self", "prompt": "Потратить?",
+             "cost": {"clues": "$ctx.need"},
+             "steps": [{"op": "log", "message": "ok"}]},
+        ]
+
+    def test_dynamic_cost_resolved_in_pending(self):
+        # 3 сыщика → половина 2 (вверх); 3 улики у сыщика 1.
+        self.game.state["investigators"]["3"] = self._inv("arkham")
+        self.inv(1)["inventory"]["clues"] = [
+            {"location_id": ""}, {"location_id": ""}, {"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        effects.apply_steps(
+            self.game, self._optional_effect(), {"player_id": 1})
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.cost.clues, 2)
+        reactions.resolve(self.game, 1, pending.id, apply=True)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 1)
+
+    def test_not_offered_when_not_enough_clues(self):
+        self.game.state["investigators"]["3"] = self._inv("arkham")
+        self.inv(1)["inventory"]["clues"] = [{"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        logs = effects.apply_steps(
+            self.game, self._optional_effect(), {"player_id": 1})
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertTrue(logs[-1].skipped)
+

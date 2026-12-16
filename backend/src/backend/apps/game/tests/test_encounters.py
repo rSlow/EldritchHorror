@@ -438,3 +438,94 @@ class ResolveEncounterTests(EncounterTestBase):
         self._set_deck("america", [card.id])
         res = encounters.resolve_encounter(self.game, self.player.id, "america")
         self.assertTrue(res.effect_errors)
+
+
+class RumorEncounterTests(EncounterTestBase):
+    """Контакт самого слуха: kind «rumor:<card_id>», триггер on_encounter."""
+
+    _ext = 92000
+
+    def _make_rumor(self, *, effect=None, text="Текст контакта слуха",
+                    name="Слух"):
+        type(self)._ext += 1
+        return Card.objects.create(
+            external_id=type(self)._ext, name=name, card_type="Карта Мифа",
+            effect=effect or {},
+            data={"meta": {"Признак": "Процесс — слух"},
+                  "sides": [{"side": 0, "body_text": text}]})
+
+    def _add_rumor(self, card, location="arkham"):
+        self.game.state["rumors"].append({
+            "card_id": card.id, "name": card.name,
+            "kind": "Процесс — слух", "location_id": location})
+        self.game.save(update_fields=["state"])
+
+    def test_marked_rumor_gives_own_contact(self):
+        card = self._make_rumor(effect={
+            "trigger": "on_encounter",
+            "steps": [{"op": "gain", "target": "self", "clues": 1}]})
+        self._add_rumor(card)
+        options = encounters.available_encounters(self.game, self.player.id)
+        kinds = [o.kind for o in options]
+        self.assertIn(f"rumor:{card.id}", kinds)
+        self.assertNotIn("special", kinds)
+        opt = next(o for o in options if o.kind == f"rumor:{card.id}")
+        self.assertEqual(opt.source, "rumor")
+        self.assertEqual(opt.card_type, "Карта Мифа")
+
+    def test_unmarked_rumor_keeps_special_fallback(self):
+        card = self._make_rumor()
+        self._add_rumor(card)
+        kinds = self.kinds()
+        self.assertIn("special", kinds)
+        self.assertNotIn(f"rumor:{card.id}", kinds)
+
+    def test_resolve_rumor_encounter_applies_effect_and_text(self):
+        card = self._make_rumor(
+            text="Текст контакта слуха",
+            effect={"trigger": "on_encounter",
+                    "steps": [{"op": "gain", "target": "self",
+                               "clues": 1}]})
+        self._add_rumor(card)
+        res = encounters.resolve_encounter(
+            self.game, self.player.id, f"rumor:{card.id}",
+            rng=random.Random(1))
+        self.assertEqual(res.card.id, card.id)
+        self.assertEqual(res.card.name, card.name)
+        self.assertEqual(res.text, "Текст контакта слуха")
+        self.assertEqual(res.effect_errors, [])
+        self.assertEqual(len(self.inv()["inventory"]["clues"]), 1)
+        # Колоду контактов не трогали (карта из колоды не тянулась).
+        self.assertNotIn(
+            "special", self.game.state.get("encounter_decks", {}))
+
+    def test_resolve_rumor_encounter_can_discard_itself(self):
+        card = self._make_rumor(effect={
+            "trigger": "on_encounter",
+            "steps": [{"op": "discard_ongoing"}]})
+        self._add_rumor(card)
+        res = encounters.resolve_encounter(
+            self.game, self.player.id, f"rumor:{card.id}",
+            rng=random.Random(1))
+        self.assertEqual(res.effect_errors, [])
+        self.assertEqual(self.game.state["rumors"], [])
+
+    def test_rumor_contact_unavailable_other_location(self):
+        card = self._make_rumor(effect={
+            "trigger": "on_encounter",
+            "steps": [{"op": "discard_ongoing"}]})
+        self._add_rumor(card, location="london")
+        with self.assertRaises(encounters.EncounterError):
+            encounters.resolve_encounter(
+                self.game, self.player.id, f"rumor:{card.id}")
+
+    def test_multiple_marked_rumors_listed(self):
+        c1 = self._make_rumor(effect={
+            "trigger": "on_encounter", "steps": []})
+        c2 = self._make_rumor(effect={
+            "trigger": "on_encounter", "steps": []})
+        self._add_rumor(c1)
+        self._add_rumor(c2)
+        kinds = self.kinds()
+        self.assertIn(f"rumor:{c1.id}", kinds)
+        self.assertIn(f"rumor:{c2.id}", kinds)

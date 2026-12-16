@@ -114,11 +114,17 @@ class HasAnyConditionCondition(ConditionBase):
 
 
 class HasItemCondition(ConditionBase):
-    """У сыщика есть предмет (card_id или хотя бы один такого типа)."""
+    """У сыщика есть предмет (card_id, подтип или хотя бы один такого типа).
+
+    `subtype` — фильтр по признаку (категория/подтип, напр. «Оружие»,
+    «Союзник»): «имеющий оружие» (3020), «есть хотя бы 1 актив-союзник»
+    (3031). Проверяется по всем предметам корзины `item_type`.
+    """
 
     type: Literal["has_item"] = "has_item"
     item_type: ItemType
     card_id: int | None = None
+    subtype: TraitTag | None = None
 
 
 class CluesAtLeastCondition(ConditionBase):
@@ -532,13 +538,17 @@ class GainStep(TargetedStep):
 class SpendStep(TargetedStep):
     """Потратить улики/собранность/ресурсы (op=spend).
 
-    Количества могут быть ссылками (`$ctx.count`).
+    Количества могут быть ссылками (`$ctx.count`). `clamp: true` —
+    «сбросить сколько есть, но не больше N»: при нехватке списывается
+    остаток (в т.ч. ноль), ошибки нет (3003 «Становится только хуже»,
+    3006 «Буря»).
     """
 
     op: Literal["spend"] = "spend"
     clues: int | Ref | None = None
     focus: int | Ref | None = None
     resources: int | Ref | None = None
+    clamp: bool = False
 
 
 class GainTicketStep(TargetedStep):
@@ -1406,6 +1416,20 @@ class SetAdventureLocationStep(StepBase):
     location: str | None = None
 
 
+class SetExpeditionStep(StepBase):
+    """Поставить/переместить/убрать жетон экспедиции (op=set_expedition).
+
+    `location` — локация жетона: id/имя/номер (`space-8`) или ссылка
+    `$choice.location`; пусто — `ctx.location`. `remove: true` — убрать
+    жетон экспедиции с поля (локация не нужна). Постановка в неизвестную
+    локацию — ошибка (`EffectError`).
+    """
+
+    op: Literal["set_expedition"] = "set_expedition"
+    location: str | None = None
+    remove: bool = False
+
+
 class ResolvePersonalStoryStep(StepBase):
     """Разрешить личную историю сыщика (op=resolve_personal_story).
 
@@ -1899,6 +1923,11 @@ class CountStep(StepBase):
     `gate` (первая локация с вратами), `gate:<знак>`.
     `symbol` для врат: `"omen"` — текущий знак жетона знамений, иначе
     конкретный знак («красный» / «red»).
+
+    `half: true` — взять половину насчитанного, округляя ВВЕРХ
+    («половина [число сыщиков]», «половина числа врат»).
+    `subtract` — вычесть значение (число или ссылку `$ctx.*`), не меньше
+    нуля («каждый жетон здоровья сокращает нужное число улик на 1», 3045).
     """
 
     op: Literal["count"] = "count"
@@ -1923,6 +1952,10 @@ class CountStep(StepBase):
     doom_value: Ref | None = None
     target: Target = "self"
     store_as: str = "count"
+    # Взять половину насчитанного (округление вверх).
+    half: bool = False
+    # Вычесть из результата (не меньше нуля); число или ссылка `$ctx.*`.
+    subtract: Ref | None = None
 
 
 class AdvanceOmenStep(StepBase):
@@ -1941,12 +1974,24 @@ class ReckoningStep(StepBase):
     """Разыграть Расплату (op=reckoning).
 
     `times` — сколько раз подряд (может быть ссылкой; по умолчанию 1).
-    Расплата применяет `on_reckoning` всех источников на поле и в
-    инвентарях сыщиков (`effect_hooks.apply_reckoning`).
+
+    `scope` — какие источники разыгрывают Расплату:
+        * `all` — все (по умолчанию): монстры, Древний, прелюдия и
+          приключения, слухи/процессы, инвентари сыщиков;
+        * `monsters` — только монстры на поле (3025 «Нарастающий ужас»);
+        * `mythos` — только активные карты Мифа (слухи и процессы;
+          3026 «Извне»);
+        * `conditions` — только состояния в инвентарях сыщиков
+          (3027 «Связанный тёмной волей»).
+
+    `ones: true` — «считая, что на всех бросках выпадают единицы»:
+    кубики во время Расплаты всегда дают 1 (3027).
     """
 
     op: Literal["reckoning"] = "reckoning"
     times: Ref = 1
+    scope: Literal["all", "monsters", "mythos", "conditions"] = "all"
+    ones: bool = False
 
 
 class DiscardGatesStep(StepBase):
@@ -2076,6 +2121,7 @@ STEP_MODELS = (
     StartAdventureStep,
     CompleteAdventureStep,
     SetAdventureLocationStep,
+    SetExpeditionStep,
     ResolvePersonalStoryStep,
     PlaceClueStep,
     DiscardClueStep,

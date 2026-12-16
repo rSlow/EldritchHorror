@@ -152,7 +152,7 @@
 | `on_damage_fail` / `on_damage_success` | Исход проверки ущерба (до потери здоровья/ран) |
 | `on_health_lost` / `on_sanity_lost` | После применения потери здоровья/рассудка в бою |
 | `on_mythos`      | В фазе Мифа (текст карты мифа): `player_id` контекста — ведущий сыщик («Ведущий сыщик …» — `target: "self"`), «Каждый сыщик …» — через `for_each_investigator` |
-| `on_reckoning`   | Расплата (шаг фазы Мифа): монстры, Древний, слухи/процессы, инвентарь (активы, заклинания/ауры, артефакты, состояния) |
+| `on_reckoning`   | Расплата (шаг фазы Мифа): монстры, Древний, слухи/процессы, инвентарь (активы, заклинания/ауры, артефакты, состояния); у источников поля `player_id` контекста — ведущий сыщик («Ведущий сыщик …» — `target: \"self\"`) |
 | `on_omen`        | Лист Древнего: жетон знамений передвинулся (`$ctx.omen_index`, `$ctx.omen_symbol`, `$ctx.omen_elder_tokens`, `$ctx.doom`) |
 | `on_doom`        | Лист Древнего: безысходность изменилась (`$ctx.doom`, `$ctx.doom_delta`, `$ctx.doom_elder_tokens`, `$ctx.awakened`) |
 | `on_awakening`   | Лист Древнего: пробуждение (doom дошёл до 0); `$ctx.awakened` |
@@ -439,6 +439,11 @@
 - При согласии: списывается цена, применяются `steps`.
 - Ссылки `$ctx.*` в `steps`/`else` привязываются в момент постановки
   (`bind_ctx`), `$choice.*` — при ответе игрока.
+- Количества цены (`clues`/`focus`/`resources`) тоже могут быть ссылкой
+  `$ctx.*` (например, «потратить улики в количестве, равном половине
+  [число сыщиков]»: «count investigators half → optional cost.clues» —
+  контакт слуха 3042/3047/3050). Ссылки разрешаются ДО проверки цены и
+  ДО записи pending — в `Game.state` попадают только числа.
 
 ### `op=choose_location` — выбор локации игроком
 
@@ -558,6 +563,25 @@
   допустимо (по справочнику).
 - Опечатка в `skill`/`code` состояния — ошибка валидации (enum
   `Skill`/`ConditionCode`), а не молчаливая проверка в 1 кубик.
+- **Контакт самого слуха.** У активной карты Мифа («Процесс — слух»)
+  может быть эффект `on_encounter` — текст «В качестве контакта сыщик в
+  локации N может …». Тогда в локации слуха `available_encounters` даёт
+  контакт вида `kind="rumor:<card_id>"` (source `rumor`), а
+  `resolve_encounter` применяет `on_encounter` этой карты без
+  вытягивания из колоды; в контексте `ongoing_card_id`/`source_card_id`
+  — карта слуха, поэтому «прекратите этот слух» — `discard_ongoing`.
+  У слуха без разметки контакта — прежний fallback «Особый контакт»
+  (колода `SPECIAL`). Пример (3042 «Растущее безумие»):
+
+  ```jsonc
+  {"trigger": "on_encounter", "steps": [
+    {"op": "check", "target": "self", "skill": "Внимание", "then": [
+      {"op": "count", "what": "investigators", "half": true, "store_as": "need"},
+      {"op": "optional", "target": "self", "cost": {"clues": "$ctx.need"},
+       "steps": [{"op": "discard_ongoing"}]}
+    ]}
+  ]}
+  ```
 
 ## Контекст применения (`ctx`)
 
@@ -621,7 +645,7 @@ class EffectContext(BaseModel):
 | `lose`            | `target`, `health?`, `sanity?`              | Потерять здоровье/рассудок. ФАКТИЧЕСКИ потерянное (с учётом реакций и запаса) копится в `ctx.lost_health` / `ctx.lost_sanity` (условие `ctx_at_least`, 3018) |
 | `exchange_health_sanity` | `target`, `source?` (health/sanity), `amount?` | Потратить здоровье/рассудок, восстановив столько же другого (Лили); направление/число — из `choice` (`source`/`amount`), если не заданы полями; нехватка — `skipped` |
 | `gain`            | `target`, `clues?`, `focus?`, `resources?`  | Получить улики/собранность/ресурсы  |
-| `spend`           | `target`, `clues?`, `focus?`, `resources?`  | Потратить (ошибка, если не хватает) |
+| `spend`           | `target`, `clues?`, `focus?`, `resources?`, `clamp?` | Потратить (ошибка, если не хватает). `clamp: true` — «сбросить сколько есть, но не больше N»: при нехватке списывается остаток (может быть 0), ошибки нет (3003 «Становится только хуже», 3006 «Буря») |
 | `gain_ticket`     | `target`, `transport`, `count?`             | Получить билет (train/ship/airship/caravan) |
 | `modify_skill`    | `target`, `skill`, `amount`                 | Изменить навык: `+N` — улучшения, `−N` — ухудшения (жетоны ±1/±2, см. ниже) |
 | `improve_skill`   | `target`, `skill?`, `amount?`               | Улучшить навык (жетон +1 за шаг, потолок +2); без `skill` — выбор навыка (`pending kind="skill"`) |
@@ -671,7 +695,7 @@ class EffectContext(BaseModel):
 | `check`           | `skill`, `modifier?`, `rerolls?`, `then`, `else?` | Проверка навыка; ветвление по успеху |
 | `check_by_successes` | `skill`, `modifier?`, `branches`, `use_ctx_successes?` | Ветвление по числу успехов (0 / 1–2 / 3+); `use_ctx_successes` — взять успехи из `ctx.successes` (оборот по успехам лица) |
 | `if`              | `condition`, `then`, `else?`                | Условное ветвление (без броска)     |
-| `count`           | `what` (`gates`/`monsters`/`clues`/`rumors`/`processes`/`ongoing`/`investigators`/`defeated`/`delayed`/`elder_tokens`/`card_tokens`/`conditions`/`items`/`tickets`/`clues_inventory`/`destroyed_cities`/`adventures`), `location?`, `symbol?`, `kind?`, `card_id?`/`name?`, `subtype?`, `item_type?`, `place?`, `division?`/`doom_value?`, `target?`, `store_as?` | Посчитать объекты и положить число в контекст: `ctx.<store_as>` (по умолчанию `ctx.count`). Дальше число подставляется ссылкой (`lose: {"sanity": "$ctx.count"}`); `location` понимает спец-значения (`expedition`, `ruins`, `gate`, `gate:<знак>`), `symbol` для врат — `"omen"` (текущий знак жетона знамений) или конкретный знак (`красный`/`red`). `what="items"` — карты-предметы инвентаря сыщика (`item_type?` — вид; `subtype?` — признак, напр. «Вещь»: «потеряйте 1 здоровье за каждую оставшуюся вещь», 3016) |
+| `count`           | `what` (`gates`/`monsters`/`clues`/`rumors`/`processes`/`ongoing`/`investigators`/`defeated`/`delayed`/`elder_tokens`/`card_tokens`/`conditions`/`items`/`tickets`/`clues_inventory`/`destroyed_cities`/`adventures`), `location?`, `symbol?`, `kind?`, `card_id?`/`name?`, `subtype?`, `item_type?`, `place?`, `division?`/`doom_value?`, `target?`, `store_as?`, `half?`, `subtract?` | Посчитать объекты и положить число в контекст: `ctx.<store_as>` (по умолчанию `ctx.count`). Дальше число подставляется ссылкой (`lose: {"sanity": "$ctx.count"}`); `location` понимает спец-значения (`expedition`, `ruins`, `gate`, `gate:<знак>`), `symbol` для врат — `"omen"` (текущий знак жетона знамений) или конкретный знак (`красный`/`red`). `what="items"` — карты-предметы инвентаря сыщика (`item_type?` — вид; `subtype?` — признак, напр. «Вещь»: «потеряйте 1 здоровье за каждую оставшуюся вещь», 3016). `half: true` — половина насчитанного (округление вверх: «половина [число сыщиков]», «половина числа врат»); `subtract` — вычесть число или ссылку `$ctx.*` (не меньше 0: «каждый жетон здоровья сокращает нужное число улик на 1», 3045) |
 
 `then`/`else`/`branches[*].steps` — вложенные списки шагов.
 
@@ -730,7 +754,7 @@ combat, monster_token_id, use_options, rng)`. Количество кубико�
 | `close_gate`      | `location?`                                 | Убрать (сбросить) врата с поля в локации (по умолчанию ctx.location); жетон врат возвращается лицом вверх в сброс |
 | `discard_gates`   | `symbol?`, `location?`                      | Снять врата с поля в сброс врат: `symbol` — `"omen"` (текущий знак жетона знамений), конкретный знак (`красный`/`red`) или не задан (все врата); `location` — фильтр по локации врат (id/имя или `$choice.location`); монстры и улики в локациях остаются |
 | `advance_omen`    | `steps?` (по умолчанию 1; может быть ссылкой/отрицательным) | Сдвинуть жетон знамений (отрицательный — против часовой стрелки); +1 doom за каждые врата, совпавшие с новым знаком (`mythos.advance_omen`) |
-| `reckoning`       | `times?` (по умолчанию 1; может быть ссылкой) | Разыграть Расплату `times` раз: `on_reckoning` всех источников на поле и в инвентарях сыщиков (`effect_hooks.apply_reckoning`) |
+| `reckoning`       | `times?` (по умолчанию 1; может быть ссылкой), `scope?` (`all`/`monsters`/`mythos`/`conditions`), `ones?` | Разыграть Расплату `times` раз (`effect_hooks.apply_reckoning`): `scope` — какие источники (`all` — все; `monsters` — только монстры на поле, 3025; `mythos` — только активные карты Мифа, 3026; `conditions` — только состояния, 3027); `ones: true` — «на всех бросках выпадают единицы» (`dice.OnesRng`, 3027) |
 | `remove_encounter_cards` | `deck?` (`expedition` по умолчанию), `location?`, `shuffle?` | Изъять в коробку все карты локации из колоды контактов (и из сброса колоды), затем перемешать; без `location` — локация текущей экспедиции (`expedition`, `ruins` и др. спец-значения) |
 | `skip_damage`     | —                                           | Способность монстра: пропустить проверку ущерба (combat читает флаг из лога) |
 | `start_combat`    | `token_id?`, `player_id?`                   | Немедленный бой (pending kind=combat) |
@@ -749,6 +773,7 @@ combat, monster_token_id, use_options, rng)`. Количество кубико�
 | `start_adventure` | `series`, `stage?` (`I`)                   | Открыть случайную карту приключений серии/этапа (`on_enter` новой карты) |
 | `complete_adventure` | `next_series?`, `next_stage?`           | Завершить активное приключение (`$ctx.adventure_card_id`): следующий этап той же серии или убрать |
 | `set_adventure_location` | `location?` (по умолчанию ctx.location) | Положить жетон приключения в локацию (приключение по `$ctx.adventure_card_id`) |
+| `set_expedition` | `location?` (id/имя/номер или `$choice.location`; по умолчанию ctx.location), `remove?` | Поставить/переместить жетон экспедиции (`GameState.expedition`); `remove: true` — убрать жетон с поля; неизвестная локация — ошибка |
 | `resolve_personal_story` | `outcome` (`reward`/`consequence`), `player_id?` | Разрешить личную историю сыщика: запомнить исход и карту награды/последствия |
 | `place_clue`      | `location?`, `count?`, `from_bank?`         | Выложить улику из банка жетонов: без `location` — в локацию с лица жетона; с `location` — в указанную (лицо игнорируется, но помнится в `token_location_id`); `from_bank: false` — не тянуть жетон (шаги после выбора ведущего); пустой банк/сброс → `pending kind="location"` ведущему |
 | `discard_clue`    | `location?`                                 | Сбросить улику с поля               |
@@ -1064,6 +1089,7 @@ pre-flight опции (`engine/options.py`, `pending kind="confirm"`,
 {"type": "no_condition", "name": "Благословение"}      // НЕТ состояния
 {"type": "has_any_condition", "names": ["A", "B"]}     // любое из
 {"type": "has_item", "item_type": "asset", "card_id": 123}
+{"type": "has_item", "item_type": "asset", "subtype": "оружие"}      // по признаку: «имеющий оружие» (3020), «актив-союзник» (3031)
 {"type": "clues_at_least", "amount": 2}
 {"type": "conditions_at_least", "amount": 1, "subtype": "Безумие"}  // состояния сыщика (subtype? — категория)
 {"type": "skill_at_least", "skill": "Общение", "amount": 3}

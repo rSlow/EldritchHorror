@@ -5685,6 +5685,50 @@
     ],
     "trigger": "on_mythos"
   },
+  "3003": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "count",
+            "store_as": "injuries",
+            "subtype": "Травма",
+            "what": "conditions"
+          },
+          {
+            "health": "$ctx.injuries",
+            "op": "lose",
+            "target": "self"
+          },
+          {
+            "op": "count",
+            "store_as": "madness",
+            "subtype": "Безумие",
+            "what": "conditions"
+          },
+          {
+            "op": "lose",
+            "sanity": "$ctx.madness",
+            "target": "self"
+          },
+          {
+            "op": "count",
+            "store_as": "agreements",
+            "subtype": "Соглашение",
+            "what": "conditions"
+          },
+          {
+            "clamp": true,
+            "clues": "$ctx.agreements",
+            "op": "spend",
+            "target": "self"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
   "3004": {
     "steps": [
       {
@@ -5719,6 +5763,27 @@
               }
             ],
             "op": "roll_die"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3006": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "count",
+            "store_as": "rums",
+            "what": "rumors"
+          },
+          {
+            "clamp": true,
+            "clues": "$ctx.rums",
+            "op": "spend",
+            "target": "self"
           }
         ]
       }
@@ -5916,58 +5981,57 @@
     "trigger": "on_mythos"
   },
   "3016": {
-    "trigger": "on_mythos",
     "steps": [
       {
         "op": "for_each_investigator",
         "steps": [
           {
             "op": "discard_items",
+            "prompt": "Какие вещи сбросить?",
             "select": true,
-            "subtype": "Вещь",
-            "prompt": "Какие вещи сбросить?"
+            "subtype": "Вещь"
           },
           {
             "op": "count",
-            "what": "items",
+            "store_as": "remaining",
             "subtype": "Вещь",
-            "store_as": "remaining"
+            "what": "items"
           },
           {
+            "health": "$ctx.remaining",
             "op": "lose",
-            "target": "self",
-            "health": "$ctx.remaining"
+            "target": "self"
           }
         ]
       }
-    ]
+    ],
+    "trigger": "on_mythos"
   },
   "3017": {
-    "trigger": "on_mythos",
     "steps": [
       {
         "op": "for_each_investigator",
         "steps": [
           {
-            "op": "if",
             "condition": {
-              "type": "any",
               "of": [
                 {
-                  "type": "in_location",
-                  "location": "expedition"
+                  "location": "expedition",
+                  "type": "in_location"
                 },
                 {
-                  "type": "in_neighbor_location",
-                  "location": "expedition"
+                  "location": "expedition",
+                  "type": "in_neighbor_location"
                 }
-              ]
+              ],
+              "type": "any"
             },
+            "op": "if",
             "then": [
               {
+                "health": 2,
                 "op": "lose",
-                "target": "self",
-                "health": 2
+                "target": "self"
               },
               {
                 "op": "delay",
@@ -5978,53 +6042,54 @@
         ]
       },
       {
-        "op": "remove_encounter_cards",
         "deck": "expedition",
+        "op": "remove_encounter_cards",
         "shuffle": true
       }
-    ]
+    ],
+    "trigger": "on_mythos"
   },
   "3018": {
-    "trigger": "on_mythos",
     "steps": [
       {
         "op": "for_each_investigator",
         "steps": [
           {
-            "op": "discard_items",
             "item_type": "spell",
-            "select": true,
-            "prompt": "Какие заклинания сбросить?"
+            "op": "discard_items",
+            "prompt": "Какие заклинания сбросить?",
+            "select": true
           },
           {
-            "op": "count",
-            "what": "items",
             "item_type": "spell",
-            "store_as": "remaining"
+            "op": "count",
+            "store_as": "remaining",
+            "what": "items"
           },
           {
             "op": "lose",
-            "target": "self",
-            "sanity": "$ctx.remaining"
+            "sanity": "$ctx.remaining",
+            "target": "self"
           },
           {
-            "op": "if",
             "condition": {
-              "type": "ctx_at_least",
+              "amount": 1,
               "field": "lost_sanity",
-              "amount": 1
+              "type": "ctx_at_least"
             },
+            "op": "if",
             "then": [
               {
                 "op": "gain_condition",
-                "target": "self",
-                "subtype": "Безумие"
+                "subtype": "Безумие",
+                "target": "self"
               }
             ]
           }
         ]
       }
-    ]
+    ],
+    "trigger": "on_mythos"
   },
   "3019": {
     "steps": [
@@ -6045,6 +6110,46 @@
               {
                 "op": "delay",
                 "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3020": {
+    "steps": [
+      {
+        "location_type": "city",
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "condition": {
+              "item_type": "asset",
+              "subtype": "оружие",
+              "type": "has_item"
+            },
+            "op": "if",
+            "then": [
+              {
+                "else": [
+                  {
+                    "item_type": "asset",
+                    "op": "discard_item",
+                    "subtype": "оружие",
+                    "target": "self"
+                  },
+                  {
+                    "code": "imprisonment",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "op": "check",
+                "skill": "Общение",
+                "target": "self",
+                "then": []
               }
             ]
           }
@@ -6091,6 +6196,26 @@
     ],
     "trigger": "passive"
   },
+  "3025": {
+    "steps": [
+      {
+        "op": "reckoning",
+        "scope": "monsters",
+        "times": 2
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3027": {
+    "steps": [
+      {
+        "ones": true,
+        "op": "reckoning",
+        "scope": "conditions"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
   "3028": {
     "steps": [
       {
@@ -6108,6 +6233,37 @@
         "code": "debt",
         "op": "gain_condition",
         "target": "self"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3031": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "condition": {
+              "item_type": "asset",
+              "subtype": "Союзник",
+              "type": "has_item"
+            },
+            "op": "if",
+            "then": [
+              {
+                "health": 3,
+                "op": "lose",
+                "target": "self"
+              },
+              {
+                "item_type": "asset",
+                "op": "discard_item",
+                "subtype": "Союзник",
+                "target": "self"
+              }
+            ]
+          }
+        ]
       }
     ],
     "trigger": "on_mythos"
@@ -6338,6 +6494,60 @@
     ],
     "trigger": "on_enter"
   },
+  "3042": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "op": "gain_condition",
+            "subtype": "Безумие",
+            "target": "self"
+          },
+          {
+            "op": "count",
+            "store_as": "madness",
+            "subtype": "Безумие",
+            "what": "conditions"
+          },
+          {
+            "count": "$ctx.madness",
+            "kind": "elder",
+            "op": "discard_card_token"
+          }
+        ],
+        "trigger": "on_reckoning"
+      }
+    ],
+    "steps": [
+      {
+        "op": "check",
+        "skill": "Внимание",
+        "target": "self",
+        "then": [
+          {
+            "half": true,
+            "op": "count",
+            "store_as": "need",
+            "what": "investigators"
+          },
+          {
+            "cost": {
+              "clues": "$ctx.need"
+            },
+            "op": "optional",
+            "prompt": "Потратить улики, чтобы прекратить этот слух?",
+            "steps": [
+              {
+                "op": "discard_ongoing"
+              }
+            ],
+            "target": "self"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
   "3043": {
     "extra": [
       {
@@ -6372,6 +6582,115 @@
     ],
     "trigger": "passive"
   },
+  "3045": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "count": 1,
+            "kind": "health",
+            "op": "place_card_token"
+          },
+          {
+            "op": "for_each_investigator",
+            "steps": [
+              {
+                "card_id": "$ctx.ongoing_card_id",
+                "kind": "health",
+                "op": "count",
+                "store_as": "tokens",
+                "what": "card_tokens"
+              },
+              {
+                "health": "$ctx.tokens",
+                "op": "lose",
+                "target": "self"
+              }
+            ]
+          }
+        ],
+        "trigger": "on_reckoning"
+      }
+    ],
+    "steps": [
+      {
+        "card_id": "$ctx.ongoing_card_id",
+        "kind": "health",
+        "op": "count",
+        "store_as": "tokens",
+        "what": "card_tokens"
+      },
+      {
+        "op": "count",
+        "store_as": "need",
+        "subtract": "$ctx.tokens",
+        "what": "investigators"
+      },
+      {
+        "cost": {
+          "clues": "$ctx.need"
+        },
+        "op": "optional",
+        "prompt": "Потратить улики, чтобы прекратить этот слух?",
+        "steps": [
+          {
+            "op": "discard_ongoing"
+          }
+        ],
+        "target": "self"
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "3047": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "half": true,
+            "op": "count",
+            "store_as": "half_gates",
+            "what": "gates"
+          },
+          {
+            "count": "$ctx.half_gates",
+            "kind": "elder",
+            "op": "discard_card_token"
+          }
+        ],
+        "trigger": "on_reckoning"
+      }
+    ],
+    "steps": [
+      {
+        "op": "check",
+        "skill": "Внимание",
+        "target": "self",
+        "then": [
+          {
+            "half": true,
+            "op": "count",
+            "store_as": "need",
+            "what": "investigators"
+          },
+          {
+            "cost": {
+              "clues": "$ctx.need"
+            },
+            "op": "optional",
+            "prompt": "Потратить улики, чтобы прекратить этот слух?",
+            "steps": [
+              {
+                "op": "discard_ongoing"
+              }
+            ],
+            "target": "self"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
   "3049": {
     "extra": [
       {
@@ -6401,6 +6720,48 @@
       }
     ],
     "trigger": "on_enter"
+  },
+  "3050": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "op": "advance_omen",
+            "steps": 1
+          }
+        ],
+        "trigger": "on_reckoning"
+      }
+    ],
+    "steps": [
+      {
+        "op": "check",
+        "skill": "Внимание",
+        "target": "self",
+        "then": [
+          {
+            "half": true,
+            "op": "count",
+            "store_as": "need",
+            "what": "investigators"
+          },
+          {
+            "cost": {
+              "clues": "$ctx.need"
+            },
+            "op": "optional",
+            "prompt": "Потратить улики, чтобы прекратить этот слух?",
+            "steps": [
+              {
+                "op": "discard_ongoing"
+              }
+            ],
+            "target": "self"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
   },
   "3051": {
     "extra": [

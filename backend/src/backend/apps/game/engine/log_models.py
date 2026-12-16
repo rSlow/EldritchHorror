@@ -195,10 +195,13 @@ class GainLog(LogEntryBase):
 
 
 class SpendLog(LogEntryBase):
-    """op=spend: трата улик/собранности."""
+    """op=spend: трата улик/собранности/ресурсов (фактические суммы)."""
 
     op: Literal["spend"] = "spend"
     player_id: int
+    clues: int = 0
+    focus: int = 0
+    resources: int = 0
 
 
 class ModifySkillLog(LogEntryBase):
@@ -1102,6 +1105,14 @@ class RemoveEncounterCardsLog(LogEntryBase):
     count: int = 0
 
 
+class SetExpeditionLog(LogEntryBase):
+    """op=set_expedition: жетон экспедиции поставлен/убран."""
+
+    op: Literal["set_expedition"] = "set_expedition"
+    location_id: str = ""
+    removed: bool = False
+
+
 LOG_MODELS = (
     RestoreLog,
     LoseLog,
@@ -1159,6 +1170,7 @@ LOG_MODELS = (
     StartAdventureLog,
     CompleteAdventureLog,
     SetAdventureLocationLog,
+    SetExpeditionLog,
     ResolvePersonalStoryLog,
     ForbidEncounterLog,
     PlaceClueLog,

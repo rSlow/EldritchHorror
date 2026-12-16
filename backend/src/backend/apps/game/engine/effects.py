@@ -46,6 +46,7 @@ from apps.game.engine.state_models import (
     GameState,
     InvestigatorState,
     Monster,
+    OptionalCost,
     PendingOption,
     TicketItem,
     make_card_item,
@@ -129,6 +130,7 @@ OPS = (
     "start_adventure",
     "complete_adventure",
     "set_adventure_location",
+    "set_expedition",
     "resolve_personal_story",
     "place_clue",
     "discard_clue",
@@ -535,6 +537,31 @@ def _amount(value: Any, ctx: EffectContext, default: int = 0) -> int:
         return int(resolved)
     except (TypeError, ValueError):
         return default
+
+
+def _resolve_cost(cost: Any, ctx: EffectContext) -> OptionalCost | None:
+    """Разрешить ссылки `$ctx.*` в цене необязательного шага (`optional`).
+
+    Нужно для динамической цены «можете потратить улики в количестве,
+    равном половине [число сыщиков]» (контакт слуха 3042/3047/3048/3050):
+    `cost.clues = "$ctx.need"`. Ссылки разрешаются ДО проверки цены и ДО
+    записи pending, поэтому в `Game.state` попадают только числа.
+    Неразрешившаяся ссылка → поле считается незаданным (None).
+    """
+    if cost is None:
+        return None
+    if not isinstance(cost, OptionalCost):
+        cost = OptionalCost.model_validate(cost)
+    data = cost.model_dump()
+    for key in ("clues", "focus", "resources"):
+        value = data.get(key)
+        if isinstance(value, str) and value.startswith("$"):
+            resolved = _resolve(value, ctx)
+            data[key] = (
+                int(resolved) if isinstance(resolved, (int, float))
+                else None
+            )
+    return OptionalCost.model_validate(data)
 
 
 def _omen_symbol_of(state: GameState) -> str:
@@ -1240,27 +1267,54 @@ def _op_gain(game, step: effect_models.GainStep, ctx: EffectContext):
 
 
 def _op_spend(game, step: effect_models.SpendStep, ctx: EffectContext):
+    """Потратить улики/собранность/ресурсы (op=spend).
+
+    `clamp: true` — «сбросить сколько есть, но не больше N»: при нехватке
+    списывается остаток (может быть 0), ошибки нет (3003/3006). В лог
+    пишутся фактические суммы.
+    """
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     clues = _amount(step.clues, ctx) if step.clues is not None else None
     focus = _amount(step.focus, ctx) if step.focus is not None else None
     resources = _amount(step.resources, ctx) if step.resources is not None else None
+    spent_clues = 0
+    spent_focus = 0
+    spent_resources = 0
     if clues is not None:
-        if plan_clue_payment(
-                game, inv, pid, clues,
-                use_options=ctx.use_options) is None:
-            raise EffectError("Недостаточно улик для эффекта")
-        pay_clues(game, inv, pid, clues, use_options=ctx.use_options)
+        if step.clamp:
+            clues = min(max(0, clues), inv.inventory.clue_count())
+        if clues > 0:
+            if plan_clue_payment(
+                    game, inv, pid, clues,
+                    use_options=ctx.use_options) is None:
+                raise EffectError("Недостаточно улик для эффекта")
+            spent_clues, _spent_sanity = pay_clues(
+                game, inv, pid, clues, use_options=ctx.use_options)
     if focus is not None:
-        if inv.inventory.focus_count() < focus:
-            raise EffectError("Недостаточно собранности для эффекта")
-        inv.inventory.spend_focus(focus)
+        if step.clamp:
+            focus = min(max(0, focus), inv.inventory.focus_count())
+        if focus > 0:
+            if inv.inventory.focus_count() < focus:
+                raise EffectError("Недостаточно собранности для эффекта")
+            inv.inventory.spend_focus(focus)
+            spent_focus = focus
     if resources is not None:
-        if inv.inventory.resource_count() < resources:
-            raise EffectError("Недостаточно ресурсов для эффекта")
-        inv.inventory.spend_resources(resources)
+        if step.clamp:
+            resources = min(
+                max(0, resources), inv.inventory.resource_count())
+        if resources > 0:
+            if inv.inventory.resource_count() < resources:
+                raise EffectError("Недостаточно ресурсов для эффекта")
+            inv.inventory.spend_resources(resources)
+            spent_resources = resources
     _save_inv(game, pid, inv)
-    return log_models.SpendLog(player_id=pid)
+    return log_models.SpendLog(
+        player_id=pid,
+        clues=spent_clues,
+        focus=spent_focus,
+        resources=spent_resources,
+    )
 
 
 def _op_gain_ticket(game, step: effect_models.GainTicketStep, ctx: EffectContext):
@@ -4030,6 +4084,36 @@ def _op_set_adventure_location(game, step: effect_models.SetAdventureLocationSte
     return log_models.SetAdventureLocationLog(location=loc, applied=applied)
 
 
+def _op_set_expedition(
+    game, step: effect_models.SetExpeditionStep, ctx: EffectContext
+):
+    """Поставить/переместить/убрать жетон экспедиции (op=set_expedition).
+
+    `location` — id/имя/номер локации (`space-8`) или ссылка
+    `$choice.location`; пусто — `ctx.location`. `remove: true` — убрать
+    жетон с поля. Неизвестная/отсутствующая локация — `EffectError`.
+    Меняет `GameState.expedition` (`Expedition.location_id`).
+    """
+    from apps.game.engine.state_models import Expedition
+
+    state = _state(game)
+    if step.remove:
+        state.expedition = None
+        _save_state(game, state)
+        return log_models.SetExpeditionLog(removed=True)
+    raw = _resolve(step.location, ctx) if step.location else None
+    if not raw:
+        raw = ctx.location
+    loc = resolve_location_id(state.world, str(raw or ""))
+    if not loc:
+        raise EffectError(f"Локация экспедиции не задана: {raw}")
+    if state.world and loc not in state.world:
+        raise EffectError(f"Локация экспедиции не найдена на поле: {loc}")
+    state.expedition = Expedition(location_id=loc)
+    _save_state(game, state)
+    return log_models.SetExpeditionLog(location_id=loc)
+
+
 def _op_resolve_personal_story(game, step: effect_models.ResolvePersonalStoryStep, ctx: EffectContext):
     """Разрешить личную историю сыщика (op=resolve_personal_story)."""
     from apps.game.engine import personal as personal_mod
@@ -4274,6 +4358,12 @@ def _op_count(
         raise EffectError(f"Неизвестный what для count: {what}")
 
     count = int(count)
+    if step.half:
+        # «Половина [число сыщиков]» / «половина числа врат» — вверх.
+        count = (count + 1) // 2
+    if step.subtract is not None:
+        # «Каждый жетон … сокращает нужное число на 1» (3045).
+        count = max(0, count - _amount(step.subtract, ctx, 0))
     setattr(ctx, step.store_as, count)
     return log_models.CountLog(
         what=what, count=count, store_as=step.store_as)
@@ -4301,17 +4391,23 @@ def _op_reckoning(
 ):
     """Разыграть Расплату `times` раз (op=reckoning).
 
-    Каждый розыгрыш — полный проход `on_reckoning` всех источников на
-    поле и в инвентарях сыщиков (монстры, Древний, слухи/процессы,
-    активы, заклинания, состояния). Записи лога собираются в один
-    список; `times` может быть ссылкой (`$ctx.count`).
+    Каждый розыгрыш проходит `on_reckoning` источников по `scope`:
+    `all` — всех (монстры, Древний, слухи/процессы, инвентари сыщиков),
+    `monsters` — только монстров (3025), `mythos` — только активных карт
+    Мифа (3026), `conditions` — только состояний (3027).
+    `ones: true` — на всех бросках кубиков выпадает 1 (`dice.OnesRng`).
+    Записи лога собираются в один список; `times` может быть ссылкой.
     """
     from apps.game.engine import effect_hooks
 
     times = max(0, _amount(step.times, ctx, 1))
+    rng = ctx.rng
+    if step.ones:
+        rng = dice_mod.OnesRng(rng)
     entries: list = []
     for _ in range(times):
-        res = effect_hooks.apply_reckoning(game, rng=ctx.rng)
+        res = effect_hooks.apply_reckoning(
+            game, rng=rng, scope=step.scope)
         entries.extend(res.log)
     return log_models.ReckoningLog(times=times, log=entries)
 
@@ -4822,7 +4918,9 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
 
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    cost = step.cost
+    # Ссылки `$ctx.*` в цене («половина [число сыщиков]») разрешаем сразу:
+    # в pending (Game.state) должны попасть только числа.
+    cost = _resolve_cost(step.cost, ctx)
     else_steps = [bind_ctx(s.model_dump(), ctx) for s in step.else_steps]
 
     def _skip_with_else(reason: str):
@@ -5000,6 +5098,7 @@ _HANDLERS = {
     "start_adventure": _op_start_adventure,
     "complete_adventure": _op_complete_adventure,
     "set_adventure_location": _op_set_adventure_location,
+    "set_expedition": _op_set_expedition,
     "resolve_personal_story": _op_resolve_personal_story,
     "forbid_encounter": _op_forbid_encounter,
     "place_clue": _op_place_clue,
@@ -5268,9 +5367,12 @@ def evaluate_condition(
     if ctype == "has_item":
         bucket = _item_bucket(condition.item_type)
         items = getattr(inv.inventory, bucket)
-        if condition.card_id is None:
-            return bool(items)
-        return any(x.card_id == condition.card_id for x in items)
+        if condition.card_id is not None:
+            return any(x.card_id == condition.card_id for x in items)
+        if condition.subtype:
+            # «Имеющий оружие» (3020), «есть хотя бы 1 актив-союзник» (3031)
+            return any(_item_matches(x, condition.subtype) for x in items)
+        return bool(items)
     if ctype == "clues_at_least":
         return inv.inventory.clue_count() >= condition.amount
     if ctype == "in_location":

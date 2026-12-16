@@ -2409,3 +2409,98 @@ each_location monster ×3, условия ×8, discard_condition select ×3);
 `ctx_at_least` ×3, спец-локация `expedition` в условиях); `test_mythos.py`
 (+4: 3016, 3017, 3018 ×2, EXT_IDS дополнены). `mark_effects --validate`:
 198 карт, 0 ошибок; `manage.py check` чистый; разметка применена к БД.
+
+### Сессия 16.12.2026 (продолжение-25) — механики блока 17 + разметка Мифа (часть 4)
+
+Механики отложенного списка Мифа (5 штук) и разметка 10 карт core-Мифа
+(42/51). Подробности операций — `docs/effects.md`.
+
+**Механики:**
+
+- **`has_item` по подтипу** (`HasItemCondition.subtype: TraitTag`):
+  `evaluate_condition` проверяет предметы корзины `item_type` через
+  `_item_matches` (приоритет: `card_id` → `subtype` → любой предмет).
+  «Имеющий оружие» (3020, `subtype="оружие"` — каноническое значение
+  `ItemSubtype`), «актив-союзник» (3031, `subtype="Союзник"`).
+- **`reckoning.scope` + `ones`** (`ReckoningStep`): `scope` = `all` (по
+  умолчанию) / `monsters` / `mythos` (слухи+процессы) / `conditions`
+  (только состояния); `apply_reckoning(game, scope=...)`,
+  `apply_inventory_trigger(..., buckets=("conditions",))`. `ones: true` —
+  `dice.OnesRng` (randint → 1, остальные методы делегируются) — «на всех
+  бросках выпадают единицы» (3027). В `apply_reckoning` контекст источников
+  поля (монстры, Древний, прелюдия, приключения, слухи/процессы) получает
+  `player_id` ведущего сыщика — «Ведущий сыщик …» в Расплате (3042).
+- **`count.half` / `count.subtract`** (`CountStep`): `half: true` — половина
+  насчитанного с округлением вверх («половина [число сыщиков]», «половина
+  числа врат»); `subtract` — вычесть число или ссылку `$ctx.*` (не меньше
+  нуля, 3045 «жетон здоровья сокращает нужное число улик на 1»).
+- **`spend.clamp`** (`SpendStep`): «сбросить сколько есть, но не больше N» —
+  при нехватке списывается остаток (в т.ч. 0), `EffectError` не кидается
+  (3003/3006). `SpendLog` теперь хранит фактические `clues`/`focus`/
+  `resources`.
+- **Ссылки `$ctx.*` в цене `optional`**: `CostAmount = int | "$..."` в
+  `OptionalCost` (`state_models`); `effects._resolve_cost` разрешает ссылки
+  (`clues`/`focus`/`resources`) ДО проверки цены и ДО записи pending — в
+  `Game.state` попадают только числа. Так выражается «потратить улики в
+  количестве, равном половине [число сыщиков]» (контакт слуха).
+- **Контакт самого слуха**: `encounters.available_encounters` для слуха в
+  локации с разметкой `on_encounter` отдаёт вариант `kind="rumor:<card_id>"`
+  (source `rumor`, `card_type` карты; helper `effect_has_encounter` —
+  проверка триггера в плоском/front/back/extra). `resolve_encounter` для
+  такого kind вызывает `resolve_rumor_encounter` (без вытягивания карты из
+  колоды): применяет `on_encounter` карты слуха, в контексте
+  `ongoing_card_id`/`source_card_id` = карта слуха (работает
+  `discard_ongoing`), локация сыщика, зона, выбор. У слуха без разметки —
+  прежний fallback «Особый контакт» (`SPECIAL`). `_card_text` для карт Мифа
+  берёт `body_text`/`parts`.
+- **`set_expedition`** (`SetExpeditionStep`/`SetExpeditionLog`, OPS/
+  `_HANDLERS`/`STEP_MODELS`/`LOG_MODELS`): `location` — id/имя/номер или
+  `$choice.location` (пусто — `ctx.location`), `remove: true` — убрать
+  жетон; неизвестная локация или пусто — `EffectError`. Пишет
+  `GameState.expedition` (`Expedition.location_id`).
+
+**Разметка (`core.json` — 143 карты, по core-Мифу 42/51):**
+
+- 3003 «Становится только хуже» — `for_each_investigator`: `count
+  conditions` (Травма/Безумие/Соглашение) → `lose health/sanity` +
+  `spend clues clamp`.
+- 3006 «Буря» — `for_each_investigator`: `count rumors` → `spend clues
+  clamp`.
+- 3020 «Аресты по делу об убийствах» — `for_each_investigator
+  location_type="city"` → `if has_item asset "оружие"` → `check Общение`
+  (провал: `discard_item asset "оружие"` + `gain_condition imprisonment`).
+- 3025 «Нарастающий ужас» — `reckoning scope="monsters" times=2`.
+- 3027 «Связанный тёмной волей» — `reckoning scope="conditions" ones=true`.
+- 3031 «Неожиданное предательство» — `for_each_investigator` → `if
+  has_item asset "Союзник"` → `lose health=3` + `discard_item asset
+  "Союзник"`.
+- 3042 «Растущее безумие» — контакт (`on_encounter`): `check Внимание` →
+  `count investigators half` → `optional cost.clues="$ctx.need"` →
+  `discard_ongoing`; Расплата (`extra` `on_reckoning`): `gain_condition
+  subtype="Безумие"` → `count conditions subtype="Безумие"` →
+  `discard_card_token elder count="$ctx.madness"`.
+- 3045 «Эпидемия» — контакт: `count card_tokens health` → `count
+  investigators subtract="$ctx.tokens"` → `optional cost.clues` →
+  `discard_ongoing`; Расплата: `place_card_token health` → каждый сыщик
+  теряет здоровье за каждый жетон здоровья на карте.
+- 3047 «Миры сталкиваются» — контакт как 3042; Расплата: `count gates
+  half` → `discard_card_token elder count="$ctx.half_gates"`.
+- 3050 «Звёзды выстроились» — контакт как 3042; Расплата: `advance_omen 1`.
+
+**Тесты (+42, всего 1116 OK):**
+
+- `test_effects.py` (+22): `HasItemSubtypeTests` (2), `SpendClampTests` (4),
+  `CountHalfSubtractTests` (3), `ReckoningScopeTests` (5),
+  `SetExpeditionTests` (4), `OptionalCostRefTests` (2).
+- `test_encounters.py` (+7): `RumorEncounterTests` — контакт слуха
+  (`rumor:<id>`), fallback `SPECIAL`, розыгрыш + текст, `discard_ongoing`,
+  недоступность в другой локации, несколько слухов.
+- `test_mythos.py` (+13): `MythosTextMarkupTests.EXT_IDS` дополнены (10
+  карт); тесты 3003, 3006, 3020 ×2, 3025, 3027, 3031, 3042 ×3, 3045 ×2,
+  3047 ×2, 3050 ×2.
+
+`mark_effects --validate`: 208 карт, 0 ошибок; разметка применена к БД;
+`manage.py check` чистый; авто-smoke разметки зелёный.
+
+**Отложено — 9 карт** (список с причинами — `docs/backlog.md`): 3007,
+3011, 3021, 3022, 3026, 3030, 3044, 3046, 3048.
