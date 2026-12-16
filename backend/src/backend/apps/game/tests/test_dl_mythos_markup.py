@@ -1,8 +1,8 @@
 """Тесты разметки карт Мифа Мира грёз (dl) и механик блока 21.
 
 Карты Мифа «Мир грёз» (`data/effects/dl.json`): 3150–3157, 3159, 3160,
-3162–3173 (3154 «Вместе мы выстоим» размечена в блоке 23; отложена только
-3166 «Нет пути назад» — см. `docs/backlog.md`). Механики блока: `count what=health/sanity/focus`,
+3162–3173 (3154 «Вместе мы выстоим» размечена в блоке 23; 3166 «Нет пути
+назад» — в блоке 24). Механики блока: `count what=health/sanity/focus`,
 `discard_items all=true`, `choose_player condition/most_items`, условия
 `alone` и `location_has_item`, операции `discard_portals`/`spawn_portal`/
 `shuffle_gates`/`gate_token_location`, `open_gate from_discard` (+`count`,
@@ -1141,3 +1141,58 @@ class DlJointHealth3154Tests(DlMythosBase):
         self.assertEqual(self._inv_of(self.player.id)["sanity"], 5)
         self.assertEqual(self._inv_of(other1.id)["sanity"], 1)
         self.assertEqual(self._inv_of(other2.id)["sanity"], 4)
+
+
+class DlNoWayBack3166Tests(DlMythosBase):
+    """Разметка 3166 «Нет пути назад»: эффекты по числу разгаданных Тайн.
+
+    Текст карты: «0+: Повысьте безысходность на 1. 1+: Ведущий сыщик берёт
+    состояние «Проклятие». 2+: Каждый сыщик берёт состояние «Проклятие»».
+    """
+
+    def _set_solved(self, count: int) -> None:
+        """Отмечает `count` разгаданных тайн в состоянии партии."""
+        self.state()["mysteries"] = {
+            "required": 3,
+            "solved": [
+                {"card_id": 3200 + i, "name": f"Тайна {i + 1}"}
+                for i in range(count)
+            ],
+            "current": None,
+        }
+        self.game.save(update_fields=["state"])
+
+    def _condition_names(self, player_id: int) -> list[str]:
+        """Имена состояний сыщика."""
+        inv = self._inv_of(player_id)
+        return [c["name"] for c in inv["inventory"].get("conditions", [])]
+
+    def test_3166_no_mysteries_only_doom(self):
+        """0 разгаданных тайн: только +1 безысходность."""
+        res = self._resolve(3166, "Нет пути назад")
+        self.assertEqual(res.effect_errors, [])
+        self.assertEqual(self.state()["doom"], 16)
+        self.assertEqual(self._condition_names(self.player.id), [])
+        self.assertIsNone(reactions.get_pending(self.game))
+
+    def test_3166_one_mystery_lead_gets_curse(self):
+        """1 тайна: «Проклятие» берёт только ведущий сыщик."""
+        self._set_solved(1)
+        other = self._add_investigator("london")
+        res = self._resolve(3166, "Нет пути назад")
+        self.assertEqual(res.effect_errors, [])
+        self.assertEqual(self.state()["doom"], 16)
+        self.assertEqual(self._condition_names(self.player.id), ["Проклятие"])
+        self.assertEqual(self._condition_names(other.id), [])
+
+    def test_3166_two_mysteries_everyone_gets_curse(self):
+        """2+ тайны: «Проклятие» берёт каждый сыщик."""
+        self._set_solved(2)
+        # Второй экземпляр «Проклятия» в колоде — по одному на сыщика.
+        self._condition_in_deck(97316, "Проклятие", "curse")
+        other = self._add_investigator("london")
+        res = self._resolve(3166, "Нет пути назад")
+        self.assertEqual(res.effect_errors, [])
+        self.assertEqual(self.state()["doom"], 16)
+        self.assertEqual(self._condition_names(self.player.id), ["Проклятие"])
+        self.assertEqual(self._condition_names(other.id), ["Проклятие"])

@@ -519,6 +519,50 @@
     ],
     "trigger": "on_mythos"
   },
+  "3166": {
+    "steps": [
+      {
+        "amount": 1,
+        "op": "modify_doom"
+      },
+      {
+        "condition": {
+          "amount": 1,
+          "type": "mystery_at_least"
+        },
+        "else": [],
+        "op": "if",
+        "then": [
+          {
+            "code": "curse",
+            "op": "gain_condition",
+            "target": "self"
+          }
+        ]
+      },
+      {
+        "condition": {
+          "amount": 2,
+          "type": "mystery_at_least"
+        },
+        "else": [],
+        "op": "if",
+        "then": [
+          {
+            "op": "for_each_investigator",
+            "steps": [
+              {
+                "code": "curse",
+                "op": "gain_condition",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
   "3167": {
     "steps": [
       {
