@@ -3586,3 +3586,296 @@ class MaybeOptionalMarkupTests(EffectsTestBase):
         self.assertEqual(self.inv(1)["health"], 3)
         self.assertEqual(self.inv(1)["sanity"], 3)
 
+
+
+class MythosRemainingOpsTests(EffectsTestBase):
+    """Механики блока 18 (оставшиеся 9 карт Мифа): set_omen, выбор слуха,
+    резерв активов, откат разгаданной тайны, set_doom, удаление активов
+    по цене, совместная трата улик, локация сыщика в for_each_investigator,
+    «закрыть врата → прекратить слух»."""
+
+    def _asset(self, ext_id: int, name: str, cost: int) -> Card:
+        return Card.objects.create(
+            external_id=ext_id, name=name, card_type="Актив", cost=cost,
+            data={"meta": {}}, effect={})
+
+    def _ongoing(self, ext_id: int, name: str, kind: str = "Процесс — слух",
+                 location: str = "arkham") -> None:
+        self.game.state.setdefault("rumors", []).append({
+            "card_id": ext_id, "name": name, "kind": kind,
+            "location_id": location})
+        self.game.save(update_fields=["state"])
+
+    # --- op=set_omen ---
+
+    def test_set_omen_choose_pending(self):
+        self.game.state["omen"] = 0
+        self.game.state["gates"] = [
+            {"location_id": "arkham", "symbol": "красный"}]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "set_omen", "choose": True}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "omen")
+        self.assertEqual(pending.options, ["0", "1", "2", "3"])
+        self.assertEqual(
+            [c.label for c in pending.choices],
+            ["деление 1: зелёный", "деление 2: синий",
+             "деление 3: красный", "деление 4: синий"])
+        reactions.resolve(
+            self.game, 1, pending.id, apply=True, choice={"omen": 2})
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(self.game.state["omen"], 2)
+        # «не повышая безысходность»: врата «красный» doom не меняют
+        self.assertEqual(self.game.state["doom"], 15)
+
+    def test_set_omen_rejects_unknown_division(self):
+        eff = {"steps": [{"op": "set_omen", "choose": True}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        pending = reactions.get_pending(self.game)
+        with self.assertRaises(reactions.ReactionError):
+            reactions.resolve(
+                self.game, 1, pending.id, apply=True, choice={"omen": 9})
+
+    def test_set_omen_direct_index(self):
+        eff = {"steps": [{"op": "set_omen", "index": 3}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.game.state["omen"], 3)
+        self.assertIsNone(reactions.get_pending(self.game))
+
+    # --- op=discard_ongoing с select ---
+
+    def test_discard_ongoing_select_pending(self):
+        self._ongoing(91001, "Слух A")
+        self._ongoing(91002, "Слух B")
+        eff = {"steps": [{"op": "discard_ongoing", "kind": "rumor",
+                          "select": True}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "ongoing")
+        self.assertEqual(set(pending.options), {"91001", "91002"})
+        reactions.resolve(
+            self.game, 1, pending.id, apply=True,
+            choice={"ongoing_card_id": 91002})
+        self.assertEqual(
+            [r["card_id"] for r in self.game.state["rumors"]], [91001])
+
+    def test_discard_ongoing_select_single_removed_immediately(self):
+        self._ongoing(91003, "Слух A")
+        eff = {"steps": [{"op": "discard_ongoing", "kind": "rumor",
+                          "select": True}]}
+        log = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(self.game.state["rumors"], [])
+        self.assertTrue(log["log"][0].removed)
+
+    def test_discard_ongoing_select_none_skipped(self):
+        eff = {"steps": [{"op": "discard_ongoing", "kind": "rumor",
+                          "select": True}]}
+        out = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(out["log"][0].skipped, "нет активных карт")
+
+    # --- Резерв активов (3030) ---
+
+    def test_discard_reserve_moves_cards_to_discard(self):
+        a = self._asset(92001, "Актив A", 1)
+        b = self._asset(92002, "Актив B", 2)
+        self.game.state["asset_reserve"] = [a.id, b.id]
+        self.game.state["asset_deck"] = {"cards": [], "discard": []}
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "discard_reserve"}]}
+        out = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(out["log"][0].count, 2)
+        self.assertEqual(self.game.state["asset_reserve"], [])
+        self.assertEqual(self.game.state["asset_deck"]["discard"], [a.id, b.id])
+
+    def test_fill_reserve_from_asset_deck(self):
+        cards = [self._asset(92010 + i, f"Актив {i}", 1) for i in range(6)]
+        self.game.state["asset_deck"] = {
+            "cards": [c.id for c in cards], "discard": []}
+        self.game.state["asset_reserve"] = []
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "fill_reserve", "count": 4}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(
+            self.game.state["asset_reserve"], [c.id for c in cards[:4]])
+        self.assertEqual(
+            self.game.state["asset_deck"]["cards"],
+            [c.id for c in cards[4:]])
+
+    # --- Откат разгаданной тайны (3007) ---
+
+    def test_return_solved_mystery_moves_card_back(self):
+        solved = Card.objects.create(
+            external_id=93001, name="Тайна 1", card_type="Тайна", data={})
+        self.game.state["mysteries"] = {
+            "required": 3,
+            "current": {"card_id": 93002, "name": "Тайна 2", "target": 3},
+            "solved": [{"card_id": solved.id, "name": solved.name}],
+        }
+        self.game.state["mystery_deck"] = {
+            "cards": [93003], "discard": [solved.id]}
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "return_solved_mystery", "count": 1}]}
+        out = effects.apply_effect(
+            self.game, eff, {"player_id": 1, "rng": random.Random(1)})
+        self.assertEqual(out["log"][0].count, 1)
+        self.assertEqual(self.game.state["mysteries"]["solved"], [])
+        deck = self.game.state["mystery_deck"]
+        self.assertIn(solved.id, deck["cards"])
+        self.assertEqual(deck["discard"], [])
+
+    # --- op=set_doom (3046) ---
+
+    def test_set_doom_zero_awakens_ancient(self):
+        eff = {"steps": [{"op": "set_doom", "value": 0}]}
+        out = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.game.state["doom"], 0)
+        self.assertTrue(self.game.state["ancient_awakened"])
+        self.assertTrue(out["log"][0].awakened)
+        self.assertEqual(out["log"][0].delta, -15)
+
+    def test_set_doom_to_value_clamps_at_zero(self):
+        eff = {"steps": [{"op": "set_doom", "value": 3}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(self.game.state["doom"], 3)
+        self.assertFalse(self.game.state.get("ancient_awakened", False))
+
+    # --- Удаление активов по цене (3048) ---
+
+    def test_remove_assets_by_cost_from_deck_discard_and_reserve(self):
+        cheap = self._asset(92101, "Дешёвый", 1)
+        pricey = self._asset(92102, "Дорогой", 4)
+        reserve_card = self._asset(92103, "Резервный", 3)
+        self.game.state["asset_deck"] = {
+            "cards": [cheap.id], "discard": [pricey.id]}
+        self.game.state["asset_reserve"] = [reserve_card.id]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "remove_assets_by_cost", "min_cost": 3}]}
+        out = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(out["log"][0].count, 2)
+        self.assertEqual(self.game.state["asset_deck"]["cards"], [cheap.id])
+        self.assertEqual(self.game.state["asset_deck"]["discard"], [])
+        self.assertEqual(self.game.state["asset_reserve"], [])
+
+    # --- Совместная трата улик (3007/3026) ---
+
+    def _give_clue(self, pid: int, count: int = 1) -> None:
+        self.inv(pid)["inventory"]["clues"] = [
+            {"location_id": ""} for _ in range(count)]
+        self.game.save(update_fields=["state"])
+
+    def test_joint_optional_group_pays_clues(self):
+        # 2 сыщика по 1 улике; цена 2 — платят оба (сначала ведущий)
+        self._give_clue(1)
+        self._give_clue(2)
+        eff = {"steps": [
+            {"op": "optional", "joint": True, "target": "self",
+             "prompt": "Сыщики тратят улики?",
+             "cost": {"clues": 2}, "steps": []}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        pending = reactions.get_pending(self.game)
+        self.assertTrue(pending.joint)
+        reactions.resolve(self.game, 1, pending.id, apply=True)
+        self.assertEqual(self.inv(1)["inventory"]["clues"], [])
+        self.assertEqual(self.inv(2)["inventory"]["clues"], [])
+
+    def test_joint_optional_skips_when_group_cannot_pay(self):
+        # 2 сыщика, всего 1 улика — цена 2 не по карману: «иначе» сразу
+        self.inv(2)["inventory"]["clues"] = []
+        self.game.save(update_fields=["state"])
+        self._give_clue(1)
+        eff = {"steps": [
+            {"op": "optional", "joint": True, "target": "self",
+             "prompt": "Сыщики тратят улики?",
+             "cost": {"clues": 2}, "steps": [],
+             "else": [{"op": "modify_doom", "amount": 1}]}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(self.game.state["doom"], 16)
+        self.assertEqual(len(self.inv(1)["inventory"]["clues"]), 1)
+
+    # --- for_each_investigator: локация сыщика ---
+
+    def test_for_each_investigator_uses_own_location(self):
+        self.game.state["world"] = {
+            "arkham": {"type": "city", "decks": []},
+            "london": {"type": "city", "decks": []},
+        }
+        self.game.state["monsters"] = [
+            {"token_id": 1, "name": "Гуль", "location_id": "arkham",
+             "toughness": 1},
+            {"token_id": 2, "name": "Гуль", "location_id": "london",
+             "toughness": 1},
+        ]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "for_each_investigator", "steps": [
+            {"op": "choose_monster", "epic": False, "steps": [
+                {"op": "remove_monster",
+                 "token_id": "$choice.monster_token_id"}]}]}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        # каждый сыщик сбросил монстра ИЗ СВОЕЙ локации
+        self.assertEqual(self.game.state["monsters"], [])
+
+    def test_for_each_investigator_no_monster_in_own_location(self):
+        self.game.state["world"] = {
+            "arkham": {"type": "city", "decks": []},
+            "london": {"type": "city", "decks": []},
+        }
+        # оба сыщика в Аркхэме, монстр — в Лондоне
+        self.game.state["investigators"]["2"]["location_id"] = "arkham"
+        self.game.state["monsters"] = [
+            {"token_id": 2, "name": "Гуль", "location_id": "london",
+             "toughness": 1},
+        ]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "for_each_investigator", "steps": [
+            {"op": "choose_monster", "epic": False, "steps": [
+                {"op": "remove_monster",
+                 "token_id": "$choice.monster_token_id"}]}]}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        # у сыщика в Аркхэме монстров нет — его шаг пропущен
+        self.assertEqual(
+            [m["token_id"] for m in self.game.state["monsters"]], [2])
+
+    # --- «закрыть врата → прекратить слух» (3044) ---
+
+    def _close_gate_rumor(self) -> Card:
+        card = Card.objects.create(
+            external_id=94001, name="Расколотая реальность",
+            card_type="Карта Мифа", data={"meta": {}},
+            effect={"trigger": "passive",
+                    "steps": [{"op": "close_gate_ends_rumor"}]})
+        self._ongoing(card.id, card.name)
+        return card
+
+    def test_close_gate_ends_rumor_of_contact(self):
+        card = self._close_gate_rumor()
+        self.game.state["gates"] = [
+            {"location_id": "arkham", "symbol": "зелёный"}]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "close_gate"}]}
+        out = effects.apply_effect(
+            self.game, eff,
+            {"player_id": 1, "location": "arkham",
+             "ongoing_card_id": card.id})
+        entry = out["log"][0]
+        self.assertTrue(entry.ended_rumor)
+        self.assertFalse(entry.removed)
+        # врата на месте, слух прекращён
+        self.assertEqual(len(self.game.state["gates"]), 1)
+        self.assertEqual(self.game.state["rumors"], [])
+
+    def test_close_gate_without_rumor_context_closes_gate(self):
+        self._close_gate_rumor()
+        self.game.state["gates"] = [
+            {"location_id": "arkham", "symbol": "зелёный"}]
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "close_gate"}]}
+        out = effects.apply_effect(
+            self.game, eff, {"player_id": 1, "location": "arkham"})
+        self.assertTrue(out["log"][0].removed)
+        self.assertFalse(out["log"][0].ended_rumor)
+        self.assertEqual(self.game.state["gates"], [])
+        self.assertEqual(len(self.game.state["rumors"]), 1)

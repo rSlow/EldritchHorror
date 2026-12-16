@@ -377,6 +377,8 @@ def resolve_encounter(
     use_options: list[str] | None = None,
     rng: random.Random | None = None,
     ignore_ambush: bool = False,
+    force: bool = False,
+    ongoing_card_id: int | None = None,
 ) -> EncounterResult:
     """Разыгрывает контакт указанного вида (код колоды) для сыщика.
 
@@ -391,10 +393,17 @@ def resolve_encounter(
     (например, общий контакт). choice — произвольный выбор игрока (передаётся
     в эффект как $choice.*). rng — для детерминированных тестов.
 
+    `force=True` — разыграть контакт БЕЗ проверки доступности (3044
+    «Расколотая реальность»: «сыщик в локации 2 может войти в древний
+    портал … он разыгрывает контакт в Ином мире» — врат в локации может не
+    быть). `ongoing_card_id` — активная карта Мифа, в рамках контакта
+    которой разыгрывается этот контакт (пробрасывается в контекст: та же
+    карта может менять правила закрытия врат — 3044).
+
     Меняет Game.state в памяти (колода, эффекты); сохранение и broadcast —
     на стороне сервиса.
     """
-    if not is_encounter_available(game, player_id, kind):
+    if not force and not is_encounter_available(game, player_id, kind):
         raise EncounterError(f"Контакт «{kind}» недоступен в этой локации")
 
     if is_rumor_encounter_kind(kind):
@@ -424,6 +433,8 @@ def resolve_encounter(
         choice=choice or {},
         use_options=list(use_options or []),
         rng=rng,
+        ongoing_card_id=ongoing_card_id,
+        source_card_id=ongoing_card_id,
     )
     res = effect_hooks.apply_card_effect(
         game, card, player_id=player_id, trigger=EffectTrigger.ON_ENCOUNTER,

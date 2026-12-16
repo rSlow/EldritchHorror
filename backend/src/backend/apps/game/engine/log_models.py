@@ -493,6 +493,10 @@ class CloseGateLog(LogEntryBase):
     location: str = ""
     removed: bool = False
     forbidden: bool = False
+    # Пассивка `close_gate_ends_rumor` (3044 «Расколотая реальность»):
+    # вместо закрытия врат прекращён слух — его id в `ended_card_id`.
+    ended_rumor: bool = False
+    ended_card_id: int | None = None
     log: list["EffectLogEntry"] = Field(default_factory=list)
 
 
@@ -702,13 +706,24 @@ class DiscardElderTokenLog(LogEntryBase):
 
 
 class DiscardOngoingLog(LogEntryBase):
-    """op=discard_ongoing: активная карта Мифа прекращена/сброшена."""
+    """op=discard_ongoing: активная карта Мифа прекращена/сброшена.
+
+    `select: true` (3022): `options` — подходящие активные карты,
+    `chosen` — единственная подходящая (снята сразу) либо `pending` /
+    `pending_id` — вопрос игроку (`pending kind="ongoing"`); `skipped` —
+    почему шаг ничего не сделал.
+    """
 
     op: Literal["discard_ongoing"] = "discard_ongoing"
     card_id: int | None = None
     name: str = ""
     kind: str = ""
     removed: bool = False
+    skipped: str | None = None
+    options: list[str] = Field(default_factory=list)
+    chosen: int | None = None
+    pending: bool = False
+    pending_id: str = ""
 
 
 class PlaceCardTokenLog(LogEntryBase):
@@ -1113,6 +1128,70 @@ class SetExpeditionLog(LogEntryBase):
     removed: bool = False
 
 
+class SetOmenLog(LogEntryBase):
+    """op=set_omen: жетон знамений поставлен на деление круга."""
+
+    op: Literal["set_omen"] = "set_omen"
+    omen: int = 0
+    symbol: str = ""
+    doom: int = 0
+    gates: int = 0
+    chosen: int | None = None
+    pending: bool = False
+    pending_id: str = ""
+
+
+class CloseGateEndsRumorLog(LogEntryBase):
+    """op=close_gate_ends_rumor: пассивное правило «закрыть врата →
+    прекратить слух» (3044) — только маркер в разметке."""
+
+    op: Literal["close_gate_ends_rumor"] = "close_gate_ends_rumor"
+
+
+class DiscardReserveLog(LogEntryBase):
+    """op=discard_reserve: карты резерва активов сброшены."""
+
+    op: Literal["discard_reserve"] = "discard_reserve"
+    card_ids: list[int] = Field(default_factory=list)
+    count: int = 0
+
+
+class FillReserveLog(LogEntryBase):
+    """op=fill_reserve: резерв активов добран из колоды активов."""
+
+    op: Literal["fill_reserve"] = "fill_reserve"
+    card_ids: list[int] = Field(default_factory=list)
+    count: int = 0
+
+
+class ReturnSolvedMysteryLog(LogEntryBase):
+    """op=return_solved_mystery: разгаданная тайна возвращена в колоду."""
+
+    op: Literal["return_solved_mystery"] = "return_solved_mystery"
+    card_ids: list[int] = Field(default_factory=list)
+    names: list[str] = Field(default_factory=list)
+    count: int = 0
+
+
+class SetDoomLog(LogEntryBase):
+    """op=set_doom: безысходность установлена в значение."""
+
+    op: Literal["set_doom"] = "set_doom"
+    value: int = 0
+    doom: int = 0
+    delta: int = 0
+    awakened: bool = False
+
+
+class RemoveAssetsByCostLog(LogEntryBase):
+    """op=remove_assets_by_cost: активы по цене убраны в коробку."""
+
+    op: Literal["remove_assets_by_cost"] = "remove_assets_by_cost"
+    min_cost: int = 0
+    card_ids: list[int] = Field(default_factory=list)
+    count: int = 0
+
+
 LOG_MODELS = (
     RestoreLog,
     LoseLog,
@@ -1214,6 +1293,13 @@ LOG_MODELS = (
     ReplaceDoomIncreaseLog,
     AwakenAncientLog,
     ResolveEncounterLog,
+    SetOmenLog,
+    CloseGateEndsRumorLog,
+    DiscardReserveLog,
+    FillReserveLog,
+    ReturnSolvedMysteryLog,
+    SetDoomLog,
+    RemoveAssetsByCostLog,
 )
 
 EffectLogEntry = Annotated[Union[LOG_MODELS], Field(discriminator="op")]

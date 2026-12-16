@@ -364,7 +364,7 @@ class CardTokensAtLeastCondition(ConditionBase):
     """
 
     type: Literal["card_tokens_at_least"] = "card_tokens_at_least"
-    kind: Literal["clue", "elder", "health", "sanity"] = "clue"
+    kind: Literal["clue", "elder", "health", "sanity", "monster"] = "clue"
     amount: int
     card_id: Ref | None = None
     # "ongoing" — активная карта Мифа (card_id/сумма), "personal" — карта
@@ -1194,6 +1194,9 @@ class ResolveEncounterStep(StepBase):
     kind: str = ""
     zone: str | None = None
     ignore_ambush: bool = True
+    # `force: true` — разыграть контакт без проверки доступности (3044:
+    # «он разыгрывает контакт в Ином мире» — врат в локации может не быть)
+    force: bool = False
 
 
 class AmbushStep(StepBase):
@@ -1329,24 +1332,31 @@ class DiscardOngoingStep(StepBase):
     `card_id` — активная карта (по умолчанию `$ctx.ongoing_card_id` —
     карта-источник эффекта); `name` — поиск по имени, если id не задан;
     `kind`: "rumor" (только слухи), "process" (процессы) или "any".
+
+    `select: true` — «прекратите 1 слух (на выбор игрока)»: игрок выбирает
+    активную карту среди подходящих по `kind` (`pending kind="ongoing"`);
+    одна подходящая карта прекращается сразу, ни одной — шаг пропускается.
     """
 
     op: Literal["discard_ongoing"] = "discard_ongoing"
     card_id: Ref | None = None
     name: str = ""
     kind: Literal["rumor", "process", "any"] = "any"
+    select: bool = False
+    prompt: str = ""
 
 
 class PlaceCardTokenStep(StepBase):
     """Положить жетоны на активную карту Мифа (op=place_card_token).
 
     `kind`: "clue" (улика), "elder" (жетон Древних), "health" (здоровье),
-    "sanity" (рассудок); `count` — сколько; `card_id` — карта (по
+    "sanity" (рассудок), "monster" (побеждённый монстр, 3046 «Возвращение
+    Древних»); `count` — сколько; `card_id` — карта (по
     умолчанию `$ctx.ongoing_card_id` — карта-источник).
     """
 
     op: Literal["place_card_token"] = "place_card_token"
-    kind: Literal["clue", "elder", "health", "sanity"] = "clue"
+    kind: Literal["clue", "elder", "health", "sanity", "monster"] = "clue"
     count: Ref = 1
     card_id: Ref | None = None
     # "ongoing" — активная карта Мифа, "personal" — личная история сыщика
@@ -1361,7 +1371,7 @@ class DiscardCardTokenStep(StepBase):
     """
 
     op: Literal["discard_card_token"] = "discard_card_token"
-    kind: Literal["clue", "elder", "health", "sanity"] = "clue"
+    kind: Literal["clue", "elder", "health", "sanity", "monster"] = "clue"
     count: Ref = 1
     all: bool = False
     card_id: Ref | None = None
@@ -1715,6 +1725,11 @@ class OptionalStep(TargetedStep):
     `cost` — цена согласия (улики/собранность/предмет); `steps` — что
     произойдёт при согласии; `else_steps` (в разметке `else`) — что
     произойдёт при **отказе** («В противном случае …»).
+
+    `joint: true` — «сыщики совместно тратят улики»: цена в уликах
+    платится из ОБЩЕГО числа улик всех сыщиков (сначала ведущий, затем
+    остальные; ответ даёт ведущий сыщик). Цена считается доступной, если
+    улик хватает всей группе (3007 «Всё напрасно», 3026 «Извне»).
     """
 
     op: Literal["optional"] = "optional"
@@ -1722,6 +1737,7 @@ class OptionalStep(TargetedStep):
     prompt: str = ""
     steps: list["Step"] = Field(default_factory=list)
     else_steps: list["Step"] = Field(default_factory=list, alias="else")
+    joint: bool = False
 
 
 class ChooseGateTokenStep(StepBase):
@@ -1939,7 +1955,7 @@ class CountStep(StepBase):
     ]
     location: str | None = None
     symbol: str | None = None
-    kind: Literal["clue", "elder", "health", "sanity"] = "elder"
+    kind: Literal["clue", "elder", "health", "sanity", "monster"] = "elder"
     card_id: Ref | None = None
     name: str = ""
     subtype: str | None = None
@@ -2056,6 +2072,101 @@ class RemoveEncounterCardsStep(StepBase):
     shuffle: bool = True
 
 
+class SetOmenStep(StepBase):
+    """Поставить жетон знамений на деление круга (op=set_omen).
+
+    «Ведущий сыщик может переместить жетон знамений на любое деление
+    круга по своему выбору, не повышая безысходность» (3011 «Доброе
+    предзнаменование»): `choose: true` — игрок выбирает КОНКРЕТНОЕ
+    положение (индекс деления 0..3; «синий» встречается дважды, поэтому
+    выбирается позиция, а не знак) — `pending kind="omen"`, ответ
+    `/reaction` с `choice={"omen": N}`.
+
+    `index` — поставить на деление сразу (без вопроса). `advance_doom` —
+    повышать ли безысходность за врата с новым знаком (по умолчанию НЕТ:
+    «не повышая безысходность»).
+    """
+
+    op: Literal["set_omen"] = "set_omen"
+    index: Ref | None = None
+    choose: bool = False
+    advance_doom: bool = False
+    prompt: str = ""
+
+
+class CloseGateEndsRumorStep(StepBase):
+    """Пассивное правило «закрыть врата → прекратить слух» (3044).
+
+    `trigger=passive` активной карты Мифа (слуха): если в ходе контакта,
+    разыгранного этой картой (`resolve_encounter` с её контекстом), сыщик
+    получает возможность закрыть врата — вместо этого он прекращает этот
+    слух (`effects._op_close_gate`).
+    """
+
+    op: Literal["close_gate_ends_rumor"] = "close_gate_ends_rumor"
+
+
+class DiscardReserveStep(StepBase):
+    """Сбросить все карты резерва активов (op=discard_reserve; 3030).
+
+    «Когда эта карта входит в игру, сбросьте все карты из резерва»: карты
+    резерва уходят в сброс колоды активов, резерв НЕ добирается.
+    """
+
+    op: Literal["discard_reserve"] = "discard_reserve"
+
+
+class FillReserveStep(StepBase):
+    """Выложить карты колоды активов в резерв (op=fill_reserve; 3030).
+
+    «Выложите в резерв 4 верхние карты из колоды активов»: резерв
+    добирается до `count` карт верхом колоды активов (при исчерпании —
+    перемешанным сбросом).
+    """
+
+    op: Literal["fill_reserve"] = "fill_reserve"
+    count: Ref = 4
+
+
+class ReturnSolvedMysteryStep(StepBase):
+    """Вернуть разгаданную тайну в колоду тайн (op=return_solved_mystery).
+
+    «Замешайте разгаданную тайну обратно в колоду» (3007 «Всё напрасно»):
+    последние разгаданные тайны (`count`, по умолчанию 1) возвращаются в
+    колоду тайн и колода перемешивается; число разгаданных тайн
+    уменьшается.
+    """
+
+    op: Literal["return_solved_mystery"] = "return_solved_mystery"
+    count: Ref = 1
+
+
+class SetDoomStep(StepBase):
+    """Установить безысходность в значение (op=set_doom).
+
+    «Повысьте безысходность до 0» (3046 «Возвращение Древних»): значение
+    `value` (по умолчанию 0 — Древний пробуждается). Пересчёт идёт через
+    `mythos.modify_doom` — с правилами пробуждения, запретом снижения
+    после пробуждения и триггерами `on_doom`.
+    """
+
+    op: Literal["set_doom"] = "set_doom"
+    value: int = 0
+
+
+class RemoveAssetsByCostStep(StepBase):
+    """Убрать в коробку активы по цене (op=remove_assets_by_cost; 3048).
+
+    «Найдите в колоде активов, сбросе и резерве все активы, цена которых
+    равна числу жетонов Древних на этой карте или больше, и уберите их в
+    коробку»: `min_cost` — нижняя граница цены (может быть ссылкой
+    `$ctx.elders`). Резерв после изъятия не добирается.
+    """
+
+    op: Literal["remove_assets_by_cost"] = "remove_assets_by_cost"
+    min_cost: Ref = 0
+
+
 # Шаг эффекта — union по полю `op` (полный список = effects.OPS).
 STEP_MODELS = (
     RestoreStep,
@@ -2158,6 +2269,13 @@ STEP_MODELS = (
     ChooseGateStep,
     RerollDiceStep,
     RevealOtherConditionStep,
+    SetOmenStep,
+    CloseGateEndsRumorStep,
+    DiscardReserveStep,
+    FillReserveStep,
+    ReturnSolvedMysteryStep,
+    SetDoomStep,
+    RemoveAssetsByCostStep,
 )
 Step = Annotated[
     Union[STEP_MODELS],

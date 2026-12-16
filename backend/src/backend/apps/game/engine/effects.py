@@ -162,6 +162,13 @@ OPS = (
     "discard_defeated",
     "discard_tickets",
     "remove_encounter_cards",
+    "set_omen",
+    "close_gate_ends_rumor",
+    "discard_reserve",
+    "fill_reserve",
+    "return_solved_mystery",
+    "set_doom",
+    "remove_assets_by_cost",
     "log",
 )
 
@@ -395,6 +402,63 @@ def pay_clues(
 
         checks.return_spent_clue_tokens(game, spent_items)
     return (clues, sanity)
+
+
+def group_clue_count(game: Game) -> int:
+    """Сколько улик у всех сыщиков вместе (совместная трата, 3007/3026).
+
+    Учитываются только не выбывшие сыщики (`InvestigatorState.defeated`).
+    """
+    state = _state(game)
+    return sum(
+        inv.inventory.clue_count()
+        for inv in state.investigators.values() if not inv.defeated
+    )
+
+
+def pay_group_clues(
+    game: Game,
+    amount: int,
+    *,
+    first_player_id: int | None = None,
+    use_options=(),
+) -> int:
+    """Совместная оплата улик: «сыщики совместно тратят N улик».
+
+    Первым платит ведущий сыщик (`first_player_id` — обычно тот, кто
+    отвечает на выбор), затем остальные сыщики в порядке партии; каждый
+    отдаёт столько улик, сколько может (не больше остатка долга). Выбывшие
+    сыщики не платят. Возвращает, сколько улик потрачено всего.
+    При нехватке улик у группы — `EffectError`.
+    """
+    state = _state(game)
+    need = max(0, int(amount or 0))
+    if need <= 0:
+        return 0
+    order: list[int] = []
+    if first_player_id is not None:
+        order.append(int(first_player_id))
+    for pid_str in state.investigators:
+        pid = int(pid_str)
+        if pid not in order:
+            order.append(pid)
+    spent = 0
+    for pid in order:
+        if spent >= need:
+            break
+        inv = state.investigators.get(pid)
+        if inv is None or inv.defeated:
+            continue
+        have = inv.inventory.clue_count()
+        if have <= 0:
+            continue
+        take = min(have, need - spent)
+        pay_clues(game, inv, pid, take, use_options=use_options)
+        _save_inv(game, pid, inv)
+        spent += take
+    if spent < need:
+        raise EffectError("Недостаточно улик для совместной оплаты")
+    return spent
 
 
 # Состояния, меняющие порог успеха проверки
@@ -2803,6 +2867,12 @@ def _op_close_gate(game, step: effect_models.CloseGateStep, ctx: EffectContext):
 
     Параметры: `location` — локация врат (по умолчанию ctx.location;
     можно ссылку `$choice.x`). Нет врат — `removed=False`.
+
+    Пассивное правило `close_gate_ends_rumor` активной карты, в рамках
+    контакта которой закрываются врата (3044 «Расколотая реальность»:
+    «Если в ходе контакта он получает возможность закрыть врата, вместо
+    этого он прекращает этот слух»): врата остаются на месте, а слух
+    прекращается (`ended_rumor=True`, `ended_card_id`).
     """
     state = _state(game)
     location = _board_location(
@@ -2812,6 +2882,18 @@ def _op_close_gate(game, step: effect_models.CloseGateStep, ctx: EffectContext):
     if effect_hooks.ongoing_has_passive_op(game, "forbid_close_gate"):
         # Правило «Врата не могут быть закрыты» (3040 «Таинственное сияние»).
         return log_models.CloseGateLog(location=location, forbidden=True)
+    ongoing_id = _to_int(ctx.ongoing_card_id)
+    if ongoing_id is not None and any(
+            g.location_id == location for g in state.gates):
+        rules = effect_hooks.ongoing_passive_steps(
+            game, "close_gate_ends_rumor")
+        if any(int(card_id) == ongoing_id for card_id, _marker in rules):
+            from apps.game.engine import ongoing as ongoing_mod
+
+            ended = ongoing_mod.discard_ongoing(game, card_id=ongoing_id)
+            return log_models.CloseGateLog(
+                location=location, removed=False,
+                ended_rumor=ended is not None, ended_card_id=ongoing_id)
     gates = list(state.gates)
     removed = False
     closed_gate = None
@@ -3730,8 +3812,12 @@ def _op_resolve_encounter(
     Вызывает `encounters.resolve_encounter` для сыщика контекста
     (`ctx.player_id`) и колоды `kind` (пусто — `ctx.encounter_kind`).
     `ignore_ambush` отключает повторную засаду (3100: «Если сыщик победил
-    его, он разыгрывает поисковый контакт как обычно»). Ошибка контакта
-    не роняет эффект — фиксируется в `ResolveEncounterLog.skipped`.
+    его, он разыгрывает поисковый контакт как обычно»). `force: true` —
+    без проверки доступности контакта (3044: «он разыгрывает контакт в
+    Ином мире»). Активная карта Мифа из контекста пробрасывается в контакт
+    (`ongoing_card_id`) — её пассивные правила продолжают действовать
+    (3044: «закрыть врата → прекратить этот слух»). Ошибка контакта не
+    роняет эффект — фиксируется в `ResolveEncounterLog.skipped`.
     """
     from apps.game.engine import encounters
 
@@ -3739,13 +3825,18 @@ def _op_resolve_encounter(
     if ctx.player_id is None:
         return log_models.ResolveEncounterLog(
             kind=kind, skipped="нет сыщика в контексте")
+    ongoing_id = (
+        ctx.ongoing_card_id if ctx.ongoing_card_id is not None
+        else ctx.source_card_id)
     try:
         res = encounters.resolve_encounter(
             game, int(ctx.player_id), kind,
             zone=step.zone or ctx.zone, choice=ctx.choice,
             use_options=list(ctx.use_options or []),
             rng=ctx.rng,
-            ignore_ambush=bool(step.ignore_ambush))
+            ignore_ambush=bool(step.ignore_ambush),
+            force=bool(step.force),
+            ongoing_card_id=ongoing_id)
     except encounters.EncounterError as exc:
         return log_models.ResolveEncounterLog(kind=kind, skipped=str(exc))
     card = res.card
@@ -3920,8 +4011,60 @@ def _ongoing_card_id(step, ctx: EffectContext) -> int | None:
 def _op_discard_ongoing(
     game, step: effect_models.DiscardOngoingStep, ctx: EffectContext
 ):
-    """Прекратить слух / сбросить процесс (op=discard_ongoing)."""
+    """Прекратить слух / сбросить процесс (op=discard_ongoing).
+
+    `select: true` — «прекратите 1 слух/процесс на выбор игрока» (3022
+    «Предложение»): среди активных карт (фильтр `kind`) одна прекращается
+    сразу, несколько — `pending kind="ongoing"`, ни одной — шаг
+    пропускается.
+    """
     from apps.game.engine import ongoing as ongoing_mod
+
+    if step.select:
+        from apps.game.engine import reactions
+
+        state = _state(game)
+        entries = ongoing_mod.ongoing_entries(state)
+        if step.kind == "rumor":
+            entries = [e for e in entries if e.kind == ongoing_mod.RUMOR_KIND]
+        elif step.kind == "process":
+            entries = [e for e in entries if e.kind != ongoing_mod.RUMOR_KIND]
+        if not entries:
+            return log_models.DiscardOngoingLog(
+                kind=step.kind, removed=False, skipped="нет активных карт")
+        if len(entries) == 1:
+            only = entries[0]
+            removed = ongoing_mod.discard_ongoing(
+                game, card_id=int(only.card_id))
+            return log_models.DiscardOngoingLog(
+                card_id=(removed.card_id if removed is not None
+                         else int(only.card_id)),
+                name=(removed.name if removed is not None else only.name),
+                kind=step.kind,
+                removed=removed is not None,
+                options=[str(only.card_id)],
+                chosen=int(only.card_id),
+            )
+        pid = _to_int(ctx.player_id)
+        if pid is None or pid not in state.investigators:
+            pid = min(state.investigators) if state.investigators else None
+        if pid is None:
+            raise EffectError("Не указан сыщик для выбора слуха")
+        choices = [
+            PendingOption(
+                id=str(e.card_id), owner_id=pid, kind=step.kind,
+                label=e.name)
+            for e in entries
+        ]
+        pending = reactions.build_ongoing_pending(
+            game, player_id=pid, choices=choices,
+            prompt=step.prompt or "Выберите, какую активную карту прекратить",
+            location=ctx.location or None,
+            **_deferred_ids(ctx),
+        )
+        return log_models.DiscardOngoingLog(
+            kind=step.kind, options=[str(e.card_id) for e in entries],
+            pending=True, pending_id=pending.id)
 
     card_id = None
     if step.card_id is not None:
@@ -4386,6 +4529,162 @@ def _op_advance_omen(
         omen=res.omen, symbol=res.symbol, doom=res.doom, gates=res.gates)
 
 
+def _op_set_omen(
+    game, step: effect_models.SetOmenStep, ctx: EffectContext
+):
+    """Поставить жетон знамений на деление круга (op=set_omen; 3011).
+
+    «Ведущий сыщик может переместить жетон знамений на любое деление
+    круга по своему выбору, не повышая безысходность»: `choose: true` —
+    вопрос игроку (`pending kind="omen"`), в опциях — номер деления и
+    знак (у круга 4 деления, «синий» встречается дважды, поэтому
+    выбирается КОНКРЕТНОЕ положение). Ответ — `choice={"omen": N}`.
+    Безысходность за врата нового знака повышается только при
+    `advance_doom: true` (по умолчанию НЕТ).
+    """
+    from apps.game.engine import mythos, reactions
+
+    advance_doom = bool(step.advance_doom)
+    if step.choose:
+        pid = _target_player_id(step, ctx)
+        symbols = mythos.OMEN_SYMBOLS
+        choices = [
+            PendingOption(
+                id=str(index), owner_id=pid, kind="omen",
+                label=f"деление {index + 1}: {symbol}",
+                data={"index": index, "symbol": symbol},
+            )
+            for index, symbol in enumerate(symbols)
+        ]
+        pending = reactions.build_omen_pending(
+            game, player_id=pid, choices=choices,
+            steps=[{
+                "op": "set_omen",
+                "index": "$choice.omen",
+                "advance_doom": advance_doom,
+            }],
+            prompt=step.prompt or "Выберите деление круга знамений",
+            location=ctx.location or None,
+            **_deferred_ids(ctx),
+        )
+        return log_models.SetOmenLog(
+            omen=mythos.omen_index(game),
+            symbol=mythos.omen_symbol(game),
+            doom=_state(game).doom,
+            pending=True, pending_id=pending.id)
+    raw = _resolve(step.index, ctx)
+    index = _to_int(raw) if raw is not None else mythos.omen_index(game)
+    if index is None:
+        raise EffectError("Не указано деление круга знамений")
+    res = mythos.set_omen(game, index, advance_doom=advance_doom)
+    return log_models.SetOmenLog(
+        omen=res.omen, symbol=res.symbol, doom=res.doom, gates=res.gates,
+        chosen=int(index))
+
+
+def _op_close_gate_ends_rumor(
+    game, step: effect_models.CloseGateEndsRumorStep, ctx: EffectContext
+):
+    """Маркер пассивного правила «закрыть врата → прекратить слух» (3044).
+
+    Само правило применяет `_op_close_gate`: если контакт разыгран этой
+    активной картой (`ctx.ongoing_card_id`), закрытие врат заменяется
+    прекращением слуха.
+    """
+    return log_models.CloseGateEndsRumorLog()
+
+
+def _op_discard_reserve(
+    game, step: effect_models.DiscardReserveStep, ctx: EffectContext
+):
+    """Сбросить все карты резерва активов (op=discard_reserve; 3030).
+
+    Карты резерва уходят в сброс колоды активов; резерв НЕ добирается
+    (добор — отдельным шагом `fill_reserve`).
+    """
+    from apps.game.engine import state as state_mod
+
+    discarded = state_mod.discard_asset_reserve(game)
+    return log_models.DiscardReserveLog(
+        card_ids=list(discarded), count=len(discarded))
+
+
+def _op_fill_reserve(
+    game, step: effect_models.FillReserveStep, ctx: EffectContext
+):
+    """Выложить карты колоды активов в резерв (op=fill_reserve; 3030).
+
+    Резерв добирается до `count` карт верхом колоды активов (при
+    исчерпании — перемешанным сбросом). Возвращает лог с итогом резерва.
+    """
+    from apps.game.engine import state as state_mod
+
+    count = max(0, _amount(step.count, ctx, state_mod.RESERVE_SIZE))
+    reserve = state_mod.refill_asset_reserve(
+        game, size=count, rng=ctx.rng)
+    return log_models.FillReserveLog(
+        card_ids=list(reserve), count=len(reserve))
+
+
+def _op_return_solved_mystery(
+    game, step: effect_models.ReturnSolvedMysteryStep, ctx: EffectContext
+):
+    """Вернуть разгаданную тайну в колоду тайн (op=return_solved_mystery).
+
+    «Замешайте разгаданную тайну обратно в колоду» (3007 «Всё напрасно»):
+    последние разгаданные тайны (`count`, по умолчанию 1) возвращаются в
+    колоду тайн, колода перемешивается, число разгаданных тайн
+    уменьшается.
+    """
+    from apps.game.engine import mysteries
+
+    count = max(1, _amount(step.count, ctx, 1))
+    returned = mysteries.return_solved_mystery(
+        game, count=count, rng=ctx.rng)
+    return log_models.ReturnSolvedMysteryLog(
+        card_ids=[int(ref.card_id) for ref in returned],
+        names=[ref.name for ref in returned],
+        count=len(returned))
+
+
+def _op_set_doom(game, step: effect_models.SetDoomStep, ctx: EffectContext):
+    """Установить безысходность в значение (op=set_doom; 3046).
+
+    «Повысьте безысходность до 0»: считается дельта до `value` и
+    применяется `mythos.modify_doom` — с правилами пробуждения, запретом
+    снижения после пробуждения и триггерами `on_doom`.
+    """
+    from apps.game.engine import mythos
+
+    value = max(0, _amount(step.value, ctx, 0))
+    current = int(_state(game).doom)
+    delta = value - current
+    res = mythos.modify_doom(game, delta) if delta else None
+    doom_now = int(_state(game).doom)
+    return log_models.SetDoomLog(
+        value=value, doom=doom_now,
+        delta=int(res.delta) if res is not None else 0,
+        awakened=mythos.is_awakened(game))
+
+
+def _op_remove_assets_by_cost(
+    game, step: effect_models.RemoveAssetsByCostStep, ctx: EffectContext
+):
+    """Убрать в коробку активы по цене (op=remove_assets_by_cost; 3048).
+
+    «Найдите в колоде активов, сбросе и резерве все активы, цена которых
+    равна числу жетонов Древних на этой карте или больше, и уберите их в
+    коробку»: `min_cost` — нижняя граница цены (может быть ссылкой
+    `$ctx.elders`). Резерв после изъятия не добирается.
+    """
+    from apps.game.engine import state as state_mod
+
+    min_cost = max(0, _amount(step.min_cost, ctx, 0))
+    removed = state_mod.remove_assets_by_cost(game, min_cost)
+    return log_models.RemoveAssetsByCostLog(
+        min_cost=min_cost, card_ids=list(removed), count=len(removed))
+
+
 def _op_reckoning(
     game, step: effect_models.ReckoningStep, ctx: EffectContext
 ):
@@ -4763,6 +5062,13 @@ def _op_discard_clue(game, step: effect_models.DiscardClueStep, ctx: EffectConte
 def _op_for_each_investigator(
     game, step: effect_models.ForEachInvestigatorStep, ctx: EffectContext
 ):
+    """Применить шаги к каждому сыщику (op=for_each_investigator).
+
+    В контекст каждого сыщика кладутся его `player_id` и `location`
+    (локация этого сыщика) — чтобы «сбросьте 1 монстра из своей локации»
+    (3021) через `choose_monster`/`remove_monsters_in_location` работало
+    по локации конкретного сыщика, а не ведущего.
+    """
     state = _state(game)
     target_loc = ctx.location
     if not target_loc and ctx.player_id is not None:
@@ -4779,7 +5085,8 @@ def _op_for_each_investigator(
             place = state.world.get(inv.location_id)
             if place is None or place.type != step.location_type:
                 continue
-        sub_ctx = ctx.model_copy(update={"player_id": pid})
+        sub_ctx = ctx.model_copy(update={
+            "player_id": pid, "location": inv.location_id})
         sub_log = apply_steps(game, step.steps, sub_ctx)
         results.append(log_models.InvestigatorLog(
             player_id=pid, log=sub_log))
@@ -4932,11 +5239,16 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
 
     # Проверка цены: если не хватает — не предлагаем
     if cost is not None:
-        if (cost.clues is not None
-                and plan_clue_payment(
+        if cost.clues is not None:
+            if step.joint:
+                # «Сыщики совместно тратят улики» (3007/3026): цена
+                # считается по общему числу улик всех сыщиков.
+                if group_clue_count(game) < cost.clues:
+                    return _skip_with_else("недостаточно clues (совместно)")
+            elif plan_clue_payment(
                     game, inv, pid, cost.clues,
-                    use_options=ctx.use_options) is None):
-            return _skip_with_else("недостаточно clues")
+                    use_options=ctx.use_options) is None:
+                return _skip_with_else("недостаточно clues")
         if cost.focus is not None and inv.inventory.focus_count() < cost.focus:
             return _skip_with_else("недостаточно focus")
         if (cost.resources is not None
@@ -4970,6 +5282,7 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
         location=ctx.location or None,
         monster_token_id=ctx.monster_token_id,
         use_options=list(ctx.use_options),
+        joint=bool(step.joint),
         replace_id=active_combat.id if active_combat else None,
         **_deferred_ids(ctx),
     )
@@ -5075,6 +5388,13 @@ _HANDLERS = {
     "end_game": _op_end_game,
     "count": _op_count,
     "advance_omen": _op_advance_omen,
+    "set_omen": _op_set_omen,
+    "close_gate_ends_rumor": _op_close_gate_ends_rumor,
+    "discard_reserve": _op_discard_reserve,
+    "fill_reserve": _op_fill_reserve,
+    "return_solved_mystery": _op_return_solved_mystery,
+    "set_doom": _op_set_doom,
+    "remove_assets_by_cost": _op_remove_assets_by_cost,
     "reckoning": _op_reckoning,
     "discard_gates": _op_discard_gates,
     "discard_defeated": _op_discard_defeated,

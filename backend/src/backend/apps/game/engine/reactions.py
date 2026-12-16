@@ -255,6 +255,7 @@ def build_optional_pending(
     reveal_card_id: int | None = None,
     use_options: list[str] | None = None,
     replace_id: str | None = None,
+    joint: bool = False,
     source_card_id: int | None = None,
     ongoing_card_id: int | None = None,
     adventure_card_id: int | None = None,
@@ -270,11 +271,14 @@ def build_optional_pending(
     только при согласии; `reveal_card_id` — карта, оборот которой можно
     посмотреть (Жаклин/955). `source_card_id`/`ongoing_card_id`/
     `adventure_card_id` — карта-источник отложенных шагов (для
-    `flip_self`/`discard_self` и `$ctx.*`-ссылок).
+    `flip_self`/`discard_self` и `$ctx.*`-ссылок). `joint` — «сыщики
+    совместно тратят улики»: цена в уликах платится из общего числа улик
+    группы (3007/3026).
     """
     pending = PendingChoice(
         id=uuid.uuid4().hex,
         kind="optional",
+        joint=joint,
         player_id=player_id,
         steps=list(steps or []),
         else_steps=list(else_steps or []),
@@ -615,6 +619,82 @@ def build_condition_pending(
         target_player_id=player_id,
         options=list(options),
         steps=list(steps),
+        prompt=prompt,
+        location=location,
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
+def build_omen_pending(
+    game: Game,
+    *,
+    player_id: int,
+    choices: list[PendingOption],
+    steps: list[dict[str, Any]] | None = None,
+    prompt: str = "",
+    location: str | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="omen") — выбор деления круга знамений.
+
+    `choices` — деления круга (`PendingOption`, id — индекс деления 0..3,
+    label — номер и знак); `steps` — отложенные шаги с `$choice.omen`
+    (обычно `set_omen` с выбранным индексом). Ответ — `/reaction` с
+    `choice={"omen": N}` (3011 «Доброе предзнаменование»).
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="omen",
+        player_id=player_id,
+        target_player_id=player_id,
+        options=[choice.id for choice in choices],
+        choices=list(choices),
+        steps=list(steps or []),
+        prompt=prompt,
+        location=location,
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
+def build_ongoing_pending(
+    game: Game,
+    *,
+    player_id: int,
+    choices: list[PendingOption],
+    steps: list[dict[str, Any]] | None = None,
+    prompt: str = "",
+    location: str | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="ongoing") — выбор активной карты Мифа.
+
+    `choices` — активные карты (`PendingOption`, id — card_id, label —
+    название, kind — вид карты); `steps` — необязательные отложенные шаги
+    с `$choice.ongoing_card_id`. Ответ — `/reaction` с
+    `choice={"ongoing_card_id": N}`: выбранная карта прекращается
+    (`ongoing.discard_ongoing`). Нужно для «прекратите 1 слух (на выбор
+    игрока)» (3022 «Предложение»).
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="ongoing",
+        player_id=player_id,
+        target_player_id=player_id,
+        options=[choice.id for choice in choices],
+        choices=list(choices),
+        steps=list(steps or []),
         prompt=prompt,
         location=location,
         source_card_id=source_card_id,
@@ -998,6 +1078,10 @@ def resolve(
         return _resolve_skill(game, pending, choice=choice, rng=rng)
     if kind == "condition":
         return _resolve_condition(game, pending, choice=choice, rng=rng)
+    if kind == "omen":
+        return _resolve_omen(game, pending, choice=choice, rng=rng)
+    if kind == "ongoing":
+        return _resolve_ongoing(game, pending, choice=choice, rng=rng)
     if kind == "monster":
         return _resolve_monster(game, pending, choice=choice, rng=rng)
     if kind == "optional":
@@ -1103,9 +1187,16 @@ def _resolve_optional(
         if cost is not None and cost.clues is not None:
             amount = cost.clues
             try:
-                effects.pay_clues(
-                    game, inv, player_id, amount,
-                    use_options=pending.use_options)
+                if pending.joint:
+                    # «Сыщики совместно тратят улики»: платит группа
+                    # (сначала ведущий сыщик, затем остальные).
+                    effects.pay_group_clues(
+                        game, amount, first_player_id=player_id,
+                        use_options=pending.use_options)
+                else:
+                    effects.pay_clues(
+                        game, inv, player_id, amount,
+                        use_options=pending.use_options)
             except effects.EffectError:
                 raise ReactionError(
                     "Недостаточно улик для оплаты (замену улики "
@@ -1143,6 +1234,10 @@ def _resolve_optional(
                  or cost.resources is not None
                  or cost.item_type is not None)
         )
+        if pending.joint and cost is not None and cost.clues is not None:
+            # Совместную оплату уже записал `pay_group_clues` — перечитываем
+            # состояние сыщика, чтобы не перезаписать потраченные улики.
+            inv = get_investigator(game, player_id) or inv
         save_investigator(game, player_id, inv)
 
         try:
@@ -1774,6 +1869,94 @@ def _resolve_condition(
         log = effects.apply_steps(game, pending.steps, ctx)
     except effects.EffectError as e:
         raise ReactionError(str(e))
+    return ReactionResolveResult(pending=pending, applied=True, log=log)
+
+
+def _resolve_omen(
+    game: Game, pending: PendingChoice, *, rng=None, choice=None
+) -> ReactionResolveResult:
+    """Ставит жетон знамений на выбранное деление (kind="omen").
+
+    Ожидает `choice={"omen": N}` (допускается и `index`), проверяет, что
+    деление из `pending.options`, и применяет отложенные шаги с
+    `$choice.omen` (обычно `set_omen` с выбранным индексом). Не повышает
+    безысходность, если шаг собран с `advance_doom=False` (3011).
+    """
+    chosen = Choice.model_validate(choice or {})
+    raw = getattr(chosen, "omen", None)
+    if raw is None:
+        raw = getattr(chosen, "index", None)
+    try:
+        index = int(raw)
+    except (TypeError, ValueError):
+        raise ReactionError("Недопустимое деление круга знамений")
+    if str(index) not in pending.options:
+        raise ReactionError("Недопустимое деление круга знамений")
+    ctx = effects.EffectContext(
+        player_id=pending.player_id,
+        location=pending.location,
+        choice=Choice(omen=index),
+        rng=rng,
+        source_card_id=pending.source_card_id,
+        ongoing_card_id=pending.ongoing_card_id,
+        adventure_card_id=pending.adventure_card_id,
+    )
+    clear_pending(game, pending.id)
+    log: list[log_models.EffectLogEntry] = []
+    if pending.steps:
+        try:
+            log = effects.apply_steps(game, pending.steps, ctx)
+        except effects.EffectError as e:
+            raise ReactionError(str(e))
+    return ReactionResolveResult(pending=pending, applied=True, log=log)
+
+
+def _resolve_ongoing(
+    game: Game, pending: PendingChoice, *, rng=None, choice=None
+) -> ReactionResolveResult:
+    """Прекращает выбранную активную карту Мифа (kind="ongoing").
+
+    Ожидает `choice={"ongoing_card_id": N}` (допускается и `card_id`),
+    проверяет, что карта из `pending.options`, прекращает её
+    (`ongoing.discard_ongoing`) и применяет отложенные шаги (если заданы)
+    с `$choice.ongoing_card_id`.
+    """
+    chosen = Choice.model_validate(choice or {})
+    raw = getattr(chosen, "ongoing_card_id", None)
+    if raw is None:
+        raw = getattr(chosen, "card_id", None)
+    try:
+        card_id = int(raw)
+    except (TypeError, ValueError):
+        raise ReactionError("Недопустимая активная карта")
+    if str(card_id) not in pending.options:
+        raise ReactionError("Недопустимая активная карта")
+    from apps.game.engine import ongoing as ongoing_mod
+
+    clear_pending(game, pending.id)
+    removed = ongoing_mod.discard_ongoing(game, card_id=card_id)
+    log: list[log_models.EffectLogEntry] = [
+        log_models.DiscardOngoingLog(
+            card_id=(removed.card_id if removed is not None else card_id),
+            name=(removed.name if removed is not None else ""),
+            kind=(removed.kind if removed is not None else ""),
+            removed=removed is not None,
+        )
+    ]
+    if pending.steps:
+        ctx = effects.EffectContext(
+            player_id=pending.player_id,
+            location=pending.location,
+            choice=Choice(ongoing_card_id=card_id),
+            rng=rng,
+            source_card_id=pending.source_card_id,
+            ongoing_card_id=pending.ongoing_card_id,
+            adventure_card_id=pending.adventure_card_id,
+        )
+        try:
+            log.extend(effects.apply_steps(game, pending.steps, ctx))
+        except effects.EffectError as e:
+            raise ReactionError(str(e))
     return ReactionResolveResult(pending=pending, applied=True, log=log)
 
 

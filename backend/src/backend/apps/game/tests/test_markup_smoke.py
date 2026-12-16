@@ -491,6 +491,14 @@ class MarkupSmokeTests(TestCase):
                 reactions.resolve(
                     self.game, pending.player_id, pending.id, True, rng=rng,
                     choice={"gate_tokens_top": [int(first)]})
+            elif kind == "omen":
+                reactions.resolve(
+                    self.game, pending.player_id, pending.id, True, rng=rng,
+                    choice={"omen": int(first)})
+            elif kind == "ongoing":
+                reactions.resolve(
+                    self.game, pending.player_id, pending.id, True, rng=rng,
+                    choice={"ongoing_card_id": int(first)})
             else:
                 # Неизвестный вид — снимаем, чтобы не зациклиться
                 reactions.clear_pending(self.game, pending.id)

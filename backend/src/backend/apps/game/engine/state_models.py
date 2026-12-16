@@ -351,7 +351,9 @@ class CardTokens(BaseModel):
 
     `clue` — улики («положите улику на эту карту»), `elder` — жетоны
     Древних, `health` — жетоны здоровья, `sanity` — жетоны рассудка
-    (по текстам карт: «каждый жетон здоровья/рассудка на этой карте»).
+    (по текстам карт: «каждый жетон здоровья/рассудка на этой карте»),
+    `monster` — побеждённые монстры, положенные на карту («положите
+    этого монстра на эту карту», 3046).
     """
 
     model_config = ConfigDict(extra="allow")
@@ -360,6 +362,7 @@ class CardTokens(BaseModel):
     elder: int = 0
     health: int = 0
     sanity: int = 0
+    monster: int = 0
 
 
 # Максимум жетонов собранности у сыщика одновременно (правило
@@ -1074,6 +1077,15 @@ class PendingChoice(BaseModel):
       `select=true`, 3013 «У всего есть цена»): `options` (имена
       состояний), `steps` (что применить с `$choice.condition`). Ответ —
       `/reaction` с `choice={"condition": "<имя состояния>"}`.
+    - `kind="omen"` — выбор деления круга знамений (`op=set_omen`
+      `choose=true`, 3011 «Доброе предзнаменование»): `options` (индексы
+      делений 0..3 строками), `choices` (`PendingOption` с номером и
+      знаком), `steps` (что применить с `$choice.omen`). Ответ —
+      `/reaction` с `choice={"omen": N}`.
+    - `kind="ongoing"` — выбор активной карты Мифа (`op=discard_ongoing`
+      `select=true`, 3022 «Предложение»): `options` (id карт строками),
+      `choices` (`PendingOption` с названием), `steps`. Ответ — `/reaction`
+      с `choice={"ongoing_card_id": N}`; выбранная карта прекращается.
 
     `source_card_id`/`ongoing_card_id`/`adventure_card_id` — карта-источник
     отложенных шагов (нужна `flip_self`/`discard_self` и `$ctx.*`-ссылкам):
@@ -1094,7 +1106,12 @@ class PendingChoice(BaseModel):
         "reaction", "optional", "grant", "combat", "location", "skill",
         "player", "monster", "confirm", "gate_token", "gate_tokens", "item",
         "items", "choose_effect", "gate", "condition", "check_reroll",
+        "omen", "ongoing",
     ] = "reaction"
+    # kind="optional": «сыщики совместно» — цена в уликах платится из
+    # общего числа улик всех сыщиков (сначала ведущий, затем остальные;
+    # 3007 «Всё напрасно», 3026 «Извне»).
+    joint: bool = False
     player_id: int
     card_id: int | None = None
     side: int = 0

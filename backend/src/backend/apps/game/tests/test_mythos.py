@@ -785,10 +785,11 @@ class MythosTextMarkupTests(MythosTestBase):
     В контексте текста `player_id` — ведущий сыщик.
     """
 
-    EXT_IDS = (3001, 3002, 3003, 3004, 3005, 3006, 3008, 3009, 3010, 3012,
-               3013, 3014, 3015, 3016, 3017, 3018, 3019, 3020, 3023, 3025,
-               3027, 3028, 3029, 3031, 3032, 3033, 3034, 3035, 3036, 3037,
-               3038, 3039, 3041, 3042, 3043, 3045, 3047, 3049, 3050, 3051)
+    EXT_IDS = (3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009, 3010,
+               3011, 3012, 3013, 3014, 3015, 3016, 3017, 3018, 3019, 3020,
+               3021, 3022, 3023, 3025, 3026, 3027, 3028, 3029, 3030, 3031,
+               3032, 3033, 3034, 3035, 3036, 3037, 3038, 3039, 3041, 3042,
+               3043, 3044, 3045, 3046, 3047, 3048, 3049, 3050, 3051)
     _seq = 0
 
     def _rng(self, value: int) -> random.Random:
@@ -1913,6 +1914,425 @@ class MythosTextMarkupTests(MythosTestBase):
         before = self.state()["omen"]
         effect_hooks.apply_reckoning(self.game, rng=self._rng(1))
         self.assertEqual(self.state()["omen"], (before + 1) % 4)
+
+
+    # --- Механики блока 18: 3007, 3011, 3021, 3022, 3026, 3030, 3044,
+    #     3046, 3048 ---
+
+    def _solved_mystery_state(self) -> Card:
+        """Разгаданная тайна в счётчике + её карта в сбросе колоды тайн."""
+        card = Card.objects.create(
+            external_id=93401, name="Тайна разгаданная", card_type="Тайна",
+            data={})
+        self.state()["mysteries"] = {
+            "required": 3,
+            "current": {"card_id": 93402, "name": "Тайна текущая",
+                        "target": 3},
+            "solved": [{"card_id": card.id, "name": card.name}],
+        }
+        self.state()["mystery_deck"] = {
+            "cards": [93403], "discard": [card.id]}
+        self.game.save(update_fields=["state"])
+        return card
+
+    def _process_in_state(self, name: str, effect: dict) -> Card:
+        """Активный процесс с заданным эффектом (для наблюдаемых Расплат)."""
+        type(self)._seq += 1
+        card = Card.objects.create(
+            external_id=95000 + type(self)._seq, name=name,
+            card_type="Карта Мифа",
+            data={"meta": {"Признак": "Процесс"},
+                  "sides": [{"body_text": "текст"}]},
+            effect=effect)
+        self.state()["processes"].append({
+            "card_id": card.id, "name": name, "kind": "Процесс",
+            "location_id": ""})
+        self.game.save(update_fields=["state"])
+        return card
+
+    def _monster_in_state(self, token_id: int, location: str,
+                          name: str = "Гуль") -> None:
+        """Обычный монстр на поле (стойкость 1)."""
+        self.state()["monsters"].append({
+            "token_id": token_id, "name": name, "location_id": location,
+            "toughness": 1})
+        self.game.save(update_fields=["state"])
+
+    # --- 3007 «Всё напрасно» ---
+
+    def test_3007_without_clues_returns_solved_mystery(self):
+        mystery = self._solved_mystery_state()
+        res = self._resolve(3007, "Всё напрасно")
+        self.assertEqual(res.effect_errors, [])
+        # Улик нет — группа заплатить не может: выбор не предлагается,
+        # разгаданная тайна сразу возвращается в колоду.
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(self.state()["mysteries"]["solved"], [])
+        deck = self.state()["mystery_deck"]
+        self.assertIn(mystery.id, deck["cards"])
+        self.assertEqual(deck["discard"], [])
+
+    def test_3007_group_spends_clues_of_several_investigators(self):
+        others = [self._add_investigator() for _ in range(3)]
+        self._solved_mystery_state()
+        self._inv_of(self.player.id)["inventory"]["clues"] = [
+            {"location_id": ""}]
+        self._inv_of(others[0].id)["inventory"]["clues"] = [
+            {"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        res = self._resolve(3007, "Всё напрасно")
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertTrue(pending.joint)
+        self.assertEqual(pending.cost.clues, 2)  # половина [4 сыщиков]
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True)
+        # 2 улики собраны с двух сыщиков: по 1 с ведущего и со второго
+        self.assertEqual(
+            self._inv_of(self.player.id)["inventory"]["clues"], [])
+        self.assertEqual(
+            self._inv_of(others[0].id)["inventory"]["clues"], [])
+        self.assertEqual(len(self.state()["mysteries"]["solved"]), 1)
+
+    def test_3007_decline_returns_mystery_to_deck(self):
+        mystery = self._solved_mystery_state()
+        self._inv_of(self.player.id)["inventory"]["clues"] = [
+            {"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        self._resolve(3007, "Всё напрасно")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=False)
+        self.assertEqual(self.state()["mysteries"]["solved"], [])
+        self.assertIn(mystery.id, self.state()["mystery_deck"]["cards"])
+
+    # --- 3011 «Доброе предзнаменование» ---
+
+    def test_3011_moves_omen_without_doom(self):
+        self.add_gate("arkham", "красный")
+        self._resolve(3011, "Доброе предзнаменование")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True)
+        omen = reactions.get_pending(self.game)
+        self.assertEqual(omen.kind, "omen")
+        # 4 деления круга; «синий» встречается дважды — выбирается позиция
+        self.assertEqual(omen.options, ["0", "1", "2", "3"])
+        self.assertEqual(
+            [c.label for c in omen.choices],
+            ["деление 1: зелёный", "деление 2: синий",
+             "деление 3: красный", "деление 4: синий"])
+        reactions.resolve(
+            self.game, omen.player_id, omen.id, apply=True,
+            choice={"omen": 2})
+        self.assertEqual(self.state()["omen"], 2)
+        self.assertEqual(mythos.omen_symbol(self.game), "красный")
+        # «не повышая безысходность»: врата «красный» doom не меняют
+        self.assertEqual(self.state()["doom"], 15)
+
+    def test_3011_can_decline(self):
+        self._resolve(3011, "Доброе предзнаменование")
+        pending = reactions.get_pending(self.game)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=False)
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(self.state()["omen"], 0)
+
+    # --- 3021 «Мир не сдаётся» ---
+
+    def test_3021_removes_monster_from_own_location(self):
+        self._monster_in_state(1, "arkham")
+        self._monster_in_state(2, "london")
+        res = self._resolve(3021, "Мир не сдаётся")
+        self.assertEqual(res.effect_errors, [])
+        optional = reactions.get_pending(self.game)
+        self.assertEqual(optional.kind, "optional")
+        reactions.resolve(
+            self.game, optional.player_id, optional.id, apply=True)
+        choice = reactions.get_pending(self.game)
+        self.assertEqual(choice.kind, "choose_effect")
+        reactions.resolve(
+            self.game, choice.player_id, choice.id, apply=True,
+            choice={"variant": 2})
+        # сброшен монстр ИМЕННО из локации сыщика (Аркхэм), не из Лондона
+        self.assertEqual(
+            [m["token_id"] for m in self.state()["monsters"]], [2])
+
+    def test_3021_restores_health(self):
+        self._inv_of(self.player.id)["health"] = 1
+        self.game.save(update_fields=["state"])
+        self._resolve(3021, "Мир не сдаётся")
+        optional = reactions.get_pending(self.game)
+        reactions.resolve(
+            self.game, optional.player_id, optional.id, apply=True)
+        choice = reactions.get_pending(self.game)
+        reactions.resolve(
+            self.game, choice.player_id, choice.id, apply=True,
+            choice={"variant": 0})
+        self.assertEqual(self._inv_of(self.player.id)["health"], 3)
+
+    # --- 3022 «Предложение» ---
+
+    def test_3022_dark_pact_ends_chosen_rumor(self):
+        first = self._rumor_in_state(3042, "Растущее безумие")
+        second = self._rumor_in_state(3045, "Эпидемия")
+        res = self._resolve(3022, "Предложение")
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True)
+        pick = reactions.get_pending(self.game)
+        self.assertEqual(pick.kind, "ongoing")
+        self.assertEqual(set(pick.options), {str(first.id), str(second.id)})
+        reactions.resolve(
+            self.game, pick.player_id, pick.id, apply=True,
+            choice={"ongoing_card_id": second.id})
+        self.assertEqual(
+            [r["card_id"] for r in self.state()["rumors"]], [first.id])
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(
+            [c["name"] for c in inv["inventory"]["conditions"]],
+            ["Тёмная сделка"])
+
+    def test_3022_without_rumors_nothing_happens(self):
+        res = self._resolve(3022, "Предложение")
+        self.assertEqual(res.effect_errors, [])
+        self.assertIsNone(reactions.get_pending(self.game))
+
+    # --- 3026 «Извне» ---
+
+    def _reckoning_counter(self) -> Card:
+        """Процесс-счётчик: на Расплату кладёт жетон Древних на себя."""
+        return self._process_in_state("Счётчик Расплат", {
+            "trigger": "on_reckoning",
+            "steps": [{"op": "place_card_token", "kind": "elder",
+                       "count": 1}],
+        })
+
+    def test_3026_decline_runs_mythos_reckoning_twice(self):
+        self._reckoning_counter()
+        self._inv_of(self.player.id)["inventory"]["clues"] = [
+            {"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        res = self._resolve(3026, "Извне")
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertTrue(pending.joint)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=False)
+        self.assertEqual(
+            self.state()["processes"][0]["tokens"]["elder"], 2)
+        self.assertEqual(
+            len(self._inv_of(self.player.id)["inventory"]["clues"]), 1)
+
+    def test_3026_group_pays_clues_no_reckoning(self):
+        self._reckoning_counter()
+        self._inv_of(self.player.id)["inventory"]["clues"] = [
+            {"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        self._resolve(3026, "Извне")
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.cost.clues, 1)  # половина [1 сыщик] — вверх
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True)
+        self.assertEqual(
+            self.state()["processes"][0]["tokens"]["elder"], 0)
+        self.assertEqual(
+            self._inv_of(self.player.id)["inventory"]["clues"], [])
+
+    # --- 3030 «Обнищание» ---
+
+    def test_3030_enter_discards_reserve(self):
+        a = Card.objects.create(
+            external_id=93301, name="Актив A", card_type="Актив", cost=1,
+            data={"meta": {}}, effect={})
+        b = Card.objects.create(
+            external_id=93302, name="Актив B", card_type="Актив", cost=2,
+            data={"meta": {}}, effect={})
+        self.state()["asset_reserve"] = [a.id, b.id]
+        self.state()["asset_deck"] = {"cards": [], "discard": []}
+        self.game.save(update_fields=["state"])
+        res = self._resolve_ongoing(3030, "Обнищание", "Процесс")
+        self.assertEqual(res.effect_errors, [])
+        self.assertEqual(self.state()["asset_reserve"], [])
+        self.assertEqual(
+            self.state()["asset_deck"]["discard"], [a.id, b.id])
+
+    def test_3030_reckoning_discards_self_and_fills_reserve(self):
+        cards = [
+            Card.objects.create(
+                external_id=93310 + i, name=f"Актив {i}", card_type="Актив",
+                cost=1, data={"meta": {}}, effect={})
+            for i in range(6)
+        ]
+        self.state()["asset_deck"] = {
+            "cards": [c.id for c in cards], "discard": []}
+        self.state()["asset_reserve"] = []
+        self.game.save(update_fields=["state"])
+        self._resolve_ongoing(3030, "Обнищание", "Процесс")
+        effect_hooks.apply_reckoning(self.game, rng=self._rng(1))
+        self.assertEqual(self.state()["processes"], [])
+        self.assertEqual(
+            self.state()["asset_reserve"], [c.id for c in cards[:4]])
+
+    # --- 3044 «Расколотая реальность» ---
+
+    def test_3044_contact_plays_otherworld_encounter(self):
+        rumor = self._rumor_in_state(3044, "Расколотая реальность")
+        other = Card.objects.create(
+            external_id=93441, name="Контакт Иного мира",
+            card_type="Контакт в Ином мире", data={"meta": {}}, effect={})
+        self.state()["encounter_decks"] = {
+            "otherworld": {"cards": [other.id], "discard": []}}
+        self.game.save(update_fields=["state"])
+        # В локации слуха врат нет — контакт Иного мира всё равно играется
+        res = encounters.resolve_encounter(
+            self.game, self.player.id, f"rumor:{rumor.id}",
+            rng=self._rng(1))
+        self.assertEqual(res.effect_errors, [])
+        entry = next(
+            e for e in res.log if e.op == "resolve_encounter")
+        self.assertEqual(entry.kind, "otherworld")
+        self.assertEqual(entry.card_id, other.id)
+
+    def test_3044_close_gate_in_contact_ends_rumor(self):
+        rumor = self._rumor_in_state(3044, "Расколотая реальность")
+        self.add_gate("arkham", "зелёный")
+        other = Card.objects.create(
+            external_id=93442, name="Контакт Иного мира",
+            card_type="Контакт в Ином мире", data={"meta": {}},
+            effect={"trigger": "on_encounter", "steps": [
+                {"op": "optional", "prompt": "Закрыть врата?",
+                 "steps": [{"op": "close_gate"}]}]})
+        self.state()["encounter_decks"] = {
+            "otherworld": {"cards": [other.id], "discard": []}}
+        self.game.save(update_fields=["state"])
+        res = encounters.resolve_encounter(
+            self.game, self.player.id, f"rumor:{rumor.id}",
+            rng=self._rng(1))
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True)
+        # вместо закрытия врат слух прекращён; врата на месте
+        self.assertEqual(len(self.state()["gates"]), 1)
+        self.assertEqual(self.state()["rumors"], [])
+
+    # --- 3046 «Возвращение Древних» ---
+
+    def _world_19(self) -> None:
+        self.state()["world"]["space-19"] = {"type": "wild", "decks": []}
+        self.game.save(update_fields=["state"])
+
+    def test_3046_defeat_in_19_spends_clue_to_place_monster(self):
+        self._world_19()
+        self._rumor_in_state(
+            3046, "Возвращение Древних", location="space-19")
+        inv = self._inv_of(self.player.id)
+        inv["location_id"] = "space-19"
+        inv["inventory"]["clues"] = [{"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        effect_hooks.apply_ongoing_trigger(
+            self.game, "on_defeat",
+            ctx=effects.EffectContext(
+                player_id=self.player.id, location="space-19"))
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.cost.clues, 1)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True)
+        self.assertEqual(
+            self.state()["rumors"][0]["tokens"]["monster"], 1)
+
+    def test_3046_defeat_elsewhere_does_not_offer(self):
+        self._world_19()
+        self._rumor_in_state(
+            3046, "Возвращение Древних", location="space-19")
+        effect_hooks.apply_ongoing_trigger(
+            self.game, "on_defeat",
+            ctx=effects.EffectContext(
+                player_id=self.player.id, location="arkham"))
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(
+            self.state()["rumors"][0]["tokens"].get("monster", 0), 0)
+
+    def test_3046_reckoning_awakens_at_four_monsters(self):
+        self._world_19()
+        monster = Card.objects.create(
+            external_id=93461, name="Глубоководный", card_type="Монстр",
+            data={"meta": {"Стойкость": "2"}}, effect={})
+        self.state()["monster_deck"] = {"cards": [monster.id]}
+        self._rumor_in_state(
+            3046, "Возвращение Древних", location="space-19")
+        for i in range(3):
+            self._monster_in_state(10 + i, "space-19")
+        effect_hooks.apply_reckoning(self.game, rng=self._rng(1))
+        in_19 = [
+            m for m in self.state()["monsters"]
+            if m["location_id"] == "space-19"]
+        self.assertEqual(len(in_19), 4)
+        # «повысьте безысходность до 0» — Древний пробудился, слух снят
+        self.assertEqual(self.state()["doom"], 0)
+        self.assertTrue(self.state()["ancient_awakened"])
+        self.assertEqual(self.state()["rumors"], [])
+
+    # --- 3048 «Стёртый из общества» ---
+
+    def test_3048_contact_success_spends_half_to_end_rumor(self):
+        self._add_investigator()
+        rumor = self._rumor_in_state(3048, "Стёртый из общества")
+        self._inv_of(self.player.id)["inventory"]["clues"] = [
+            {"location_id": ""}]
+        self.game.save(update_fields=["state"])
+        res = encounters.resolve_encounter(
+            self.game, self.player.id, f"rumor:{rumor.id}",
+            rng=self._rng(6))
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.cost.clues, 1)  # половина [2 сыщиков]
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True)
+        self.assertEqual(self.state()["rumors"], [])
+
+    def test_3048_reckoning_removes_assets_by_cost(self):
+        cheap = Card.objects.create(
+            external_id=93481, name="Дешёвый актив", card_type="Актив",
+            cost=1, data={"meta": {}}, effect={})
+        pricey = Card.objects.create(
+            external_id=93482, name="Дорогой актив", card_type="Актив",
+            cost=4, data={"meta": {}}, effect={})
+        in_reserve = Card.objects.create(
+            external_id=93483, name="Резервный актив", card_type="Актив",
+            cost=3, data={"meta": {}}, effect={})
+        self.state()["asset_deck"] = {
+            "cards": [cheap.id], "discard": [pricey.id]}
+        self.state()["asset_reserve"] = [in_reserve.id]
+        self.game.save(update_fields=["state"])
+        self._rumor_in_state(
+            3048, "Стёртый из общества", tokens={"elder": 3})
+        effect_hooks.apply_reckoning(self.game, rng=self._rng(1))
+        # цена >= 3 — «Дорогой» (4) и «Резервный» (3) убраны в коробку
+        self.assertEqual(self.state()["asset_deck"]["cards"], [cheap.id])
+        self.assertEqual(self.state()["asset_deck"]["discard"], [])
+        self.assertEqual(self.state()["asset_reserve"], [])
+        # снят 1 жетон Древних (3 → 2); слух остался
+        self.assertEqual(
+            self.state()["rumors"][0]["tokens"]["elder"], 2)
+        self.assertEqual(len(self.state()["rumors"]), 1)
+
+    def test_3048_reckoning_ends_rumor_without_elder_tokens(self):
+        self._rumor_in_state(
+            3048, "Стёртый из общества", tokens={"elder": 1})
+        effect_hooks.apply_reckoning(self.game, rng=self._rng(1))
+        # после снятия последнего жетона Древних слух прекращается
+        self.assertEqual(self.state()["rumors"], [])
 
 
 class MythosKindTests(MythosTestBase):

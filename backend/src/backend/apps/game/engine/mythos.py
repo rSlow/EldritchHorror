@@ -352,14 +352,33 @@ def advance_omen(game: Game, steps: int = 1) -> OmenResult:
 
     Возвращает `OmenResult` (omen/symbol/doom/gates).
     """
+    idx = (omen_index(game) + int(steps)) % len(OMEN_SYMBOLS)
+    return set_omen(game, idx, advance_doom=True)
+
+
+def set_omen(
+    game: Game, index: int, *, advance_doom: bool = True
+) -> OmenResult:
+    """Ставит жетон знамений на деление `index` круга (0..3).
+
+    Используется сдвигом (`advance_omen`) и выбором деления игроком
+    (3011 «Доброе предзнаменование»: «переместить жетон знамений на любое
+    деление круга по своему выбору, не повышая безысходность» —
+    `advance_doom=False`).
+
+    `advance_doom` — повышать ли безысходность за каждые открытые врата с
+    тем же знаком, что и НОВОЕ положение жетона (правило «Знамение»).
+    Триггеры `on_omen` (лист Древнего, прелюдии) срабатывают всегда: жетон
+    переместился. Возвращает `OmenResult` (omen/symbol/doom/gates).
+    """
     state = _state(game)
-    idx = (state.omen + steps) % len(OMEN_SYMBOLS)
+    idx = int(index) % len(OMEN_SYMBOLS)
     state.omen = idx
     _save_state(game, state)
 
     symbol = OMEN_SYMBOLS[idx]
     matching = [g for g in state.gates if g.symbol == symbol]
-    if matching:
+    if advance_doom and matching:
         modify_doom(game, len(matching))
 
     # Триггер листа Древнего и прелюдии: «Когда жетон знамений

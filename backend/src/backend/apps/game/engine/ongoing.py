@@ -39,7 +39,7 @@ PROCESS_KIND = MythosKind.PROCESS.value
 ONGOING_KINDS = (RUMOR_KIND, PROCESS_KIND)
 
 # Виды жетонов на активной карте (OngoingCard.tokens)
-CARD_TOKEN_KINDS = ("clue", "elder", "health", "sanity")
+CARD_TOKEN_KINDS = ("clue", "elder", "health", "sanity", "monster")
 
 # «локация 8» в тексте контакта → space-8 (номер клетки; см. state._parse_start_location)
 _LOCATION_NUM_RE = re.compile(r"локаци\w*\s+(\d+)", re.IGNORECASE)

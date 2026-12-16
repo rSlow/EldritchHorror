@@ -335,6 +335,47 @@ def advance_mystery(
     )
 
 
+def return_solved_mystery(
+    game: Game, *, count: int = 1, rng: random.Random | None = None
+) -> list[SolvedMysteryRef]:
+    """Возвращает разгаданные тайны обратно в колоду тайн (3007).
+
+    Берёт последние разгаданные тайны из `MysteriesState.solved`, кладёт
+    их карты обратно в колоду тайн (`mystery_deck.cards`) и перемешивает
+    колоду. Число разгаданных тайн уменьшается на возвращённые — они снова
+    могут быть открыты («Замешайте разгаданную тайну обратно в колоду»).
+    Если активной тайны нет (а партия не завершена), открывается следующая
+    тайна из колоды.
+
+    Возвращает список возвращённых тайн (`SolvedMysteryRef`).
+    """
+    rng = rng or random.Random()
+    state = load_game_state(game)
+    ms = state.mysteries
+    deck = state.mystery_deck
+    if ms is None or not ms.solved:
+        return []
+    returned: list[SolvedMysteryRef] = []
+    for _ in range(max(0, int(count))):
+        if not ms.solved:
+            break
+        ref = ms.solved.pop()
+        returned.append(ref)
+        if deck is None:
+            continue
+        if ref.card_id in deck.discard:
+            deck.discard.remove(ref.card_id)
+        if ref.card_id not in deck.cards:
+            deck.cards.append(ref.card_id)
+    if deck is not None and returned:
+        # «Замешайте» — колода тайн перемешивается.
+        rng.shuffle(deck.cards)
+    if ms.current is None and state.outcome is None:
+        _draw_next(state, rng=rng)
+    save_game_state(game, state)
+    return returned
+
+
 def on_awakening(game: Game) -> None:
     """Древний пробудился (`doom == 0`) — начинается последняя тайна.
 

@@ -380,7 +380,10 @@ def ongoing_passive_steps(game, op: str) -> list[tuple[int, Any]]:
     """Активные карты Мифа с пассивным шагом `op` (`trigger=passive`).
 
     Обходит `ongoing.ongoing_entries(state)` (слухи + процессы) и читает
-    разметку карты (`Card.effect`, сторона 0): если `trigger=passive` —
+    разметку карты (`Card.effect`, сторона 0): если сторона помечена
+    `trigger=passive` ИЛИ пассивные шаги лежат в её `extra`
+    (`{"trigger": "passive", ...}` — случаи, когда основной триггер карты
+    другой, напр. 3044 «Расколотая реальность»: контакт + пассивка), —
     рекурсивно ищет шаги с этим `op`. Возвращает пары `(card_id, step)`
     (например, 3192 «Земля содрогнётся» — `replace_doom_increase` с
     вложенными `steps` замены; 3024 «Под наблюдением» — маркер
@@ -399,9 +402,6 @@ def ongoing_passive_steps(game, op: str) -> list[tuple[int, Any]]:
         if card is None or not card.effect:
             continue
         data = card.effect
-        meta = emodels.read_side_meta(data, 0)
-        if meta is None or meta.trigger != EffectTrigger.PASSIVE:
-            continue
         raw = (
             data.get("front")
             if isinstance(data, dict) and ("front" in data or "back" in data)
@@ -413,7 +413,13 @@ def ongoing_passive_steps(game, op: str) -> list[tuple[int, Any]]:
             side = emodels.EffectSide.model_validate(raw)
         except emodels.ValidationError:
             continue
-        for step in _iter_effect_steps(side.steps):
+        passive: list = []
+        if side.trigger == EffectTrigger.PASSIVE:
+            passive.extend(side.steps)
+        for extra in side.extra:
+            if extra.trigger == EffectTrigger.PASSIVE:
+                passive.extend(extra.steps)
+        for step in _iter_effect_steps(passive):
             if getattr(step, "op", None) == op:
                 out.append((entry.card_id, step))
     return out

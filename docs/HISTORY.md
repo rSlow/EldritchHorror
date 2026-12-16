@@ -2552,3 +2552,122 @@ each_location monster ×3, условия ×8, discard_condition select ×3);
 **Тесты (+7, всего 1123 OK):** `test_effects.py` — `MaybeOptionalMarkupTests`
 (6: 218 ×2, 828 ×2, 830 ×2); `test_mythos.py` — 3014 обновлён + отказ (+1).
 `mark_effects --validate`: 208 карт, 0 ошибок; разметка применена к БД.
+
+### Сессия 16.12.2026 (продолжение-27) — механики блока 18 + Миф core закрыт (51/51)
+
+Последние 9 отложенных карт Мифа core размечены (`core.json` — 152 карты,
+Миф core **51/51**): 3007, 3011, 3021, 3022, 3026, 3030, 3044, 3046, 3048.
+
+**Движок (что и зачем):**
+
+- **Совместная трата улик (3007/3026).** `OptionalStep.joint: bool` +
+  `PendingChoice.joint`; `effects.group_clue_count(game)` (улики всех
+  невыбывших сыщиков) и `effects.pay_group_clues(game, amount,
+  first_player_id=...)` (платит сначала ведущий, затем остальные в
+  порядке партии; каждый — сколько может). В `_op_optional` при `joint`
+  цена в уликах проверяется по группе; в `reactions._resolve_optional`
+  при согласии вызывается `pay_group_clues`, `inv` перечитывается перед
+  `save_investigator` (иначе потерялись бы потраченные улики). Цена не по
+  карману → шаг не предлагается, сразу `else` («если не потратят»).
+- **Откат разгаданной тайны (3007).** `mysteries.return_solved_mystery(
+  game, count=1, rng)` — последние `SolvedMysteryRef` уходят из `solved`,
+  их карты возвращаются из `mystery_deck.discard` в `mystery_deck.cards`,
+  колода перемешивается; если активной тайны нет и партия не завершена —
+  `_draw_next`. Операция `return_solved_mystery` (`ReturnSolvedMysteryStep`
+  / `ReturnSolvedMysteryLog`).
+- **Выбор деления круга знамений (3011).** `mythos.set_omen(game, index,
+  advance_doom=True)`; `advance_omen` теперь делегирует в `set_omen`.
+  Операция `set_omen` (`SetOmenStep`/`SetOmenLog`): `choose=true` → `pending
+  kind="omen"` (`reactions.build_omen_pending`/`_resolve_omen`, ответ
+  `choice={"omen": N}`; `choices` — `label="деление N: знак"`; выбирается
+  КОНКРЕТНОЕ положение 0..3, «синий» встречается дважды); `advance_doom`
+  по умолчанию `false` («не повышая безысходность»). Триггеры `on_omen`
+  срабатывают (жетон переместился).
+- **Локация сыщика в `for_each_investigator` (3021).** В `sub_ctx` теперь
+  `{"player_id": pid, "location": inv.location_id}` — `choose_monster`/
+  `remove_monsters_in_location` работают по локации этого сыщика. Побочный
+  эффект: `count what="gates/monsters/clues"` внутри цикла без `location`
+  считает по локации сыщика; у 3023 счёт врат («каждый сыщик теряет
+  здоровье за каждые врата со знаком знамения») вынесен из цикла
+  (`count` → `for_each_investigator` с `$ctx.count`) — регрессию поймал
+  существующий тест `test_3023_loses_health_per_matching_gate`.
+- **«Прекратить любой слух» (3022).** `DiscardOngoingStep.select` +
+  `prompt`; `_op_discard_ongoing`: подходящие по `kind` активные карты —
+  одна снимается сразу, несколько → `pending kind="ongoing"`
+  (`build_ongoing_pending`/`_resolve_ongoing`, ответ
+  `choice={"ongoing_card_id": N}` — `ongoing.discard_ongoing`), ни одной →
+  `skipped`. `DiscardOngoingLog` получил `skipped/options/chosen/pending/
+  pending_id`.
+- **Резерв активов (3030).** `state.discard_asset_reserve(game)` (все
+  карты резерва — в `asset_deck.discard`, резерв не добирается) и
+  `state.refill_asset_reserve(size=4)`; операции `discard_reserve`
+  (`DiscardReserveStep`/`Log`) и `fill_reserve` (`FillReserveStep`/`Log`).
+- **«Закрыть врата → прекратить слух» (3044).** Пассивный маркер
+  `close_gate_ends_rumor` (`CloseGateEndsRumorStep`/`Log`).
+  `encounters.resolve_encounter(force=False, ongoing_card_id=None)`: `force`
+  отключает проверку доступности (контакт в Ином мире из локации без врат),
+  `ongoing_card_id` кладётся в ctx контакта; `_op_resolve_encounter`
+  пробрасывает `ctx.ongoing_card_id or ctx.source_card_id` и `step.force`
+  (`ResolveEncounterStep.force`). `_op_close_gate`: если у активной карты
+  `ctx.ongoing_card_id` есть пассивка `close_gate_ends_rumor` и врата в
+  локации есть — врата остаются, слух прекращается (`CloseGateLog.
+  ended_rumor/ended_card_id`). `effect_hooks.ongoing_passive_steps` теперь
+  читает пассивные шаги и из `extra` с `trigger=passive` (раньше — только
+  если основной триггер стороны `passive`).
+- **Монстр на карте (3046).** `CardTokens.monster: int`, `CARD_TOKEN_KINDS
+  += "monster"`, `kind="monster"` в `PlaceCardTokenStep`/
+  `DiscardCardTokenStep`/`CountStep`/`CardTokensAtLeastCondition`.
+  Операция `set_doom` (`SetDoomStep`/`SetDoomLog`) — «повысьте
+  безысходность до 0»: дельта до значения через `mythos.modify_doom`
+  (пробуждение + триггеры `on_doom`).
+- **Удаление активов по цене (3048).** `state.remove_assets_by_cost(game,
+  min_cost)` — ищет в `asset_deck.cards`, `asset_deck.discard` и
+  `asset_reserve` карты с `Card.cost >= min_cost`, убирает (резерв не
+  добирается); операция `remove_assets_by_cost` (`RemoveAssetsByCostStep`
+  / `Log`, `min_cost` может быть ссылкой `$ctx.elders`).
+
+**Разметка (`core.json`):**
+
+- 3007 — `if mystery_at_least 1` → `count investigators half` →
+  `optional joint cost.clues=$ctx.need else return_solved_mystery`.
+- 3011 — `optional` → `set_omen choose=true`.
+- 3021 — `for_each_investigator` → `optional` → `choose_effect` (3 варианта:
+  восстановить 2 здоровья / 2 рассудка / `choose_monster epic=false` →
+  `remove_monster`).
+- 3022 — `if ongoing_at_least rumor 1` → `optional` → `gain_condition
+  code=dark_pact` + `discard_ongoing kind=rumor select=true`.
+- 3026 — `count investigators half` → `optional joint cost.clues else
+  reckoning scope=mythos times=2`.
+- 3030 — `trigger=on_enter`: `discard_reserve`; `extra on_reckoning`:
+  `discard_ongoing` + `fill_reserve count=4`.
+- 3044 — `on_encounter`: `resolve_encounter kind=otherworld force=true`;
+  `extra passive`: `close_gate_ends_rumor`; `extra on_reckoning`:
+  `discard_elder_token place=ongoing`.
+- 3046 — `on_defeat`: `if in_location space-19` → `optional cost.clues 1` →
+  `place_card_token kind=monster`; `extra on_reckoning`: `spawn_monster
+  location=space-19` → `count monsters space-19` → `if ctx_at_least
+  monsters>=4` → `set_doom 0` + `discard_ongoing`.
+- 3048 — `on_encounter`: `check Внимание` → `half investigators` →
+  `optional cost.clues` → `discard_ongoing`; `extra on_reckoning`: `count
+  card_tokens elder` → `remove_assets_by_cost min_cost=$ctx.elders` →
+  `discard_card_token elder` → `count` → `if ctx_equals left "0"` →
+  `discard_ongoing`.
+- 3023 (правка) — `count what=gates symbol=omen` вынесен из
+  `for_each_investigator` (см. выше).
+
+**Тесты (+39, всего 1162 OK):** `test_effects.py` — `MythosRemainingOpsTests`
+(18: set_omen ×3, discard_ongoing select ×3, резерв ×2,
+return_solved_mystery, set_doom ×2, remove_assets_by_cost, joint ×2,
+for_each_investigator ×2, close_gate_ends_rumor ×2); `test_mythos.py` —
+`MythosTextMarkupTests` (21: 3007 ×3, 3011 ×2, 3021 ×2, 3022 ×2, 3026 ×2,
+3030 ×2, 3044 ×2, 3046 ×3, 3048 ×3) + `EXT_IDS` дополнены 9 картами;
+`test_markup_smoke.py` — обработка `pending kind="omen"/"ongoing"`.
+`mark_effects --validate`: 217 карт, 0 ошибок; разметка применена к БД;
+`manage.py check` чистый; авто-smoke зелёный.
+
+Документация: `docs/effects.md` (новые операции, `optional.joint`,
+`pending kind="omen"/"ongoing"`, пассивка `close_gate_ends_rumor`,
+`resolve_encounter.force`, `for_each_investigator` + локация сыщика),
+`docs/backlog.md` («Разметка Мифа (core): отложенное закрыто» — Миф core
+51/51), `docs/HANDOFF.md` (блок 18, следующий шаг — Миф других дополнений
+или листы Древнего/тайны/слухи и т.д.).

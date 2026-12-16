@@ -858,6 +858,63 @@ def refill_asset_reserve(
     return reserve
 
 
+def discard_asset_reserve(game: Game) -> list[int]:
+    """Сбрасывает ВСЕ карты резерва активов в сброс колоды активов.
+
+    Нужно для 3030 «Обнищание»: «Когда эта карта входит в игру, сбросьте
+    все карты из резерва». Резерв после этого НЕ добирается (добор —
+    отдельным действием: `refill_asset_reserve`/`op=fill_reserve`).
+    Возвращает список сброшенных id карт (в порядке резерва).
+    """
+    state = load_game_state(game)
+    discarded = list(state.asset_reserve)
+    if not discarded:
+        return []
+    state.asset_deck.discard.extend(discarded)
+    state.asset_reserve = []
+    save_game_state(game, state)
+    return discarded
+
+
+def remove_assets_by_cost(game: Game, min_cost: int) -> list[int]:
+    """Убирает из игры активы с ценой не меньше `min_cost` (3048).
+
+    Ищет во всех местах, где лежат обычные активы: колода активов
+    (неоткрытые и сброс) и резерв. Найденные карты уходят «в коробку» —
+    просто удаляются из этих списков (резерв не добирается).
+    Возвращает список id убранных карт.
+    """
+    state = load_game_state(game)
+    deck = state.asset_deck
+    reserve = list(state.asset_reserve)
+    candidates = list(dict.fromkeys(
+        list(deck.cards) + list(deck.discard) + reserve))
+    if not candidates:
+        return []
+    cards = Card.objects.in_bulk(candidates)
+    threshold = int(min_cost or 0)
+    removed: list[int] = []
+    for card_id in candidates:
+        card = cards.get(card_id)
+        if card is None:
+            continue
+        cost = card.cost
+        if cost is None:
+            continue
+        if int(cost) < threshold:
+            continue
+        removed.append(card_id)
+    if not removed:
+        return []
+    removed_set = set(removed)
+    deck.cards = [cid for cid in deck.cards if cid not in removed_set]
+    deck.discard = [cid for cid in deck.discard if cid not in removed_set]
+    state.asset_reserve = [
+        cid for cid in state.asset_reserve if cid not in removed_set]
+    save_game_state(game, state)
+    return removed
+
+
 def init_investigator_state(
     player: Player,
     world: dict[str, WorldLocation] | None = None,
