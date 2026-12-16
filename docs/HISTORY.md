@@ -2834,3 +2834,104 @@ dl 22 (2 из 24), sr 20, soc 24, cir 24, utp 22, mom 26, mon 20.
 **Прогресс Мифа:** размечено 79 из 217 (core 51/51, fl 6/6, dl 22/24).
 Осталось 138: dl 2 (отложены), sr 20, soc 24, cir 24, utp 22, mom 26,
 mon 20.
+
+### Сессия 16.12.2026 (продолжение-31) — Миф «Таинственных руин» (sr,
+20 карт) + механики блока 22
+
+**Разметка sr:** `backend/data/effects/sr.json` — все 20 карт Мифа
+«Таинственных руин» (3084–3103): 3084 «Мы все умрём!», 3085 «Взор
+Гатаноа», 3086 «Разрушительная магия», 3087 «Чудеса света», 3088
+«Несметная орда», 3089 «Ужасная правда», 3090 «Во зло или во благо»,
+3091 «Цена успеха», 3092 «Необузданная магия», 3093 «Начало конца»
+(процесс), 3094 «Таинственная энергия», 3095 «Коррумпированный бизнес»
+(процесс), 3096 «Всё против вас» (процесс), 3097 «Путь праведности»,
+3098 «Проблеск надежды», 3099 «Дальние закоулки планеты» (слух, 4 жетона
+Древних), 3100 «Тщательно оберегаемые секреты» (слух, локация 21),
+3101 «Старинные реликвии» (слух, 3 жетона), 3102 «Око бури» (слух,
+Лондон, 4 жетона), 3103 «Вне времени» (слух, 4 жетона).
+
+**Механики блока:**
+
+- `lose_split` (`LoseSplitStep`/`LoseSplitLog`,
+  `reactions.build_loss_split_pending`/`_resolve_loss_split`): потеря
+  здоровья/рассудка В СУММЕ на выбор — `pending kind="loss_split"`,
+  `amount`, ответ `choice={"health": X, "sanity": Y}` (X+Y=amount);
+  в `PAUSING_KINDS` (3084 «Мы все умрём!», 3089 «Ужасная правда»).
+- `lose.unpreventable` — «эту потерю здоровья нельзя предотвратить»:
+  страж потерь/реакции не предлагаются (3085, 3103).
+- `discard_clues` (`DiscardCluesStep`/`DiscardCluesLog`) + `pending
+  kind="amount"` (`build_amount_pending`/`_resolve_amount`): «может
+  сбросить сколько угодно своих улик» — выбор 0..N (3089).
+- `count`: `magical` (только волшебное имущество: заклинания + признак
+  «волшебный», 3086), `multiply` (3095: «по 2 рассудка за каждое
+  соглашение»).
+- `discard_items`: `magical`, `count` (выбрать РОВНО N —
+  `PendingChoice.required_count`; кандидатов не больше нужного — сброс
+  сразу), `card_ids` при `select` сужает кандидатов (3096), `store_as` +
+  `store_item_type` (число сброшенных карт вида в ctx — 3086: doom за
+  каждый сброшенный артефакт).
+- `discard_reserve.max_cost` (3095: активы стоимостью ≤ 2).
+- `shuffle_encounter_deck` (`ShuffleEncounterDeckStep`/Log): тасует
+  неоткрытые карты колоды контактов, сброс не трогает (3087/3094/3101).
+- `gain_item.store_as` (id полученной карты в ctx — 3096) + пассивка
+  `artifact_to_weapon` (3103: `optional` — взять артефакт-оружие вместо
+  артефакта; ветви помечаются `skip_passive`).
+- Пассивка `acquire_successes` + pre-flight опция
+  `passive:ongoing:<card_id>:acquire_successes`
+  (`options._collect_acquire_successes`, `actions.do_acquire`): взять
+  состояние «Договор» (`code="pact"`) ради +4 успехов к проверке
+  приобретения (3095).
+- `start_combat.all_in_location` (3088): бой с каждым монстром локации
+  сыщика (по pending в очередь, `StartCombatLog.pending_ids`).
+- `flip_all_spells` (`FlipAllSpellsStep`/Log, 3092): переворот всех
+  заклинаний сыщика и розыгрыш эффектов НОВЫХ сторон (`on_play`) с
+  `dice.OnesRng`; `flip_self` внутри стороны пропускается, `choose_player`
+  выбирает себя (`EffectContext.spell_self_choice`).
+- Триггеры: `on_gate_close` (3102), `on_encounter_resolved` (3099 — хук
+  в `resolve_encounter`/`resolve_rumor_encounter`), `on_state_check`
+  (`effect_hooks.apply_ongoing_checks`; 3093/3099/3101/3102/3103 —
+  «если на этой карте нет жетонов Древних …» / «если на всех картах
+  слухов нет жетонов …»); защита от рекурсии —
+  `EffectContext.ongoing_check_active`, вызовы после операций с жетонами
+  карт и `discard_ongoing`, при входе карты в игру и в `_resolve_ongoing`.
+- `discard_elder_token place="ongoing" kind` (3093: «с карты слухов»).
+- `EffectSide.encounter_areas` (3101: контакт слуха доступен в локациях
+  экспедиции/руин — `encounters._rumor_available_at`).
+- **Стартовые жетоны Древних слухов:** парсер (`parse_cards._parse_sides`)
+  читает «Слух · жетонов Древних: N» → `data.sides[0].elder_tokens`;
+  `ongoing.register_ongoing` кладёт их на карту до `on_enter`. Фикс
+  парсера: `body_text` — из ВСЕХ абзацев `.body` (раньше только первый
+  `<p>`; терялись абзацы 3094/3099/3100/3102/3103 и др.); sr/mythos.json
+  перепарсен из сохранённых страниц, БД обновлена (`import_cards`).
+- Техдолг блока 20 («`optional` в середине цепочки») ЗАКРЫТ: `optional`
+  в `PAUSING_KINDS`, остаток цепочки дописывается в `pending.steps` и
+  `pending.else_steps`; `_op_optional` привязывает шаги и `else` через
+  `bind_continuation` (неразрешённые `$ctx.*` остаются ссылками — 3085
+  `$ctx.health_now`, 3096 `$ctx.task1`). `_card_id_list` резолвит ссылки
+  в списках (`card_ids: ["$ctx.task1", "$ctx.task2"]`).
+
+**Ограничения (в `docs/backlog.md`):** 3088 — порядок боёв = порядок
+выкладки (выбор порядка — открытый вопрос); 3092 — «ближайший» для
+жетона/локации не автоматизирован (choose_* спрашивают игрока);
+3093 — при нескольких слухах жетон снимается с первого с жетонами;
+стартовые жетоны Древних — только у карт с `elder_tokens` в данных
+(для core/dl/fl нужен перепарс); 3086 «половина» — вверх.
+
+**Тесты (+44, всего 1288 OK):** новый файл `tests/test_sr_mythos_markup.py`
+— `SrMythosOpsTests` (14: lose_split ×2, unpreventable, discard_clues,
+count magical/multiply ×2, discard_items count/store ×2, discard_reserve
+max_cost, shuffle_encounter_deck, gain_item store_as + ограниченный
+discard, artifact_to_weapon ×2, start_combat all_in_location,
+flip_all_spells) и `SrMythosMarkupTests` (29: 3084–3103); в авто-smoke
+(`test_markup_smoke.py`) добавлен `sr.json` (+1 тест `test_sr_smoke`,
+`MAX_PENDING_STEPS` поднят с 25 до 80 — 3088 в песочнице ставит бой с
+каждым размеченным монстром в Аркхэме). `manage.py check` чистый,
+`mark_effects --validate`: 263 карты, 0 ошибок; разметка применена к БД.
+
+**Документация:** `docs/effects.md` — новые триггеры/операции/поля;
+`docs/backlog.md` — статус Мифа (99 из 217), раздел sr и закрытый
+техдолг; `docs/HANDOFF.md` — блок 22 и следующий шаг.
+
+**Прогресс Мифа:** размечено 99 из 217 (core 51/51, fl 6/6, dl 22/24,
+sr 20/20). Осталось 118: dl 2 (отложены), soc 24, cir 24, utp 22,
+mom 26, mon 20.

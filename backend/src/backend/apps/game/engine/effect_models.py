@@ -537,12 +537,15 @@ class LoseStep(TargetedStep):
     """Потерять здоровье/рассудок (op=lose).
 
     `health`/`sanity` могут быть ссылками (`$ctx.count` — динамическое
-    количество, посчитанное шагом `count`).
+    количество, посчитанное шагом `count`). `unpreventable: true` — «эту
+    потерю нельзя предотвратить»: реакции/страж потерь не предлагаются
+    (3085 «Взор Гатаноа», 3103 «Вне времени»).
     """
 
     op: Literal["lose"] = "lose"
     health: int | Ref | None = None
     sanity: int | Ref | None = None
+    unpreventable: bool = False
 
 
 class ExchangeHealthSanityStep(TargetedStep):
@@ -560,6 +563,21 @@ class ExchangeHealthSanityStep(TargetedStep):
     op: Literal["exchange_health_sanity"] = "exchange_health_sanity"
     source: Literal["health", "sanity"] | None = None
     amount: int | Ref | None = None
+
+
+class LoseSplitStep(TargetedStep):
+    """Потеря здоровья и/или рассудка в сумме (op=lose_split).
+
+    «Теряет столько здоровья и/или рассудка в сумме, сколько выпало»:
+    `amount` (число или ссылка `$ctx.*`) — суммарная потеря; игрок сам
+    распределяет её между здоровьем и рассудком (`pending kind="loss_split"`,
+    ответ `choice={"health": X, "sanity": Y}`, X + Y = amount; 3084 «Мы все
+    умрём!», 3089 «Ужасная правда»).
+    """
+
+    op: Literal["lose_split"] = "lose_split"
+    amount: Ref
+    prompt: str = ""
 
 
 class GainStep(TargetedStep):
@@ -589,6 +607,21 @@ class SpendStep(TargetedStep):
     focus: int | Ref | None = None
     resources: int | Ref | None = None
     clamp: bool = False
+
+
+class DiscardCluesStep(TargetedStep):
+    """Сбросить улики из инвентаря сыщика (op=discard_clues).
+
+    `any: true` — «может сбросить сколько угодно своих улик» (3089): игрок
+    выбирает число 0..сколько есть (`pending kind="amount"`, ответ
+    `choice={"amount": N}`), выбранное списывается. Без `any` сбрасывается
+    `count` улик (по умолчанию 1); нехватка — пропуск (`skipped`).
+    """
+
+    op: Literal["discard_clues"] = "discard_clues"
+    any: bool = False
+    count: Ref = 1
+    prompt: str = ""
 
 
 class GainTicketStep(TargetedStep):
@@ -664,6 +697,13 @@ class GainItemStep(TargetedStep):
     max_cost: int | None = None
     from_reserve: bool = False
     from_discard: bool = False
+    # `store_as` — положить id полученной карты в `ctx.<store_as>` (нужно,
+    # когда после добора выбирают одну из взятых: 3096 «Всё против вас»).
+    store_as: str = ""
+    # `skip_passive` — не предлагать замену пассивкой «артефакт →
+    # артефакт-оружие» (3103; ставится ветвям самого выбора, чтобы не
+    # зациклиться).
+    skip_passive: bool = False
 
     @model_validator(mode="after")
     def _check_from_reserve(self) -> "GainItemStep":
@@ -716,6 +756,18 @@ class DiscardItemsStep(TargetedStep):
     select: bool = False
     all: bool = False
     prompt: str = ""
+    # `magical: true` — только волшебное имущество (заклинания + предметы с
+    # признаком «волшебный»): «сбрасывает половину своего волшебного
+    # имущества» (3086).
+    magical: bool = False
+    # `count` — сколько предметов сбросить (при `select` — выбрать РОВНО
+    # столько): «половину своего волшебного имущества» (3086).
+    count: Ref | None = None
+    # `store_as` — положить в `ctx.<store_as>` число сброшенных карт вида
+    # `store_item_type` (без него — всех сброшенных): «повысьте безысходность
+    # на 1 за каждый сброшенный артефакт» (3086).
+    store_as: str = ""
+    store_item_type: ItemType | None = None
 
     @model_validator(mode="after")
     def _check_mode(self) -> "DiscardItemsStep":
@@ -1349,6 +1401,19 @@ class SpawnPortalStep(StepBase):
     count: int | Ref = 1
 
 
+class ShuffleEncounterDeckStep(StepBase):
+    """Перетасовать колоду контактов (op=shuffle_encounter_deck).
+
+    `deck` — код колоды контактов (`EncounterDeck`: `expedition`, `ruins`,
+    …). Перемешивает неоткрытые карты колоды (сброс не трогает); нет такой
+    колоды или в ней меньше 2 карт — пропуск (`skipped`; 3087 «Чудеса
+    света», 3094 «Таинственная энергия», 3101 «Старинные реликвии»).
+    """
+
+    op: Literal["shuffle_encounter_deck"] = "shuffle_encounter_deck"
+    deck: str
+
+
 class ShuffleGatesStep(StepBase):
     """Перемешать стопку жетонов врат (op=shuffle_gates; 3170).
 
@@ -1395,11 +1460,60 @@ class SkipDamageStep(StepBase):
 
 
 class StartCombatStep(StepBase):
-    """Начать бой с монстром (op=start_combat)."""
+    """Начать бой с монстром (op=start_combat).
+
+    `all_in_location: true` — бой с КАЖДЫМ монстром в локации сыщика
+    (`player_id`): на каждого ставится свой `pending kind="combat"` в
+    очередь (3088 «Несметная орда»).
+    """
 
     op: Literal["start_combat"] = "start_combat"
     token_id: Ref | None = None
     player_id: Ref | None = None
+    all_in_location: bool = False
+
+
+class ArtifactToWeaponStep(StepBase):
+    """Пассивка «артефакт → артефакт-оружие» (op=artifact_to_weapon).
+
+    Маркер активной карты Мифа (3103 «Вне времени»): когда сыщик должен
+    взять артефакт, вместо этого он может взять артефакт-оружие
+    (`_op_gain_item` предлагает выбор).
+    """
+
+    op: Literal["artifact_to_weapon"] = "artifact_to_weapon"
+
+
+class AcquireSuccessesStep(StepBase):
+    """Пассивка «взять состояние ради успехов при приобретении активов».
+
+    «Когда сыщик приобретает активы, он может взять состояние «Договор»,
+    чтобы немедленно добавить 4 успеха к результату своей проверки»
+    (3095 «Коррумпированный бизнес»): читается `actions.do_acquire` через
+    `effect_hooks.ongoing_passive_steps(game, "acquire_successes")`;
+    `code` — код состояния (`ConditionCode`), `successes` — сколько успехов
+    добавить, `prompt` — текст вопроса игроку.
+    """
+
+    op: Literal["acquire_successes"] = "acquire_successes"
+    code: ConditionCode = ConditionCode.PACT
+    successes: int = 4
+    prompt: str = ""
+
+
+class FlipAllSpellsStep(TargetedStep):
+    """Перевернуть все заклинания сыщика и разыграть их эффекты
+    (op=flip_all_spells).
+
+    «Каждый сыщик переворачивает все свои заклинания и разыгрывает по
+    очереди их эффекты, считая, что при всех бросках выпадают 1» (3092
+    «Необузданная магия»): каждое заклинание инвентаря переворачивается
+    (лицо↔оборот), затем применяется эффект НОВОЙ стороны (триггер
+    `on_play`) с rng «все единицы» (`dice.OnesRng`); `flip_self` внутри
+    эффекта стороны пропускается (карта уже перевёрнута). Цель — сыщик.
+    """
+
+    op: Literal["flip_all_spells"] = "flip_all_spells"
 
 
 class ModifyDoomStep(StepBase):
@@ -1458,6 +1572,10 @@ class DiscardElderTokenStep(StepBase):
     location: str | None = None
     player_id: Ref | None = None
     card_id: Ref | None = None
+    # `place="ongoing"`: какую активную карту брать, если `card_id` не задан
+    # (в т.ч. не подставлять карту-источник): «Сбросьте с карты слухов 1
+    # жетон Древних» (3093 «Начало конца») — `kind="rumor"`.
+    kind: Literal["rumor", "process", "any"] | None = None
 
 
 class DiscardOngoingStep(StepBase):
@@ -2110,6 +2228,9 @@ class CountStep(StepBase):
     subtype: str | None = None
     # what="items": вид предмета инвентаря (`None` — все карты-предметы).
     item_type: ItemType | None = None
+    # what="items": только волшебное имущество (заклинания + предметы с
+    # признаком «волшебный»): «половина волшебного имущества» (3086).
+    magical: bool = False
     place: Literal[
         "omen", "doom", "location", "investigator", "ongoing",
     ] | None = None
@@ -2119,6 +2240,9 @@ class CountStep(StepBase):
     store_as: str = "count"
     # Взять половину насчитанного (округление вверх).
     half: bool = False
+    # Умножить результат (число или ссылка `$ctx.*`; «по 2 рассудка за
+    # каждое соглашение» — 3095 «Коррумпированный бизнес»).
+    multiply: Ref | None = None
     # Вычесть из результата (не меньше нуля); число или ссылка `$ctx.*`.
     subtract: Ref | None = None
 
@@ -2263,6 +2387,9 @@ class DiscardReserveStep(StepBase):
     """
 
     op: Literal["discard_reserve"] = "discard_reserve"
+    # `max_cost` — сбросить только активы с ценой не выше указанной
+    # («сбросьте из резерва все активы стоимостью 2 или меньше», 3095).
+    max_cost: int | None = None
 
 
 class FillReserveStep(StepBase):
@@ -2320,9 +2447,11 @@ class RemoveAssetsByCostStep(StepBase):
 STEP_MODELS = (
     RestoreStep,
     LoseStep,
+    LoseSplitStep,
     ExchangeHealthSanityStep,
     GainStep,
     SpendStep,
+    DiscardCluesStep,
     GainTicketStep,
     ModifySkillStep,
     ImproveSkillStep,
@@ -2431,6 +2560,10 @@ STEP_MODELS = (
     SpawnPortalStep,
     ShuffleGatesStep,
     GateTokenLocationStep,
+    ShuffleEncounterDeckStep,
+    ArtifactToWeaponStep,
+    AcquireSuccessesStep,
+    FlipAllSpellsStep,
 )
 Step = Annotated[
     Union[STEP_MODELS],
@@ -2498,6 +2631,10 @@ class EffectSide(BaseModel):
     mystery_target: int | None = None
     # Правило листа Древнего «вместо новой тайны — приключение» (Ми-го)
     adventure_instead_of_mystery: AdventureInsteadRule | None = None
+    # Слух без фиксированной локации: области, где доступен его контакт
+    # (`expedition`/`ruins` — 3101 «Старинные реликвии»; см.
+    # `encounters._rumor_available_at`).
+    encounter_areas: list[str] = Field(default_factory=list)
 
 
 class CardEffect(BaseModel):

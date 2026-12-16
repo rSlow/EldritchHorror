@@ -592,13 +592,20 @@ class SkipDamageLog(LogEntryBase):
 
 
 class StartCombatLog(LogEntryBase):
-    """op=start_combat: отложенный бой из эффекта."""
+    """op=start_combat: отложенный бой из эффекта.
+
+    `pending_ids` — очередь боёв при `all_in_location=true` (3088 «Несметная
+    орда»: по pending на каждого монстра в локации); `skipped` — причина,
+    по которой бой не начат (монстров нет).
+    """
 
     op: Literal["start_combat"] = "start_combat"
     token_id: int | None = None
     player_id: int | None = None
     deferred: bool = True
     pending_id: str | None = None
+    pending_ids: list[str] = Field(default_factory=list)
+    skipped: str = ""
 
 
 class AmbushLog(LogEntryBase):
@@ -1277,9 +1284,73 @@ class RemoveAssetsByCostLog(LogEntryBase):
     count: int = 0
 
 
+class LoseSplitLog(LogEntryBase):
+    """op=lose_split: потеря здоровья и/или рассудка на выбор игрока."""
+
+    op: Literal["lose_split"] = "lose_split"
+    player_id: int
+    amount: int = 0
+    pending: bool = False
+    pending_id: str | None = None
+    skipped: str = ""
+
+
+class DiscardCluesLog(LogEntryBase):
+    """op=discard_clues: сброс улик из инвентаря сыщика."""
+
+    op: Literal["discard_clues"] = "discard_clues"
+    player_id: int
+    clues: int = 0
+    pending: bool = False
+    pending_id: str | None = None
+    skipped: str = ""
+
+
+class ShuffleEncounterDeckLog(LogEntryBase):
+    """op=shuffle_encounter_deck: перетасована колода контактов."""
+
+    op: Literal["shuffle_encounter_deck"] = "shuffle_encounter_deck"
+    deck: str = ""
+    shuffled: bool = False
+    skipped: str = ""
+
+
+class FlipAllSpellsLog(LogEntryBase):
+    """op=flip_all_spells: перевёрнуты заклинания и разыграны их эффекты.
+
+    `card_ids` — перевёрнутые заклинания; `log` — вложенные логи эффектов
+    новых сторон заклинаний.
+    """
+
+    op: Literal["flip_all_spells"] = "flip_all_spells"
+    player_id: int
+    card_ids: list[int] = Field(default_factory=list)
+    log: list["EffectLogEntry"] = Field(default_factory=list)
+
+
+class ArtifactToWeaponLog(LogEntryBase):
+    """op=artifact_to_weapon: маркер пассивки «артефакт → артефакт-оружие»."""
+
+    op: Literal["artifact_to_weapon"] = "artifact_to_weapon"
+
+
+class AcquireSuccessesLog(LogEntryBase):
+    """op=acquire_successes: маркер пассивки «состояние ради успехов»."""
+
+    op: Literal["acquire_successes"] = "acquire_successes"
+    code: str = ""
+    successes: int = 0
+
+
 LOG_MODELS = (
     RestoreLog,
     LoseLog,
+    LoseSplitLog,
+    DiscardCluesLog,
+    ShuffleEncounterDeckLog,
+    FlipAllSpellsLog,
+    ArtifactToWeaponLog,
+    AcquireSuccessesLog,
     PreventLossLog,
     ExchangeHealthSanityLog,
     GainLog,
@@ -1402,6 +1473,7 @@ for _model in (
     CheckBySuccessesLog,
     IfLog,
     FlipSelfLog,
+    FlipAllSpellsLog,
     RollDieLog,
     ChooseLocationLog,
     ChooseEffectLog,

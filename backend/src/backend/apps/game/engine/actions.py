@@ -628,6 +628,36 @@ def do_acquire(
     inv = outcome.inv
     money = check.successes
 
+    # Пассивки активных карт Мифа: «Когда сыщик приобретает активы, он
+    # может взять состояние «Договор», чтобы немедленно добавить 4 успеха
+    # к результату своей проверки» (3095 «Коррумпированный бизнес»).
+    # Решение принято в pre-flight опциях (`use_options`).
+    acquired_condition_cards: list[Card] = []
+    from apps.game.engine import effect_hooks as hooks_mod
+
+    for passive_card_id, passive_step in hooks_mod.ongoing_passive_steps(
+            game, "acquire_successes"):
+        option_key = (
+            f"passive:ongoing:{int(passive_card_id)}:acquire_successes")
+        if option_key not in set(use_options or []):
+            continue
+        cond_code = str(getattr(passive_step, "code", None) or "pact")
+        if has_condition_code(game, player_id, cond_code):
+            continue
+        from apps.game.engine.state import draw_condition
+
+        cond = draw_condition(game, code=cond_code, rng=rng)
+        if cond is None:
+            continue
+        money += int(getattr(passive_step, "successes", 0) or 0)
+        inv.inventory.add_condition(
+            cond.name or "Договор",
+            card_id=cond.id,
+            subtype=cond.subtype or "",
+            code=condition_code(cond) or cond_code,
+        )
+        acquired_condition_cards.append(cond)
+
     # Банковская ссуда: +2 успеха, но состояние «Долг» (проверка по коду
     # типа состояния meta.code == "debt", а не по имени карты).
     loan_taken = False
@@ -703,12 +733,18 @@ def do_acquire(
     for pid, inv_model in invs.items():
         _save_inv(game, pid, inv_model)
 
-    if debt_card is not None:
-        # Пассивки-наблюдатели за состоянием: Дженни может сбросить «Долг».
+    if debt_card is not None or acquired_condition_cards:
+        # Пассивки-наблюдатели за состоянием: Дженни может сбросить «Долг»,
+        # Жаклин — посмотреть оборот взятого состояния.
         from apps.game.engine import effects as effects_mod
 
-        effects_mod.notify_condition_gained(
-            game, int(player_id), debt_card, rng=rng)
+        notified = (
+            ([debt_card] if debt_card is not None else [])
+            + acquired_condition_cards
+        )
+        for taken_card in notified:
+            effects_mod.notify_condition_gained(
+                game, int(player_id), taken_card, rng=rng)
 
     # Резерв: сохранить изменения и добрать до 4 (один раз в конце действия)
     from apps.game.engine.state import refill_asset_reserve, return_card_to_deck

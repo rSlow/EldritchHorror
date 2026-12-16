@@ -307,6 +307,51 @@ def apply_ongoing_trigger(
     return results
 
 
+def apply_ongoing_checks(
+    game, *, rng: Any = None
+) -> list[tuple[int, CardEffectRun]]:
+    """Проверяет правила активных карт Мифа «если …» (`on_state_check`).
+
+    Вызывается после изменений состояния, на которые реагируют правила
+    вида «если на этой карте нет жетонов Древних …» (3099/3101/3102/3103)
+    и «если на всех картах слухов нет жетонов Древних или в игре нет карт
+    слухов …» (3093 «Начало конца»): при входе карты в игру
+    (`ongoing.register_ongoing`), после операций с жетонами карт и после
+    прекращения активной карты.
+
+    Обходит ВСЕ активные карты (слухи и процессы) и применяет сторону 0 с
+    триггером `on_state_check` (основной или из `extra`). В контекст
+    кладутся `ongoing_card_id`/`source_card_id` и `ongoing_check_active`
+    (защита от повторного входа: операции внутри проверки не запускают её
+    заново). Возвращает список `(card_id, CardEffectRun)` по сработавшим.
+    """
+    from apps.game.engine import ongoing as ongoing_mod
+
+    state = load_game_state(game)
+    entries = ongoing_mod.ongoing_entries(state)
+    lead_id = getattr(game, "lead_investigator_id", None)
+    if lead_id not in state.investigators:
+        lead_id = min(state.investigators) if state.investigators else None
+    results: list[tuple[int, CardEffectRun]] = []
+    for entry in entries:
+        card = Card.objects.filter(id=entry.card_id).first()
+        if card is None or not card.effect:
+            continue
+        entry_ctx = effects.EffectContext(
+            rng=rng,
+            ongoing_card_id=entry.card_id,
+            source_card_id=entry.card_id,
+            ongoing_check_active=True,
+            player_id=(int(lead_id) if lead_id is not None else None),
+        )
+        run = apply_card_effect(
+            game, card, player_id=0,
+            trigger=EffectTrigger.ON_STATE_CHECK, side=0, ctx=entry_ctx)
+        if run.applied or run.log or run.error:
+            results.append((entry.card_id, run))
+    return results
+
+
 def apply_investigator_passive(
     game,
     player_id: int,

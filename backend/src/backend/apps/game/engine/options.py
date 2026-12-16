@@ -142,12 +142,75 @@ def _collect_clue_to_sanity(
     )]
 
 
+def _condition_in_deck(state: GameState, code: str) -> bool:
+    """Есть ли в колоде состояний карта с кодом типа `code`."""
+    from apps.game.models import Card
+
+    deck = state.condition_deck
+    if deck is None:
+        return False
+    for card_id in list(deck.cards) + list(deck.discard):
+        card = Card.objects.filter(id=card_id).first()
+        if card is None:
+            continue
+        meta = (card.data or {}).get("meta", {}) or {}
+        if str(meta.get("code") or "") == code:
+            return True
+    return False
+
+
+def _collect_acquire_successes(
+    game: Game, actor_id: int
+) -> list[PendingOption]:
+    """Опции «взять состояние ради успехов при приобретении активов».
+
+    Пассивка активной карты Мифа `acquire_successes` (3095 «Коррумпированный
+    бизнес»: «Когда сыщик приобретает активы, он может взять состояние
+    «Договор», чтобы немедленно добавить 4 успеха к результату своей
+    проверки»). Предлагается, если у сыщика ещё нет такого состояния и оно
+    есть в колоде состояний; ответ — `/reaction` с `choice={"selected":
+    [id]}` (как остальные pre-flight опции), id —
+    `passive:ongoing:<card_id>:acquire_successes`.
+    """
+    from apps.game.engine import effect_hooks
+    from apps.game.engine.state import has_condition_code
+
+    state = _state(game)
+    actor = state.investigators.get(int(actor_id))
+    if actor is None:
+        return []
+    out: list[PendingOption] = []
+    for card_id, step in effect_hooks.ongoing_passive_steps(
+            game, "acquire_successes"):
+        code = str(getattr(step, "code", None) or "pact")
+        if has_condition_code(game, int(actor_id), code):
+            continue
+        if not _condition_in_deck(state, code):
+            continue
+        successes = int(getattr(step, "successes", 0) or 0)
+        label = str(getattr(step, "prompt", "") or (
+            f"Взять состояние ради +{successes} успехов при приобретении"))
+        out.append(PendingOption(
+            id=f"passive:ongoing:{int(card_id)}:acquire_successes",
+            owner_id=int(actor_id),
+            kind="acquire_successes",
+            label=label,
+            description=f"+{successes} успехов к проверке Общения",
+            data={
+                "code": code,
+                "successes": successes,
+                "card_id": int(card_id),
+            },
+        ))
+    return out
+
+
 def _action_needs(intent: PendingIntent) -> tuple[str, ...]:
     """Какие опции могут понадобиться действию (из его payload)."""
     action = intent.action or ""
     payload = intent.payload or {}
     if action == "acquire":
-        return ("check_bonus",)
+        return ("check_bonus", "acquire_successes")
     if action == "rest":
         if payload.get("enter_dreamlands"):
             if payload.get("spend_clue"):
@@ -180,6 +243,8 @@ def collect_options(
             _collect_check_bonus(game, actor_id, combat=combat))
     if "clue_to_sanity" in needs:
         options.extend(_collect_clue_to_sanity(game, actor_id))
+    if "acquire_successes" in needs:
+        options.extend(_collect_acquire_successes(game, actor_id))
     return options
 
 

@@ -65,9 +65,11 @@ MAX_DUPLICATE_DRAWS = 10
 OPS = (
     "restore",
     "lose",
+    "lose_split",
     "exchange_health_sanity",
     "gain",
     "spend",
+    "discard_clues",
     "gain_ticket",
     "modify_skill",
     "improve_skill",
@@ -94,6 +96,7 @@ OPS = (
     "discard_portals",
     "spawn_portal",
     "shuffle_gates",
+    "shuffle_encounter_deck",
     "gate_token_location",
     "move_monster",
     "move_toward",
@@ -102,6 +105,9 @@ OPS = (
     "close_gate",
     "skip_damage",
     "start_combat",
+    "artifact_to_weapon",
+    "acquire_successes",
+    "flip_all_spells",
     "ambush",
     "choose_location",
     "choose_effect",
@@ -252,6 +258,14 @@ class EffectContext(BaseModel):
     gate_location: str = ""
     # Ключ разметки "$self.x" (не путать с первым аргументом методов).
     self: dict[str, Any] | None = None
+    # Служебные флаги разметки (в Game.state не пишутся):
+    # `ongoing_check_active` — идёт проверка правил активной карты Мифа
+    # (`apply_ongoing_checks`): операции внутри неё не запускают проверку
+    # заново (защита от рекурсии, 3093 и др.).
+    ongoing_check_active: bool = False
+    # `spell_self_choice` — «Необузданная магия» (3092): эффект заклинания
+    # разыгрывается с принудительным выбором себя и пропуском `flip_self`.
+    spell_self_choice: bool = False
 
     @field_validator("location", mode="before")
     @classmethod
@@ -913,7 +927,17 @@ CONTINUATION_KINDS = ("item", "items")
 # Виды выборов, ПРИОСТАНАВЛИВАЮЩИХ цепочку шагов: ответ игрока определит
 # итог (например, проверка с выбором переброса кубиков). Остаток цепочки
 # откладывается всегда (даже если он пуст — цепочка всё равно встаёт).
-PAUSING_KINDS = ("check_reroll",)
+PAUSING_KINDS = (
+    "check_reroll",
+    # Выбор числа/распределения потери: остаток цепочки («а затем …»)
+    # выполняется после ответа (3084/3089).
+    "loss_split",
+    "amount",
+    # «Можете …» в середине цепочки (исправление техдолга): остаток
+    # цепочки откладывается до ответа и дописывается и в `steps`, и в
+    # `else_steps` («в противном случае»).
+    "optional",
+)
 
 
 def _pending_ids(game: Game) -> set[str]:
@@ -961,6 +985,11 @@ def _stop_for_pending(
     ]
     attached = False
     for pending in targets:
+        if pending.kind == "optional" and bound:
+            # При отказе («в противном случае») остаток цепочки тоже
+            # должен выполниться — дописываем и в `else_steps`.
+            pending.else_steps = list(pending.else_steps) + list(bound)
+            reactions.store_pending(game, pending)
         if bound and reactions.append_pending_steps(
                 game, pending.id, bound):
             attached = True
@@ -1026,7 +1055,9 @@ def _op_lose(game, step: effect_models.LoseStep, ctx: EffectContext):
     """
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    guard = ctx.loss_guard
+    # `unpreventable: true` — «эту потерю здоровья нельзя предотвратить»:
+    # реакции/страж потерь не предлагаются (3085, 3103).
+    guard = None if step.unpreventable else ctx.loss_guard
     deferred: list[str] = []
     lost_health = 0
     lost_sanity = 0
@@ -1061,6 +1092,45 @@ def _op_lose(game, step: effect_models.LoseStep, ctx: EffectContext):
         defeated=defeated,
         deferred=deferred,
     )
+
+
+def _op_lose_split(
+    game, step: effect_models.LoseSplitStep, ctx: EffectContext
+):
+    """Потеря здоровья и/или рассудка на выбор игрока (op=lose_split).
+
+    «Теряет столько здоровья и/или рассудка в сумме, сколько выпало»
+    (3084 «Мы все умрём!»), «теряет 1 здоровье или 1 рассудок за каждую
+    оставшуюся улику» (3089 «Ужасная правда»): ставит `pending
+    kind="loss_split"` с `amount` = `step.amount` (может быть ссылкой
+    `$ctx.die`/`$ctx.left`); ответ `choice={"health": X, "sanity": Y}`
+    (X + Y = amount) применяет отложенный шаг `lose`. Остаток цепочки
+    откладывается (`PAUSING_KINDS`) и выполняется после ответа.
+    """
+    from apps.game.engine import reactions
+
+    pid = _target_player_id(step, ctx)
+    amount = max(0, _amount(step.amount, ctx, 0))
+    if amount <= 0:
+        return log_models.LoseSplitLog(
+            player_id=pid, skipped="суммарная потеря 0")
+    pending = reactions.build_loss_split_pending(
+        game,
+        player_id=pid,
+        amount=amount,
+        steps=[{
+            "op": "lose",
+            "target": "self",
+            "health": "$choice.health",
+            "sanity": "$choice.sanity",
+        }],
+        prompt=step.prompt or (
+            "Распределите потерю между здоровьем и/или рассудком"),
+        location=ctx.location or None,
+        **_deferred_ids(ctx),
+    )
+    return log_models.LoseSplitLog(
+        player_id=pid, amount=amount, pending=True, pending_id=pending.id)
 
 
 def _op_exchange_health_sanity(
@@ -1390,6 +1460,56 @@ def _op_spend(game, step: effect_models.SpendStep, ctx: EffectContext):
     )
 
 
+def _op_discard_clues(
+    game, step: effect_models.DiscardCluesStep, ctx: EffectContext
+):
+    """Сбросить улики из инвентаря сыщика (op=discard_clues).
+
+    `any: true` — «может сбросить сколько угодно своих улик» (3089):
+    ставит `pending kind="amount"` с вариантами 0..сколько улик есть;
+    ответ `choice={"amount": N}` выполняет отложенный `spend`. Без `any`
+    сбрасывается `count` улик сразу; нехватка — пропуск.
+    """
+    from apps.game.engine import reactions
+
+    pid = _target_player_id(step, ctx)
+    inv = _inv(game, pid)
+    have = inv.inventory.clue_count()
+    if step.any:
+        if have <= 0:
+            return log_models.DiscardCluesLog(
+                player_id=pid, skipped="нет улик")
+        pending = reactions.build_amount_pending(
+            game,
+            player_id=pid,
+            max_amount=have,
+            steps=[{
+                "op": "spend",
+                "target": "self",
+                "clues": "$choice.amount",
+            }],
+            prompt=step.prompt or "Сколько улик сбросить?",
+            location=ctx.location or None,
+            **_deferred_ids(ctx),
+        )
+        return log_models.DiscardCluesLog(
+            player_id=pid, pending=True, pending_id=pending.id)
+    count = max(0, _amount(step.count, ctx, 1))
+    if count <= 0:
+        return log_models.DiscardCluesLog(player_id=pid, skipped="0 улик")
+    if have < count:
+        return log_models.DiscardCluesLog(
+            player_id=pid, skipped="недостаточно улик")
+    if plan_clue_payment(
+            game, inv, pid, count, use_options=ctx.use_options) is None:
+        return log_models.DiscardCluesLog(
+            player_id=pid, skipped="недостаточно улик")
+    spent, _spent_sanity = pay_clues(
+        game, inv, pid, count, use_options=ctx.use_options)
+    _save_inv(game, pid, inv)
+    return log_models.DiscardCluesLog(player_id=pid, clues=spent)
+
+
 def _op_gain_ticket(game, step: effect_models.GainTicketStep, ctx: EffectContext):
     """Получить билет (жетон транспорта) — стартовые предметы и эффекты."""
     pid = _target_player_id(step, ctx)
@@ -1575,6 +1695,26 @@ def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
         # Страховка для программных вызовов мимо валидации DSL.
         raise EffectError("Резерв содержит только обычные активы")
 
+    if (step.item_type == "artifact" and not step.skip_passive
+            and not _is_explicit_gain(step, ctx)):
+        # Пассивка «Когда сыщик должен взять артефакт, вместо этого он
+        # может взять артефакт-оружие» (3103 «Вне времени»): предлагаем
+        # выбор; ветви помечаются `skip_passive`, чтобы не зациклиться.
+        from apps.game.engine import effect_hooks
+
+        if (effect_hooks.ongoing_has_passive_op(game, "artifact_to_weapon")
+                and _has_artifact_weapon(game)):
+            offer = effect_models.OptionalStep(
+                target="self",
+                prompt="Взять артефакт-оружие вместо артефакта?",
+                steps=[effect_models.GainItemStep(
+                    item_type="artifact", subtype="оружие",
+                    skip_passive=True)],
+                else_steps=[step.model_copy(
+                    update={"skip_passive": True})],
+            )
+            return _op_optional(game, offer, ctx)
+
     from apps.game.engine.state import (
         draw_item,
         find_card_owner,
@@ -1735,8 +1875,42 @@ def _op_gain_item(game, step: effect_models.GainItemStep, ctx: EffectContext):
         step.item_type, card_id=card_id, name=name, subtype=subtype or "")
     getattr(inv.inventory, bucket).append(item)
     _save_inv(game, pid, inv)
+    if step.store_as and card_id is not None:
+        # id полученной карты в контекст (3096: «взять 2 задачи … и
+        # сбросить 1 из них»).
+        setattr(ctx, step.store_as, int(card_id))
     return log_models.GainItemLog(
         player_id=pid, item=item, card_id=card_id, card_name=name)
+
+
+def _is_explicit_gain(step, ctx: EffectContext) -> bool:
+    """Запрошена ли в `gain_item` конкретная карта (id/внешний id/выбор).
+
+    Нужно, чтобы пассивка «артефакт → артефакт-оружие» (3103) не трогала
+    выдачу конкретной карты по id и не зацикливалась.
+    """
+    ref = step.card_id
+    if ref is not None and not (isinstance(ref, str) and ref.startswith("$")):
+        return True
+    if step.card_external_id is not None:
+        return True
+    if isinstance(ref, str) and ref.startswith("$"):
+        return _resolve_item_card(step, ctx)[0] is not None
+    return False
+
+
+def _has_artifact_weapon(game) -> bool:
+    """Есть ли в колоде/сбросе артефактов артефакт с признаком «оружие»."""
+    state = _state(game)
+    deck = state.artifact_deck
+    if deck is None:
+        return False
+    for card_id in list(deck.cards) + list(deck.discard):
+        card = Card.objects.filter(id=card_id).first()
+        if card is not None and traits.parse_traits(
+                card.subtype or "").matches("Оружие"):
+            return True
+    return False
 
 
 def _item_subtype(item) -> str:
@@ -1768,6 +1942,18 @@ def _item_subtype(item) -> str:
 def _item_matches(item, query: str | None) -> bool:
     """Совпадает ли предмет с фильтром по признаку (с fallback из карты)."""
     return traits.parse_traits(_item_subtype(item)).matches(query)
+
+
+def _item_magical(item, bucket: str) -> bool:
+    """Волшебное ли имущество: заклинание или предмет с признаком «волшебный».
+
+    «Волшебное имущество» (3086 «Разрушительная магия») — все заклинания
+    (корзина `spells`) и карты-предметы с признаком «волшебный»
+    (`traits.parse_traits(...).magical`).
+    """
+    if bucket == "spells":
+        return True
+    return bool(traits.parse_traits(_item_subtype(item)).magical)
 
 
 def _has_item_named(inv: InvestigatorState, bucket: str, name: str) -> bool:
@@ -1875,6 +2061,13 @@ def _op_discard_items(game, step: effect_models.DiscardItemsStep, ctx: EffectCon
     сам сброс выбранных карт (`card_ids="$choice.card_ids"`). Остаток
     цепочки эффекта выполняется после ответа (`CONTINUATION_KINDS`).
 
+    `magical: true` — только волшебное имущество (3086); `count` — сколько
+    карт сбросить (при `select` — выбрать РОВНО столько; 3086); `card_ids`
+    при `select` сужает круг кандидатов; `all: true` — без выбора
+    сбрасываются все подходящие (3159). `store_as` (+ `store_item_type`) —
+    положить в контекст число сброшенных карт вида `store_item_type` (3086:
+    «повысьте безысходность на 1 за каждый сброшенный артефакт»).
+
     Без `select` сбрасываются карты из `card_ids` (список id или ссылка
     на список выбора). Сброшенные карты возвращаются в колоду по правилам
     сброса (`return_card_to_deck`).
@@ -1883,81 +2076,123 @@ def _op_discard_items(game, step: effect_models.DiscardItemsStep, ctx: EffectCon
     inv = _inv(game, pid)
     buckets = _item_buckets_for(step.item_type)
 
-    if step.select and step.card_ids is None:
+    def _candidate_ok(item, bucket: str) -> bool:
+        """Подходит ли предмет под фильтры шага (признак/волшебство)."""
+        return (
+            _item_matches(item, step.subtype)
+            and (not step.magical or _item_magical(item, bucket))
+        )
+
+    candidates: list = []
+    if step.select:
         from apps.game.engine import reactions
 
+        allowed_ids: set[int] | None = None
+        if step.card_ids is not None:
+            allowed_ids = set(_card_id_list(step.card_ids, ctx))
         candidates = [
             item
             for bucket in buckets
             for item in getattr(inv.inventory, bucket)
-            if _item_matches(item, step.subtype)
+            if _candidate_ok(item, bucket)
+            and (allowed_ids is None or int(item.card_id) in allowed_ids)
         ]
+        required = 0
+        if step.count is not None:
+            required = max(0, _amount(step.count, ctx, 0))
         if not candidates:
+            if step.store_as:
+                setattr(ctx, step.store_as, 0)
             return log_models.DiscardItemsLog(player_id=pid)
-        choices = [
-            PendingOption(
-                id=str(item.card_id),
-                owner_id=pid,
-                kind="item",
-                label=item.name,
-                description=item.subtype or "",
-                data={
-                    "card_id": item.card_id,
-                    "name": item.name,
-                    "subtype": item.subtype or "",
-                },
+        if not (required and len(candidates) <= required):
+            choices = [
+                PendingOption(
+                    id=str(item.card_id),
+                    owner_id=pid,
+                    kind="item",
+                    label=item.name,
+                    description=item.subtype or "",
+                    data={
+                        "card_id": item.card_id,
+                        "name": item.name,
+                        "subtype": item.subtype or "",
+                    },
+                )
+                for item in candidates
+            ]
+            continuation: dict[str, Any] = {
+                "op": "discard_items",
+                "target": "self",
+                "card_ids": "$choice.card_ids",
+            }
+            if step.item_type:
+                continuation["item_type"] = step.item_type
+            if step.subtype:
+                continuation["subtype"] = step.subtype
+            if step.magical:
+                continuation["magical"] = True
+            if step.store_as:
+                continuation["store_as"] = step.store_as
+            if step.store_item_type:
+                continuation["store_item_type"] = step.store_item_type
+            pending = reactions.build_items_pending(
+                game,
+                player_id=pid,
+                choices=choices,
+                steps=[continuation],
+                prompt=step.prompt or ITEMS_PROMPT,
+                location=ctx.location or None,
+                required_count=required,
+                **_deferred_ids(ctx),
             )
-            for item in candidates
-        ]
-        continuation: dict[str, Any] = {
-            "op": "discard_items",
-            "target": "self",
-            "card_ids": "$choice.card_ids",
-        }
-        if step.item_type:
-            continuation["item_type"] = step.item_type
-        pending = reactions.build_items_pending(
-            game,
-            player_id=pid,
-            choices=choices,
-            steps=[continuation],
-            prompt=step.prompt or ITEMS_PROMPT,
-            location=ctx.location or None,
-            **_deferred_ids(ctx),
-        )
-        return log_models.DiscardItemsLog(
-            player_id=pid,
-            pending=True,
-            pending_id=pending.id,
-            options=[item.card_id for item in candidates],
-        )
+            return log_models.DiscardItemsLog(
+                player_id=pid,
+                pending=True,
+                pending_id=pending.id,
+                options=[item.card_id for item in candidates],
+            )
 
-    if step.all and step.card_ids is None:
+    if step.select:
+        # Выбирать не из чего (кандидатов не больше нужного числа) —
+        # сбрасываем их сразу (3086: половина от одного имущества).
+        card_ids = [int(item.card_id) for item in candidates[:required]]
+    elif step.all and step.card_ids is None:
         # «Сбрасывает все свои вещи» (3159 «Переменчивая фортуна»):
         # сбрасываются ВСЕ подходящие предметы инвентаря без выбора.
         card_ids = [
             int(item.card_id)
             for bucket in buckets
             for item in getattr(inv.inventory, bucket)
-            if _item_matches(item, step.subtype)
+            if _candidate_ok(item, bucket)
         ]
     else:
         card_ids = _card_id_list(step.card_ids, ctx)
+    bucket_to_type = {bucket: key for key, bucket in ITEM_BUCKETS.items()}
     removed: list[int] = []
+    removed_types: list[str] = []
     for card_id in card_ids:
         for bucket in buckets:
             lst = getattr(inv.inventory, bucket)
             found = next(
                 (x for x in lst
                  if int(x.card_id) == card_id
-                 and _item_matches(x, step.subtype)),
+                 and _candidate_ok(x, bucket)),
                 None,
             )
             if found is not None:
                 lst.remove(found)
                 removed.append(int(found.card_id))
+                removed_types.append(bucket_to_type.get(bucket, ""))
                 break
     _save_inv(game, pid, inv)
+    if step.store_as:
+        if step.store_item_type:
+            stored = sum(
+                1 for item_type in removed_types
+                if item_type == step.store_item_type)
+        else:
+            stored = len(removed)
+        setattr(ctx, step.store_as, stored)
     if removed:
         from apps.game.engine.state import return_card_to_deck
 
@@ -1980,6 +2215,9 @@ def _card_id_list(value: Any, ctx: EffectContext) -> list[int]:
     items = list(resolved) if isinstance(resolved, (list, tuple)) else [resolved]
     out: list[int] = []
     for item in items:
+        # Список может состоять из ссылок `$ctx.*` (3096: id взятых задач).
+        if isinstance(item, str) and item.startswith("$"):
+            item = _resolve(item, ctx)
         try:
             out.append(int(item))
         except (TypeError, ValueError):
@@ -3149,6 +3387,13 @@ def _op_close_gate(game, step: effect_models.CloseGateStep, ctx: EffectContext):
                 symbol=closed_gate.symbol,
             )
         _save_state(game, state)
+        # «После того, как сыщик закрыл врата, он может …» (3102 «Око бури»)
+        effect_hooks.apply_ongoing_trigger(
+            game, EffectTrigger.ON_GATE_CLOSE,
+            ctx=EffectContext(
+                rng=ctx.rng, location=location, player_id=ctx.player_id,
+                encounter_kind=ctx.encounter_kind),
+        )
     bonus_log: list = []
     # Пассивка Акачи: закрыв врата в ходе контакта в Ином мире, можно
     # переместиться в любую локацию с вратами или уликой.
@@ -3331,17 +3576,43 @@ def _op_start_combat(
     `/fight`, сервис снимает pending после завершения.
 
     Параметры:
-        token_id?    — монстр (по умолчанию ctx.monster_token_id);
-        player_id?   — сыщик (по умолчанию ctx.player_id).
+        token_id?        — монстр (по умолчанию ctx.monster_token_id);
+        player_id?       — сыщик (по умолчанию ctx.player_id);
+        all_in_location? — бой с КАЖДЫМ монстром в локации сыщика (3088
+                           «Несметная орда»): каждому монстру — свой
+                           pending в очередь (порядок — порядок выкладки).
     """
     from apps.game.engine import reactions
 
-    token_id = _resolve(step.token_id, ctx)
-    if token_id is None:
-        token_id = ctx.monster_token_id
     pid = _resolve(step.player_id, ctx)
     if pid is None:
         pid = ctx.player_id
+    if step.all_in_location:
+        if pid is None:
+            raise EffectError("Не указан сыщик для боя")
+        state = _state(game)
+        target_inv = state.investigators.get(int(pid))
+        location = target_inv.location_id if target_inv is not None else ""
+        monsters = [
+            m for m in state.monsters if m.location_id == location]
+        if not monsters:
+            return log_models.StartCombatLog(
+                player_id=int(pid), skipped="нет монстров в локации")
+        pending_ids = [
+            reactions.build_combat_pending(
+                game, player_id=int(pid),
+                monster_token_id=int(monster.token_id)).id
+            for monster in monsters
+        ]
+        return log_models.StartCombatLog(
+            token_id=int(monsters[0].token_id),
+            player_id=int(pid),
+            pending_id=pending_ids[0],
+            pending_ids=pending_ids,
+        )
+    token_id = _resolve(step.token_id, ctx)
+    if token_id is None:
+        token_id = ctx.monster_token_id
     if token_id is None:
         raise EffectError("Не указан монстр для боя")
     if pid is None:
@@ -3915,6 +4186,15 @@ def _op_choose_player(
         chooser = min(state.investigators) if state.investigators else None
     if chooser is None:
         raise EffectError("Не указан сыщик для выбора")
+    if ctx.spell_self_choice:
+        # 3092 «Необузданная магия»: «если эффект заклинания касается
+        # выбранного сыщика, сыщик должен выбрать себя».
+        steps = [bind_ctx(s.model_dump(), ctx) for s in step.steps]
+        local = EffectContext.from_any(ctx)
+        local.choice = Choice(player_id=chooser)
+        substeps = apply_steps(game, steps, local)
+        return log_models.ChoosePlayerLog(
+            options=[str(chooser)], chosen=chooser, log=substeps)
     options = sorted(int(pid) for pid in state.investigators)
     if step.exclude_self:
         options = [pid for pid in options if pid != chooser]
@@ -4212,6 +4492,21 @@ def _to_int(value) -> int | None:
         return None
 
 
+def _run_ongoing_checks(game, ctx: EffectContext | None = None) -> None:
+    """Перепроверить правила активных карт «если …» (`on_state_check`).
+
+    Вызывается после операций, меняющих жетоны на активных картах Мифа или
+    состав слухов/процессов (3093/3099/3101/3102/3103). Не запускается
+    повторно изнутри самой проверки (`ctx.ongoing_check_active`).
+    """
+    if ctx is not None and getattr(ctx, "ongoing_check_active", False):
+        return
+    from apps.game.engine import effect_hooks
+
+    effect_hooks.apply_ongoing_checks(
+        game, rng=(ctx.rng if ctx is not None else None))
+
+
 def _op_place_elder_token(
     game, step: effect_models.PlaceElderTokenStep, ctx: EffectContext
 ):
@@ -4224,6 +4519,7 @@ def _op_place_elder_token(
     placed = ancients_mod.add_elder_tokens(
         state, count=count if count is not None else 1, **kwargs)
     _save_state(game, state)
+    _run_ongoing_checks(game, ctx)
     return log_models.PlaceElderTokenLog(placed=placed, **kwargs)
 
 
@@ -4235,11 +4531,28 @@ def _op_discard_elder_token(
 
     state = _state(game)
     kwargs = _elder_token_kwargs(step, ctx, state)
+    kind_filter = getattr(step, "kind", None)
+    if kind_filter and kwargs.get("place") == "ongoing":
+        # «Сбросьте с карты слухов 1 жетон Древних» (3093 «Начало конца»):
+        # берём активную карту нужного вида с жетонами Древних (первую).
+        from apps.game.engine import ongoing as ongoing_mod
+
+        entries = [
+            entry
+            for entry in ongoing_mod.ongoing_entries(state)
+            if entry.tokens.elder > 0
+            and (kind_filter == "any"
+                 or (kind_filter == "rumor")
+                 == (entry.kind == ongoing_mod.RUMOR_KIND))
+        ]
+        kwargs["card_id"] = (
+            int(entries[0].card_id) if entries else None)
     count = _to_int(_resolve(step.count, ctx))
     removed = ancients_mod.remove_elder_tokens(
         state, count=count if count is not None else 1,
         all=bool(step.all), **kwargs)
     _save_state(game, state)
+    _run_ongoing_checks(game, ctx)
     return log_models.DiscardElderTokenLog(removed=removed, **kwargs)
 
 
@@ -4299,6 +4612,7 @@ def _op_discard_ongoing(
             only = entries[0]
             removed = ongoing_mod.discard_ongoing(
                 game, card_id=int(only.card_id))
+            _run_ongoing_checks(game, ctx)
             return log_models.DiscardOngoingLog(
                 card_id=(removed.card_id if removed is not None
                          else int(only.card_id)),
@@ -4338,6 +4652,7 @@ def _op_discard_ongoing(
             if ctx.ongoing_card_id is not None else ctx.source_card_id)
     removed = ongoing_mod.discard_ongoing(
         game, card_id=card_id, name=step.name, kind=step.kind)
+    _run_ongoing_checks(game, ctx)
     return log_models.DiscardOngoingLog(
         card_id=(removed.card_id if removed is not None else card_id),
         name=(removed.name if removed is not None else step.name),
@@ -4375,6 +4690,7 @@ def _op_place_card_token(
     placed = ongoing_mod.add_card_tokens(
         state, kind=step.kind, count=n, card_id=card_id)
     _save_state(game, state)
+    _run_ongoing_checks(game, ctx)
     return log_models.PlaceCardTokenLog(
         card_id=card_id, kind=step.kind, placed=placed)
 
@@ -4408,6 +4724,7 @@ def _op_discard_card_token(
     removed = ongoing_mod.remove_card_tokens(
         state, kind=step.kind, count=n, card_id=card_id, all=bool(step.all))
     _save_state(game, state)
+    _run_ongoing_checks(game, ctx)
     return log_models.DiscardCardTokenLog(
         card_id=card_id, kind=step.kind, removed=removed)
 
@@ -4738,7 +5055,8 @@ def _op_count(
             if _item_matches(c, step.subtype))
     elif what == "items":
         # Карты-предметы инвентаря (вещи/заклинания и т.п.): «потеряйте 1
-        # здоровье за каждую оставшуюся у него вещь» (3016).
+        # здоровье за каждую оставшуюся у него вещь» (3016); `magical` —
+        # только волшебное имущество (3086).
         pid = _target_player_id(step, ctx)
         inv = _inv(game, pid)
         count = sum(
@@ -4746,6 +5064,7 @@ def _op_count(
             for bucket in _item_buckets_for(step.item_type)
             for item in getattr(inv.inventory, bucket)
             if _item_matches(item, step.subtype)
+            and (not step.magical or _item_magical(item, bucket))
         )
     elif what == "tickets":
         pid = _target_player_id(step, ctx)
@@ -4780,6 +5099,9 @@ def _op_count(
     if step.half:
         # «Половина [число сыщиков]» / «половина числа врат» — вверх.
         count = (count + 1) // 2
+    if step.multiply is not None:
+        # «По 2 рассудка за каждое соглашение» (3095).
+        count = count * int(_amount(step.multiply, ctx, 1))
     if step.subtract is not None:
         # «Каждый жетон … сокращает нужное число на 1» (3045).
         count = max(0, count - _amount(step.subtract, ctx, 0))
@@ -4880,7 +5202,30 @@ def _op_discard_reserve(
     """
     from apps.game.engine import state as state_mod
 
-    discarded = state_mod.discard_asset_reserve(game)
+    if step.max_cost is None:
+        discarded = state_mod.discard_asset_reserve(game)
+    else:
+        # «Сбросьте из резерва все активы стоимостью 2 или меньше» (3095
+        # «Коррумпированный бизнес»): сбрасываем только дешёвые активы,
+        # дорогие остаются в резерве (резерв не добирается).
+        state = _state(game)
+        max_cost = int(step.max_cost)
+        kept: list[int] = []
+        discarded = []
+        for card_id in list(state.asset_reserve):
+            card = Card.objects.filter(id=card_id).first()
+            cost = (
+                int(card.cost)
+                if card is not None and card.cost is not None else 0)
+            if cost <= max_cost:
+                discarded.append(card_id)
+            else:
+                kept.append(card_id)
+        if discarded:
+            state.asset_reserve = kept
+            if state.asset_deck is not None:
+                state.asset_deck.discard.extend(discarded)
+            _save_state(game, state)
     return log_models.DiscardReserveLog(
         card_ids=list(discarded), count=len(discarded))
 
@@ -5335,6 +5680,109 @@ def _op_discard_clue(game, step: effect_models.DiscardClueStep, ctx: EffectConte
     return log_models.DiscardClueLog(location=location)
 
 
+def _op_shuffle_encounter_deck(
+    game, step: effect_models.ShuffleEncounterDeckStep, ctx: EffectContext
+):
+    """Перетасовать колоду контактов (op=shuffle_encounter_deck).
+
+    «Перетасуйте колоду экспедиционных контактов и/или контактов
+    таинственных руин» (3087/3094/3101): перемешиваются неоткрытые карты
+    колоды `step.deck` (код `EncounterDeck`), сброс не трогаем. Колоды нет
+    или в ней меньше 2 карт — пропуск (`skipped`).
+    """
+    state = _state(game)
+    deck = state.encounter_decks.get(step.deck)
+    if deck is None or not deck.cards:
+        return log_models.ShuffleEncounterDeckLog(
+            deck=step.deck, skipped="колода не собрана или пуста")
+    if len(deck.cards) < 2:
+        return log_models.ShuffleEncounterDeckLog(
+            deck=step.deck, skipped="меньше 2 карт")
+    rng = ctx.rng or random.Random()
+    rng.shuffle(deck.cards)
+    _save_state(game, state)
+    return log_models.ShuffleEncounterDeckLog(deck=step.deck, shuffled=True)
+
+
+def _op_artifact_to_weapon(game, step, ctx: EffectContext):
+    """Маркер пассивки «артефакт → артефакт-оружие» (op=artifact_to_weapon).
+
+    Само правило применяет `_op_gain_item`: при получении артефакта, пока
+    в игре есть эта пассивка (3103 «Вне времени»), игрок может взять
+    артефакт-оружие.
+    """
+    return log_models.ArtifactToWeaponLog()
+
+
+def _op_acquire_successes(game, step, ctx: EffectContext):
+    """Маркер пассивки «взять состояние ради успехов при приобретении».
+
+    Само правило применяет `actions.do_acquire`: пассивка читается через
+    `effect_hooks.ongoing_passive_steps(game, "acquire_successes")`, опция
+    предлагается в pre-flight (`options._collect_acquire_successes`);
+    согласившись, сыщик получает состояние и +`successes` успехов к
+    проверке Общения (3095 «Коррумпированный бизнес»).
+    """
+    return log_models.AcquireSuccessesLog(
+        code=step.code, successes=int(step.successes or 0))
+
+
+def _op_flip_all_spells(
+    game, step: effect_models.FlipAllSpellsStep, ctx: EffectContext
+):
+    """Перевернуть все заклинания сыщика и разыграть их эффекты.
+
+    «Каждый сыщик переворачивает все свои заклинания и разыгрывает по
+    очереди их эффекты, считая, что при всех бросках выпадают 1 (нет ни
+    единого успеха)» (3092 «Необузданная магия»): каждое заклинание
+    инвентаря переворачивается (лицо↔оборот), затем применяется эффект
+    НОВОЙ стороны (триггер `on_play`) с `dice.OnesRng`; `flip_self` внутри
+    стороны пропускается (карта уже перевёрнута), `choose_player`
+    принудительно выбирает себя (`spell_self_choice`). Эффекты сторон
+    разыгрываются по очереди (порядок инвентаря).
+    """
+    from apps.game.engine import effect_hooks
+
+    pid = _target_player_id(step, ctx)
+    inv = _inv(game, pid)
+    location = inv.location_id
+    card_ids = [int(item.card_id) for item in inv.inventory.spells]
+    rng = ctx.rng or random.Random()
+    ones_rng = dice_mod.OnesRng(rng)
+    flipped: list[int] = []
+    sub_log: list = []
+    for card_id in card_ids:
+        inv = _inv(game, pid)
+        item = next(
+            (x for x in inv.inventory.spells if int(x.card_id) == card_id),
+            None,
+        )
+        if item is None:
+            continue
+        item.side = 1 - int(item.side)
+        flipped.append(card_id)
+        _save_inv(game, pid, inv)
+        card = Card.objects.filter(id=card_id).first()
+        if card is None or not card.effect:
+            continue
+        spell_ctx = EffectContext(
+            player_id=pid,
+            location=location,
+            rng=ones_rng,
+            source_card_id=int(card.id),
+            ongoing_card_id=ctx.ongoing_card_id,
+            spell_self_choice=True,
+            use_options=list(ctx.use_options),
+        )
+        run = effect_hooks.apply_card_effect(
+            game, card, player_id=pid,
+            trigger=EffectTrigger.ON_PLAY, side=item.side, ctx=spell_ctx)
+        if run.log:
+            sub_log.extend(run.log)
+    return log_models.FlipAllSpellsLog(
+        player_id=pid, card_ids=flipped, log=sub_log)
+
+
 def _op_for_each_investigator(
     game, step: effect_models.ForEachInvestigatorStep, ctx: EffectContext
 ):
@@ -5388,6 +5836,10 @@ def _op_flip_self(game, step: effect_models.FlipSelfStep, ctx: EffectContext):
     успехов проверки лица). Без apply_back карта просто переворачивается
     (например, «Благословение» → «Благословение Ноденса»).
     """
+    if ctx.spell_self_choice:
+        # 3092: карта уже перевёрнута `flip_all_spells` — не переворачиваем
+        # её повторно (эффект новой стороны разыгрывается как есть).
+        return log_models.FlipSelfLog(flipped=False)
     pid = ctx.player_id
     card_id = ctx.source_card_id
     if pid is None or card_id is None:
@@ -5504,7 +5956,12 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
     # Ссылки `$ctx.*` в цене («половина [число сыщиков]») разрешаем сразу:
     # в pending (Game.state) должны попасть только числа.
     cost = _resolve_cost(step.cost, ctx)
-    else_steps = [bind_ctx(s.model_dump(), ctx) for s in step.else_steps]
+    # `bind_continuation`, а не `bind_ctx`: ссылки `$ctx.*`, которые
+    # заполнят шаги ВНУТРИ ветки (`count` → `$ctx.health_now` в 3085,
+    # `gain_item store_as` → `$ctx.task1` в 3096), должны остаться
+    # ссылками, а не превратиться в None.
+    else_steps = [
+        bind_continuation(s.model_dump(), ctx) for s in step.else_steps]
 
     def _skip_with_else(reason: str):
         log: list = []
@@ -5550,7 +6007,7 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
     pending = reactions.build_optional_pending(
         game,
         player_id=pid,
-        steps=[bind_ctx(s.model_dump(), ctx) for s in step.steps],
+        steps=[bind_continuation(s.model_dump(), ctx) for s in step.steps],
         else_steps=else_steps,
         cost=cost.model_dump(exclude_none=True) if cost else {},
         prompt=step.prompt,
@@ -5616,9 +6073,11 @@ def _op_log(game, step: effect_models.LogStep, ctx: EffectContext):
 _HANDLERS = {
     "restore": _op_restore,
     "lose": _op_lose,
+    "lose_split": _op_lose_split,
     "exchange_health_sanity": _op_exchange_health_sanity,
     "gain": _op_gain,
     "spend": _op_spend,
+    "discard_clues": _op_discard_clues,
     "gain_ticket": _op_gain_ticket,
     "modify_skill": _op_modify_skill,
     "improve_skill": _op_improve_skill,
@@ -5645,6 +6104,7 @@ _HANDLERS = {
     "discard_portals": _op_discard_portals,
     "spawn_portal": _op_spawn_portal,
     "shuffle_gates": _op_shuffle_gates,
+    "shuffle_encounter_deck": _op_shuffle_encounter_deck,
     "gate_token_location": _op_gate_token_location,
     "move_monster": _op_move_monster,
     "move_toward": _op_move_toward,
@@ -5653,6 +6113,9 @@ _HANDLERS = {
     "close_gate": _op_close_gate,
     "skip_damage": _op_skip_damage,
     "start_combat": _op_start_combat,
+    "artifact_to_weapon": _op_artifact_to_weapon,
+    "acquire_successes": _op_acquire_successes,
+    "flip_all_spells": _op_flip_all_spells,
     "ambush": _op_ambush,
     "choose_location": _op_choose_location,
     "choose_effect": _op_choose_effect,

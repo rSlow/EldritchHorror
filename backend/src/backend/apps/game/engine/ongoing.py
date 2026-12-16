@@ -160,6 +160,14 @@ def register_ongoing(
         state.rumors.append(entry)
     else:
         state.processes.append(entry)
+    # Стартовые жетоны Древних слуха («Слух · жетонов Древних: N» на карте —
+    # `data.sides[0].elder_tokens`, заполняет парсер) кладутся на карту до
+    # `on_enter`, чтобы правила «если на этой карте нет жетонов Древних …»
+    # (3099/3101/3102/3103) видели их при входе в игру.
+    sides = (card.data or {}).get("sides") or []
+    elder = int(sides[0].get("elder_tokens", 0) or 0) if sides else 0
+    if kind == RUMOR_KIND and elder > 0:
+        add_card_tokens(state, kind="elder", count=elder, card_id=card.id)
     save_game_state(game, state)
 
     # «Когда эта карта входит в игру, …»: в контексте — ведущий сыщик
@@ -177,6 +185,9 @@ def register_ongoing(
             player_id=int(lead_id) if lead_id is not None else None,
         ),
         card_id=card.id)
+    # «Если на этой карте нет жетонов Древних …» — проверка правил
+    # активных карт (3093/3099/3101/3102/3103) сразу после входа в игру.
+    effect_hooks.apply_ongoing_checks(game, rng=rng)
     return entry
 
 

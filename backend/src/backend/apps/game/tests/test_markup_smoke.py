@@ -45,7 +45,7 @@ from apps.game.models import Card, Game, Player
 from apps.users.models import User
 
 # Разметка, которую прогоняем (файлы data/effects/<имя>.json)
-MARKUP_FILES = ("core", "dl", "fl", "investigators")
+MARKUP_FILES = ("core", "dl", "fl", "sr", "investigators")
 # Детерминированный rng: провал (1) и успех (6) проверки
 RNG_VALUES = (1, 6)
 # Зоны контакта (fallback, если у карты нет зон в данных)
@@ -53,8 +53,10 @@ CONTACT_ZONES = ("Город", "Глушь", "Море")
 # Типы карт-монстров (триггеры на обороте карты, контекст — монстр на поле)
 MONSTER_TYPES = (Card.CardType.MONSTER, Card.CardType.EPIC_MONSTER)
 MYTHOS_KINDS = {kind.value for kind in MythosKind}
-# Предел авто-разрешения pending (защита от зацикливания разметки)
-MAX_PENDING_STEPS = 25
+# Предел авто-разрешения pending (защита от зацикливания разметки).
+# 80 — с запасом: «Несметная орда» (3088) ставит бой с каждым монстром в
+# локации, а в песочнице smoke все размеченные монстры лежат в Аркхэме.
+MAX_PENDING_STEPS = 80
 
 
 @lru_cache(maxsize=None)
@@ -627,6 +629,10 @@ class MarkupSmokeTests(TestCase):
     def test_fl_smoke(self):
         """Все размеченные карты fl.json."""
         self._smoke_file("fl")
+
+    def test_sr_smoke(self):
+        """Все размеченные карты sr.json («Таинственные руины»)."""
+        self._smoke_file("sr")
 
     def test_investigators_smoke(self):
         """Все размеченные листы сыщиков investigators.json."""

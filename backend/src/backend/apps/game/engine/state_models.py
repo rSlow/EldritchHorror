@@ -1116,6 +1116,14 @@ class PendingChoice(BaseModel):
       `select=true`, 3022 «Предложение»): `options` (id карт строками),
       `choices` (`PendingOption` с названием), `steps`. Ответ — `/reaction`
       с `choice={"ongoing_card_id": N}`; выбранная карта прекращается.
+    - `kind="loss_split"` — распределение потери здоровья/рассудка
+      (`op=lose_split`, 3084/3089): `amount` — суммарная потеря, ответ
+      `choice={"health": X, "sanity": Y}` (X + Y = amount).
+    - `kind="amount"` — выбор числа из диапазона (`op=discard_clues`
+      `any=true`, 3089): `options` — числа строками (`"0".."N"`), `steps`
+      применяются с `$choice.amount`.
+    - `kind="items"` с `required_count` — выбрать нужно РОВНО столько карт
+      («сбросьте половину … имущества», 3086).
 
     `source_card_id`/`ongoing_card_id`/`adventure_card_id` — карта-источник
     отложенных шагов (нужна `flip_self`/`discard_self` и `$ctx.*`-ссылкам):
@@ -1136,7 +1144,7 @@ class PendingChoice(BaseModel):
         "reaction", "optional", "grant", "combat", "location", "skill",
         "player", "monster", "confirm", "gate_token", "gate_tokens", "item",
         "items", "choose_effect", "gate", "condition", "check_reroll",
-        "omen", "ongoing",
+        "omen", "ongoing", "loss_split", "amount",
     ] = "reaction"
     # kind="optional": «сыщики совместно» — цена в уликах платится из
     # общего числа улик всех сыщиков (сначала ведущий, затем остальные;
@@ -1147,6 +1155,9 @@ class PendingChoice(BaseModel):
     side: int = 0
     event: str | None = None
     amount: int = 0
+    # kind="items": сколько карт нужно выбрать РОВНО (0 — любое число):
+    # «сбросьте половину … имущества» (3086).
+    required_count: int = 0
     # kind="skill": что сделать с выбранным навыком — "improve" (улучшить)
     # или "lose" (сбросить жетон улучшения, `op=lose_improvement`).
     skill_action: Literal["improve", "lose"] = "improve"

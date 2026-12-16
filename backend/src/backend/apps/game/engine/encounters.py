@@ -164,6 +164,51 @@ def _has_rumor(state: GameState, location: str) -> bool:
     return any(rumor.location_id == location for rumor in state.rumors)
 
 
+def _rumor_encounter_areas(card: Card | None) -> list[str]:
+    """Области контакта слуха без фиксированной локации (`encounter_areas`).
+
+    Слух «Старинные реликвии» (3101): «В качестве контакта сыщик в
+    экспедиционной локации или локации таинственных руин может …» — в
+    разметке стороны 0 перечислены спец-значения (`expedition`, `ruins`).
+    """
+    effect = getattr(card, "effect", None) or {}
+    if not isinstance(effect, dict):
+        return []
+    side = effect.get("front") if "front" in effect else effect
+    if not isinstance(side, dict):
+        return []
+    raw = side.get("encounter_areas") or []
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [str(x) for x in raw]
+
+
+def _rumor_available_at(
+    state: GameState, rumor, card: Card | None, location: str
+) -> bool:
+    """Доступен ли контакт слуха сыщику в этой локации.
+
+    Обычно слух лежит в своей локации (`OngoingCard.location_id`); слух с
+    `encounter_areas` (3101) доступен ещё в локациях спец-жетонов
+    (`expedition`/`ruins`), даже если сам жетон слуха не в локации.
+    """
+    if not location:
+        return False
+    if rumor.location_id == location:
+        return True
+    areas = _rumor_encounter_areas(card)
+    if not areas:
+        return False
+    expedition = (
+        state.expedition.location_id if state.expedition is not None else "")
+    ruins = state.ruins.location_id if state.ruins is not None else ""
+    if expedition and expedition == location and "expedition" in areas:
+        return True
+    if ruins and ruins == location and "ruins" in areas:
+        return True
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Боевой контроллер
 # ---------------------------------------------------------------------------
@@ -261,15 +306,17 @@ def available_encounters(game: Game, player_id: int) -> list[EncounterOption]:
             add(EncounterDeck.EXPEDITION, "expedition")
     if _has_ruins(state, location):
         add(EncounterDeck.RUINS, "ruins")
-    if _has_rumor(state, location):
+    if state.rumors:
         # Контакт самого слуха («В качестве контакта сыщик в локации N
         # может …»): у карты слуха есть разметка on_encounter. У слуха без
         # разметки — прежний fallback «Особый контакт» (колода SPECIAL).
+        # Слух без фиксированной локации может перечислять области контакта
+        # (`encounter_areas`: expedition/ruins — 3101).
         unmarked_rumor = False
         for rumor in state.rumors:
-            if rumor.location_id != location:
-                continue
             card = Card.objects.filter(id=rumor.card_id).first()
+            if not _rumor_available_at(state, rumor, card, location):
+                continue
             if card is not None and effect_has_encounter(card.effect):
                 kind = rumor_kind(rumor.card_id)
                 if kind not in seen:
@@ -441,6 +488,15 @@ def resolve_encounter(
         side=0, ctx=ctx
     )
 
+    # «После того, как вы разыграете … контакт» (3099 «Дальние закоулки
+    # планеты»): триггер активных карт Мифа после розыгрыша контакта.
+    effect_hooks.apply_ongoing_trigger(
+        game, EffectTrigger.ON_ENCOUNTER_RESOLVED,
+        ctx=EffectContext(
+            rng=rng, player_id=player_id, location=location,
+            encounter_kind=kind),
+    )
+
     return EncounterResult(
         card=EncounterCardInfo(
             id=card.id,
@@ -478,16 +534,17 @@ def resolve_rumor_encounter(
     state = _state(game)
     card_id = _rumor_card_id(kind)
     location = _location(game, player_id)
+    card = Card.objects.filter(id=card_id).first()
+    if card is None:
+        raise EncounterError(f"Карта слуха {card_id} не найдена")
     entry = next(
         (r for r in state.rumors
-         if int(r.card_id) == card_id and r.location_id == location),
+         if int(r.card_id) == card_id
+         and _rumor_available_at(state, r, card, location)),
         None,
     )
     if entry is None:
         raise EncounterError("Слух недоступен в этой локации")
-    card = Card.objects.filter(id=card_id).first()
-    if card is None:
-        raise EncounterError(f"Карта слуха {card_id} не найдена")
 
     ctx = EffectContext(
         player_id=player_id,
@@ -503,6 +560,12 @@ def resolve_rumor_encounter(
     res = effect_hooks.apply_card_effect(
         game, card, player_id=player_id,
         trigger=EffectTrigger.ON_ENCOUNTER, side=0, ctx=ctx,
+    )
+    effect_hooks.apply_ongoing_trigger(
+        game, EffectTrigger.ON_ENCOUNTER_RESOLVED,
+        ctx=EffectContext(
+            rng=rng, player_id=player_id, location=location,
+            encounter_kind=kind),
     )
     return EncounterResult(
         card=EncounterCardInfo(

@@ -448,6 +448,7 @@ def build_items_pending(
     source_card_id: int | None = None,
     ongoing_card_id: int | None = None,
     adventure_card_id: int | None = None,
+    required_count: int = 0,
 ) -> PendingChoice:
     """Создаёт PendingChoice (kind="items") — множественный выбор предметов.
 
@@ -455,7 +456,9 @@ def build_items_pending(
     инвентаря (`PendingOption`, id — id карты, label — название, data —
     `card_id`/`name`/`subtype`); `steps` — отложенные шаги с
     `$choice.card_ids` (список выбранных id карт). Пустой выбор допустим.
-    Ответ — `/reaction` с `choice={"card_ids": [...]}`.
+    `required_count` > 0 — выбрать нужно РОВНО столько карт («сбросьте
+    половину своего волшебного имущества», 3086). Ответ — `/reaction` с
+    `choice={"card_ids": [...]}`.
     """
     pending = PendingChoice(
         id=uuid.uuid4().hex,
@@ -464,6 +467,86 @@ def build_items_pending(
         target_player_id=player_id,
         options=[choice.id for choice in choices],
         choices=list(choices),
+        steps=list(steps or []),
+        prompt=prompt,
+        location=location,
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
+        required_count=int(required_count or 0),
+    )
+    _store_pending(game, pending)
+    return pending
+
+
+def build_loss_split_pending(
+    game: Game,
+    *,
+    player_id: int,
+    amount: int,
+    steps: list[dict[str, Any]] | None = None,
+    prompt: str = "",
+    location: str | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="loss_split") — распределение потери.
+
+    `amount` — суммарная потеря здоровья и/или рассудка; игрок отвечает
+    `choice={"health": X, "sanity": Y}` (X + Y = amount). В `steps` —
+    отложенные шаги с `$choice.health`/`$choice.sanity` (обычно `lose`).
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="loss_split",
+        player_id=player_id,
+        target_player_id=player_id,
+        amount=int(amount),
+        options=[str(i) for i in range(0, int(amount) + 1)],
+        steps=list(steps or []),
+        prompt=prompt,
+        location=location,
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
+def build_amount_pending(
+    game: Game,
+    *,
+    player_id: int,
+    max_amount: int,
+    steps: list[dict[str, Any]] | None = None,
+    prompt: str = "",
+    location: str | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="amount") — выбор числа 0..max_amount.
+
+    «Сколько угодно» (3089 «Ужасная правда»): `options` — числа строками
+    (`"0".."N"`), `choices` — подписи для UI. Ответ — `/reaction` с
+    `choice={"amount": N}`; отложенные `steps` применяются с
+    `$choice.amount`.
+    """
+    n = max(0, int(max_amount))
+    choices = [
+        PendingOption(
+            id=str(i), owner_id=player_id, kind="amount", label=str(i))
+        for i in range(n + 1)
+    ]
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="amount",
+        player_id=player_id,
+        target_player_id=player_id,
+        options=[str(i) for i in range(n + 1)],
+        choices=choices,
         steps=list(steps or []),
         prompt=prompt,
         location=location,
@@ -1097,6 +1180,10 @@ def resolve(
         return _resolve_item(game, pending, choice=choice, rng=rng)
     if kind == "items":
         return _resolve_items(game, pending, choice=choice, rng=rng)
+    if kind == "loss_split":
+        return _resolve_loss_split(game, pending, choice=choice, rng=rng)
+    if kind == "amount":
+        return _resolve_amount(game, pending, choice=choice, rng=rng)
     if kind == "grant":
         return _resolve_grant(game, pending, apply, rng=rng)
     if kind == "combat":
@@ -1488,10 +1575,85 @@ def _resolve_items(
         raise ReactionError("Недопустимый выбор предметов")
     if len(set(card_ids)) != len(card_ids):
         raise ReactionError("Недопустимый выбор предметов")
+    required = int(getattr(pending, "required_count", 0) or 0)
+    if required and len(card_ids) != required:
+        raise ReactionError(
+            f"Нужно выбрать ровно {required} предмет(ов)")
     ctx = effects.EffectContext(
         player_id=pending.player_id,
         location=pending.location,
         choice=Choice(card_ids=card_ids),
+        rng=rng,
+        source_card_id=pending.source_card_id,
+        ongoing_card_id=pending.ongoing_card_id,
+        adventure_card_id=pending.adventure_card_id,
+    )
+    clear_pending(game, pending.id)
+    try:
+        log = effects.apply_steps(game, pending.steps, ctx)
+    except effects.EffectError as e:
+        raise ReactionError(str(e))
+    return ReactionResolveResult(pending=pending, applied=True, log=log)
+
+
+def _resolve_loss_split(
+    game: Game, pending: PendingChoice, *, rng=None, choice=None
+) -> ReactionResolveResult:
+    """Распределение потери здоровья/рассудка (kind="loss_split").
+
+    Ответ — `choice={"health": X, "sanity": Y}`: неотрицательные целые,
+    сумма равна `pending.amount`. Применяет отложенные шаги с выбором.
+    """
+    chosen = Choice.model_validate(choice or {})
+    try:
+        health = int(getattr(chosen, "health", 0) or 0)
+        sanity = int(getattr(chosen, "sanity", 0) or 0)
+    except (TypeError, ValueError):
+        raise ReactionError("Недопустимое распределение потери")
+    if health < 0 or sanity < 0:
+        raise ReactionError("Недопустимое распределение потери")
+    total = int(pending.amount)
+    if health + sanity != total:
+        raise ReactionError(
+            "Сумма здоровья и рассудка должна равняться потере")
+    ctx = effects.EffectContext(
+        player_id=pending.player_id,
+        location=pending.location,
+        choice=Choice(health=health, sanity=sanity),
+        rng=rng,
+        source_card_id=pending.source_card_id,
+        ongoing_card_id=pending.ongoing_card_id,
+        adventure_card_id=pending.adventure_card_id,
+    )
+    clear_pending(game, pending.id)
+    try:
+        log = effects.apply_steps(game, pending.steps, ctx)
+    except effects.EffectError as e:
+        raise ReactionError(str(e))
+    return ReactionResolveResult(pending=pending, applied=True, log=log)
+
+
+def _resolve_amount(
+    game: Game, pending: PendingChoice, *, rng=None, choice=None
+) -> ReactionResolveResult:
+    """Выбор числа из диапазона (kind="amount").
+
+    Ответ — `choice={"amount": N}` (одно из значений `pending.options`,
+    например 0..сколько улик у сыщика: 3089 «Ужасная правда»).
+    """
+    chosen = Choice.model_validate(choice or {})
+    raw = getattr(chosen, "amount", None)
+    try:
+        amount = int(raw)
+    except (TypeError, ValueError):
+        raise ReactionError("Не указано выбранное число")
+    allowed = {str(option) for option in pending.options}
+    if amount < 0 or str(amount) not in allowed:
+        raise ReactionError("Недопустимое число")
+    ctx = effects.EffectContext(
+        player_id=pending.player_id,
+        location=pending.location,
+        choice=Choice(amount=amount),
         rng=rng,
         source_card_id=pending.source_card_id,
         ongoing_card_id=pending.ongoing_card_id,
@@ -1935,6 +2097,9 @@ def _resolve_ongoing(
 
     clear_pending(game, pending.id)
     removed = ongoing_mod.discard_ongoing(game, card_id=card_id)
+    from apps.game.engine import effect_hooks
+
+    effect_hooks.apply_ongoing_checks(game, rng=rng)
     log: list[log_models.EffectLogEntry] = [
         log_models.DiscardOngoingLog(
             card_id=(removed.card_id if removed is not None else card_id),

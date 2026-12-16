@@ -318,9 +318,26 @@ def _parse_sides(soup: BeautifulSoup) -> list[dict[str, Any]]:
         body = section.select_one(".body")
         if body:
             kind = body.select_one(".kind")
-            p = body.find("p")
             side["kind"] = kind.get_text(strip=True) if kind else ""
-            side["body_text"] = _text_with_icons(p)
+            # Все абзацы текста карты: раньше брался только первый `<p>`,
+            # из-за чего терялись эффекты карт из нескольких абзацев
+            # (3099/3103/3100 и др.).
+            paragraphs = body.find_all("p")
+            side["body_text"] = " ".join(
+                _text_with_icons(p) for p in paragraphs if p is not None
+            ).strip()
+
+        # Слух: «Слух · жетонов Древних: N» (`.tier .rum`) — стартовые
+        # жетоны Древних на карте слуха (`elder_tokens`; кладёт
+        # `ongoing.register_ongoing`).
+        rum = section.select_one(".tier .rum")
+        if rum:
+            found = re.search(
+                r"жетонов\s+Древних:\s*(\d+)",
+                rum.get_text(" ", strip=True),
+            )
+            if found:
+                side["elder_tokens"] = int(found.group(1))
 
         # Тайны: div.tc.tc--mystery (название, метка «Тайна · Древний»,
         # флавор .fl и абзацы правил .pt p). Пример: /eh/card/3401

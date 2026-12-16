@@ -51,6 +51,14 @@ class EffectTrigger(str, Enum):
     # замена повышения безысходности (3192 «Земля содрогнётся»)
     ON_ENTER = "on_enter"
     ON_GATE_OPEN = "on_gate_open"
+    # Закрытие врат («После того, как сыщик закрыл врата …», 3102 «Око бури»)
+    ON_GATE_CLOSE = "on_gate_close"
+    # Контакт разыгран целиком (после эффекта карты контакта; 3099 «Дальние
+    # закоулки планеты» — после экспедиционного контакта/контакта руин)
+    ON_ENCOUNTER_RESOLVED = "on_encounter_resolved"
+    # Проверка правила активной карты Мифа «если на этой карте нет жетонов…»
+    # (`effect_hooks.apply_ongoing_checks`; 3093/3099/3101/3102/3103)
+    ON_STATE_CHECK = "on_state_check"
     ON_DOOM_INCREASE = "on_doom_increase"
     # Бедствие (колода «Разрушенные города»)
     ON_DISASTER = "on_disaster"

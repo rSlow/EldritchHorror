@@ -1,0 +1,1063 @@
+{
+  "3084": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "roll_die"
+          },
+          {
+            "op": "lose_split",
+            "target": "self",
+            "amount": "$ctx.die",
+            "prompt": "Распределите потерю между здоровьем и/или рассудком"
+          }
+        ]
+      }
+    ]
+  },
+  "3085": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "optional",
+        "target": "self",
+        "joint": true,
+        "cost": {
+          "clues": 2
+        },
+        "prompt": "Сыщики совместно тратят 2 улики, чтобы ведущий сыщик не потерял всё здоровье?",
+        "steps": [
+          {
+            "op": "log",
+            "message": "Сыщики совместно потратили 2 улики"
+          }
+        ],
+        "else": [
+          {
+            "op": "count",
+            "what": "health",
+            "target": "self",
+            "store_as": "health_now"
+          },
+          {
+            "op": "lose",
+            "target": "self",
+            "health": "$ctx.health_now",
+            "unpreventable": true
+          }
+        ]
+      }
+    ]
+  },
+  "3086": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "count",
+            "what": "items",
+            "magical": true,
+            "target": "self",
+            "store_as": "magical_n"
+          },
+          {
+            "op": "if",
+            "condition": {
+              "type": "ctx_at_least",
+              "field": "magical_n",
+              "amount": 1
+            },
+            "then": [
+              {
+                "op": "count",
+                "what": "items",
+                "magical": true,
+                "half": true,
+                "target": "self",
+                "store_as": "half_n"
+              },
+              {
+                "op": "discard_items",
+                "target": "self",
+                "select": true,
+                "magical": true,
+                "count": "$ctx.half_n",
+                "store_as": "discarded_artifacts",
+                "store_item_type": "artifact",
+                "prompt": "Сбросьте половину своего волшебного имущества"
+              },
+              {
+                "op": "if",
+                "condition": {
+                  "type": "ctx_at_least",
+                  "field": "discarded_artifacts",
+                  "amount": 1
+                },
+                "then": [
+                  {
+                    "op": "modify_doom",
+                    "amount": "$ctx.discarded_artifacts"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "3087": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "gain_item",
+        "item_type": "unique",
+        "subtype": "реликвия",
+        "target": "self"
+      },
+      {
+        "op": "optional",
+        "target": "self",
+        "prompt": "Перетасовать колоды контактов?",
+        "steps": [
+          {
+            "op": "choose_effect",
+            "prompt": "Какие колоды контактов перетасовать?",
+            "variants": [
+              {
+                "label": "Колоду экспедиционных контактов",
+                "steps": [
+                  {
+                    "op": "shuffle_encounter_deck",
+                    "deck": "expedition"
+                  }
+                ]
+              },
+              {
+                "label": "Колоду контактов таинственных руин",
+                "steps": [
+                  {
+                    "op": "shuffle_encounter_deck",
+                    "deck": "ruins"
+                  }
+                ]
+              },
+              {
+                "label": "Обе колоды",
+                "steps": [
+                  {
+                    "op": "shuffle_encounter_deck",
+                    "deck": "expedition"
+                  },
+                  {
+                    "op": "shuffle_encounter_deck",
+                    "deck": "ruins"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "3088": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "spawn_monster",
+        "each_location": "gate"
+      },
+      {
+        "op": "spawn_monster",
+        "location": "expedition"
+      },
+      {
+        "op": "spawn_monster",
+        "location": "ruins"
+      },
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "start_combat",
+            "player_id": "$ctx.player_id",
+            "all_in_location": true
+          }
+        ]
+      }
+    ]
+  },
+  "3089": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "discard_clues",
+            "any": true,
+            "target": "self",
+            "prompt": "Сколько улик сбросить?"
+          },
+          {
+            "op": "count",
+            "what": "clues_inventory",
+            "target": "self",
+            "store_as": "left"
+          },
+          {
+            "op": "lose_split",
+            "target": "self",
+            "amount": "$ctx.left",
+            "prompt": "Теряет 1 здоровье или 1 рассудок за каждую оставшуюся улику: распределите потерю"
+          }
+        ]
+      }
+    ]
+  },
+  "3090": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "optional",
+        "target": "self",
+        "prompt": "Ведущий сыщик берёт состояние «Договор»?",
+        "steps": [
+          {
+            "op": "gain_condition",
+            "code": "pact",
+            "target": "self"
+          }
+        ],
+        "else": [
+          {
+            "op": "modify_doom",
+            "amount": 1
+          }
+        ]
+      }
+    ]
+  },
+  "3091": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "optional",
+        "target": "self",
+        "prompt": "Ведущий сыщик берёт состояние «Договор», чтобы продвинуться в разгадке Тайны на 1?",
+        "steps": [
+          {
+            "op": "gain_condition",
+            "code": "pact",
+            "target": "self"
+          },
+          {
+            "op": "advance_mystery",
+            "amount": 1
+          }
+        ]
+      }
+    ]
+  },
+  "3092": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "flip_all_spells",
+            "target": "self"
+          }
+        ]
+      }
+    ]
+  },
+  "3093": {
+    "trigger": "on_state_check",
+    "steps": [
+      {
+        "op": "if",
+        "condition": {
+          "type": "any",
+          "of": [
+            {
+              "type": "not",
+              "of": {
+                "type": "ongoing_at_least",
+                "kind": "rumor",
+                "amount": 1
+              }
+            },
+            {
+              "type": "not",
+              "of": {
+                "type": "elder_tokens_at_least",
+                "place": "ongoing",
+                "amount": 1
+              }
+            }
+          ]
+        },
+        "then": [
+          {
+            "op": "for_each_investigator",
+            "steps": [
+              {
+                "op": "lose",
+                "sanity": 2,
+                "target": "self"
+              }
+            ]
+          },
+          {
+            "op": "discard_ongoing"
+          }
+        ]
+      }
+    ],
+    "extra": [
+      {
+        "trigger": "on_reckoning",
+        "steps": [
+          {
+            "op": "discard_elder_token",
+            "place": "ongoing",
+            "kind": "rumor",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  "3094": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "any",
+              "of": [
+                {
+                  "type": "in_location",
+                  "location": "expedition"
+                },
+                {
+                  "type": "in_neighbor_location",
+                  "location": "expedition"
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "lose",
+                "health": 1,
+                "sanity": 1,
+                "target": "self"
+              }
+            ]
+          },
+          {
+            "op": "if",
+            "condition": {
+              "type": "any",
+              "of": [
+                {
+                  "type": "in_location",
+                  "location": "ruins"
+                },
+                {
+                  "type": "in_neighbor_location",
+                  "location": "ruins"
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "lose",
+                "health": 1,
+                "sanity": 1,
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "op": "shuffle_encounter_deck",
+        "deck": "expedition"
+      },
+      {
+        "op": "shuffle_encounter_deck",
+        "deck": "ruins"
+      }
+    ]
+  },
+  "3095": {
+    "trigger": "on_enter",
+    "steps": [
+      {
+        "op": "discard_reserve",
+        "max_cost": 2
+      }
+    ],
+    "extra": [
+      {
+        "trigger": "passive",
+        "steps": [
+          {
+            "op": "acquire_successes",
+            "code": "pact",
+            "successes": 4,
+            "prompt": "Взять состояние «Договор», чтобы добавить 4 успеха к проверке приобретения?"
+          }
+        ]
+      },
+      {
+        "trigger": "on_reckoning",
+        "steps": [
+          {
+            "op": "for_each_investigator",
+            "steps": [
+              {
+                "op": "count",
+                "what": "conditions",
+                "subtype": "Соглашение",
+                "target": "self",
+                "multiply": 2,
+                "store_as": "sanity_loss"
+              },
+              {
+                "op": "if",
+                "condition": {
+                  "type": "ctx_at_least",
+                  "field": "sanity_loss",
+                  "amount": 1
+                },
+                "then": [
+                  {
+                    "op": "lose",
+                    "sanity": "$ctx.sanity_loss",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "discard_ongoing"
+          }
+        ]
+      }
+    ]
+  },
+  "3096": {
+    "trigger": "on_enter",
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "optional",
+            "target": "self",
+            "cost": {
+              "focus": 1
+            },
+            "prompt": "Потратить 1 собранность, чтобы не потерять 2 здоровья?",
+            "steps": [
+              {
+                "op": "log",
+                "message": "Собранность потрачена"
+              }
+            ],
+            "else": [
+              {
+                "op": "lose",
+                "health": 2,
+                "target": "self"
+              }
+            ]
+          },
+          {
+            "op": "optional",
+            "target": "self",
+            "cost": {
+              "clues": 1
+            },
+            "prompt": "Потратить 1 улику, чтобы не потерять 2 рассудка?",
+            "steps": [
+              {
+                "op": "log",
+                "message": "Улика потрачена"
+              }
+            ],
+            "else": [
+              {
+                "op": "lose",
+                "sanity": 2,
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "extra": [
+      {
+        "trigger": "on_reckoning",
+        "steps": [
+          {
+            "op": "for_each_investigator",
+            "steps": [
+              {
+                "op": "optional",
+                "target": "self",
+                "cost": {
+                  "focus": 1,
+                  "clues": 1
+                },
+                "prompt": "Потратить 1 собранность и 1 улику, чтобы взять 2 задачи из колоды уникальных активов и сбросить 1 из них?",
+                "steps": [
+                  {
+                    "op": "gain_item",
+                    "item_type": "unique",
+                    "subtype": "Задача",
+                    "target": "self",
+                    "store_as": "task1"
+                  },
+                  {
+                    "op": "gain_item",
+                    "item_type": "unique",
+                    "subtype": "Задача",
+                    "target": "self",
+                    "store_as": "task2"
+                  },
+                  {
+                    "op": "discard_items",
+                    "target": "self",
+                    "select": true,
+                    "count": 1,
+                    "card_ids": [
+                      "$ctx.task1",
+                      "$ctx.task2"
+                    ],
+                    "prompt": "Какую из взятых задач сбросить?"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "discard_ongoing"
+          }
+        ]
+      }
+    ]
+  },
+  "3097": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "optional",
+            "target": "self",
+            "cost": {
+              "clues": 1
+            },
+            "prompt": "Потратить 1 улику, чтобы взять состояние-дар?",
+            "steps": [
+              {
+                "op": "gain_condition",
+                "subtype": "Дар",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "3098": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "optional",
+            "target": "self",
+            "prompt": "Воспользоваться одним из вариантов?",
+            "steps": [
+              {
+                "op": "choose_effect",
+                "prompt": "Что сделать?",
+                "variants": [
+                  {
+                    "label": "Получить 1 собранность",
+                    "steps": [
+                      {
+                        "op": "gain",
+                        "focus": 1,
+                        "target": "self"
+                      }
+                    ]
+                  },
+                  {
+                    "label": "Потратить 1 собранность, чтобы получить 1 улику",
+                    "steps": [
+                      {
+                        "op": "count",
+                        "what": "focus",
+                        "target": "self",
+                        "store_as": "focus_have"
+                      },
+                      {
+                        "op": "if",
+                        "condition": {
+                          "type": "ctx_at_least",
+                          "field": "focus_have",
+                          "amount": 1
+                        },
+                        "then": [
+                          {
+                            "op": "spend",
+                            "focus": 1,
+                            "target": "self"
+                          },
+                          {
+                            "op": "gain",
+                            "clues": 1,
+                            "target": "self"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "label": "Потратить 1 улику, чтобы взять заклинание-ореол",
+                    "steps": [
+                      {
+                        "op": "if",
+                        "condition": {
+                          "type": "clues_at_least",
+                          "amount": 1
+                        },
+                        "then": [
+                          {
+                            "op": "spend",
+                            "clues": 1,
+                            "target": "self"
+                          },
+                          {
+                            "op": "gain_item",
+                            "item_type": "spell",
+                            "spell_kind": "Ореол",
+                            "target": "self"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "3099": {
+    "trigger": "on_encounter_resolved",
+    "steps": [
+      {
+        "op": "if",
+        "condition": {
+          "type": "any",
+          "of": [
+            {
+              "type": "ctx_equals",
+              "field": "encounter_kind",
+              "value": "expedition"
+            },
+            {
+              "type": "ctx_equals",
+              "field": "encounter_kind",
+              "value": "ruins"
+            }
+          ]
+        },
+        "then": [
+          {
+            "op": "optional",
+            "target": "self",
+            "cost": {
+              "clues": 1
+            },
+            "prompt": "Потратить 1 улику, чтобы положить 1 улику на эту карту?",
+            "steps": [
+              {
+                "op": "place_card_token",
+                "kind": "clue",
+                "count": 1
+              },
+              {
+                "op": "count",
+                "what": "investigators",
+                "half": true,
+                "store_as": "need"
+              },
+              {
+                "op": "if",
+                "condition": {
+                  "type": "card_tokens_at_least",
+                  "kind": "clue",
+                  "amount": "$ctx.need",
+                  "card_id": "$ctx.ongoing_card_id"
+                },
+                "then": [
+                  {
+                    "op": "discard_ongoing"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "extra": [
+      {
+        "trigger": "on_reckoning",
+        "steps": [
+          {
+            "op": "discard_card_token",
+            "kind": "elder",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "trigger": "on_state_check",
+        "steps": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "not",
+              "of": {
+                "type": "card_tokens_at_least",
+                "kind": "elder",
+                "amount": 1,
+                "card_id": "$ctx.ongoing_card_id"
+              }
+            },
+            "then": [
+              {
+                "op": "end_game",
+                "result": "defeat",
+                "reason": "На слухе не осталось жетонов Древних"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "3100": {
+    "trigger": "on_encounter",
+    "steps": [
+      {
+        "op": "check",
+        "skill": "Внимание",
+        "modifier": -1,
+        "target": "self",
+        "then": [
+          {
+            "op": "discard_ongoing"
+          }
+        ]
+      }
+    ],
+    "extra": [
+      {
+        "trigger": "passive",
+        "steps": [
+          {
+            "op": "search_ambush"
+          }
+        ]
+      }
+    ]
+  },
+  "3101": {
+    "trigger": "on_encounter",
+    "encounter_areas": [
+      "expedition",
+      "ruins"
+    ],
+    "steps": [
+      {
+        "op": "check",
+        "skill": "Внимание",
+        "target": "self",
+        "then": [
+          {
+            "op": "discard_ongoing"
+          }
+        ]
+      }
+    ],
+    "extra": [
+      {
+        "trigger": "on_reckoning",
+        "steps": [
+          {
+            "op": "discard_card_token",
+            "kind": "elder",
+            "count": 1
+          },
+          {
+            "op": "if",
+            "condition": {
+              "type": "card_tokens_at_least",
+              "kind": "elder",
+              "amount": 1,
+              "card_id": "$ctx.ongoing_card_id"
+            },
+            "then": [
+              {
+                "op": "optional",
+                "target": "self",
+                "joint": true,
+                "cost": {
+                  "clues": 1
+                },
+                "prompt": "Сыщики совместно тратят 1 улику, чтобы не тасовать колоды контактов?",
+                "steps": [
+                  {
+                    "op": "log",
+                    "message": "Сыщики совместно потратили 1 улику"
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "shuffle_encounter_deck",
+                    "deck": "expedition"
+                  },
+                  {
+                    "op": "shuffle_encounter_deck",
+                    "deck": "ruins"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "trigger": "on_state_check",
+        "steps": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "not",
+              "of": {
+                "type": "card_tokens_at_least",
+                "kind": "elder",
+                "amount": 1,
+                "card_id": "$ctx.ongoing_card_id"
+              }
+            },
+            "then": [
+              {
+                "op": "count",
+                "what": "investigators",
+                "store_as": "n_inv"
+              },
+              {
+                "op": "modify_doom",
+                "amount": "$ctx.n_inv"
+              },
+              {
+                "op": "modify_doom",
+                "amount": 1
+              },
+              {
+                "op": "discard_ongoing"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "3102": {
+    "trigger": "on_encounter",
+    "steps": [
+      {
+        "op": "check",
+        "skill": "Внимание",
+        "modifier": -1,
+        "target": "self",
+        "then": [
+          {
+            "op": "discard_ongoing"
+          }
+        ]
+      }
+    ],
+    "extra": [
+      {
+        "trigger": "on_gate_close",
+        "steps": [
+          {
+            "op": "optional",
+            "target": "self",
+            "cost": {
+              "clues": 1
+            },
+            "prompt": "Потратить 1 улику, чтобы положить 1 жетон Древних на эту карту?",
+            "steps": [
+              {
+                "op": "place_card_token",
+                "kind": "elder",
+                "count": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "trigger": "on_reckoning",
+        "steps": [
+          {
+            "op": "discard_card_token",
+            "kind": "elder",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "trigger": "on_state_check",
+        "steps": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "not",
+              "of": {
+                "type": "card_tokens_at_least",
+                "kind": "elder",
+                "amount": 1,
+                "card_id": "$ctx.ongoing_card_id"
+              }
+            },
+            "then": [
+              {
+                "op": "end_game",
+                "result": "defeat",
+                "reason": "На слухе не осталось жетонов Древних"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "3103": {
+    "trigger": "on_enter",
+    "steps": [
+      {
+        "op": "spawn_monster",
+        "card_external_id": 3925,
+        "location": "space-2"
+      }
+    ],
+    "extra": [
+      {
+        "trigger": "passive",
+        "steps": [
+          {
+            "op": "artifact_to_weapon"
+          }
+        ]
+      },
+      {
+        "trigger": "on_defeat",
+        "steps": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "ctx_equals",
+              "field": "monster_card_external_id",
+              "value": "3925"
+            },
+            "then": [
+              {
+                "op": "discard_ongoing"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "trigger": "on_reckoning",
+        "steps": [
+          {
+            "op": "discard_card_token",
+            "kind": "elder",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "trigger": "on_state_check",
+        "steps": [
+          {
+            "op": "if",
+            "condition": {
+              "type": "not",
+              "of": {
+                "type": "card_tokens_at_least",
+                "kind": "elder",
+                "amount": 1,
+                "card_id": "$ctx.ongoing_card_id"
+              }
+            },
+            "then": [
+              {
+                "op": "for_each_investigator",
+                "steps": [
+                  {
+                    "op": "count",
+                    "what": "health",
+                    "target": "self",
+                    "store_as": "health_now"
+                  },
+                  {
+                    "op": "lose",
+                    "health": "$ctx.health_now",
+                    "target": "self",
+                    "unpreventable": true
+                  }
+                ]
+              },
+              {
+                "op": "discard_ongoing"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
