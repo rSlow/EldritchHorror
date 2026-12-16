@@ -834,6 +834,10 @@ def resolve_mythos(
         rng=rng,
         mythos_kind=kind,
         player_id=int(lead_id) if lead_id else None,
+        # Текущее знамение — для текстов вида «если символ на сброшенных
+        # вратах отличается от текущего знамения» (3033 «То, что гложет»)
+        omen_symbol=omen.symbol,
+        omen_index=omen.omen,
     )
     res = effect_hooks.apply_card_effect(
         game, card, player_id=0, trigger=EffectTrigger.ON_MYTHOS, side=0, ctx=ctx

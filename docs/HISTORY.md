@@ -2282,3 +2282,75 @@ any/match, discard_self, once_per_round)/activate (4535 markup, сервис,
 всех карт `test_markup_smoke.py`); разметка применена к БД
 (`manage.py mark_effects`).
 
+### Сессия 16.12.2026 (продолжение-23) — Карты Мифа (core), часть 2: 9 карт + механики под них
+
+**Задача:** продолжить разметку карт Мифа (core) по замечаниям пользователя
+к отложенному списку: механики, которые нужны, — делать; остальное —
+отложить.
+
+**Новые механики:**
+
+- `heal_monster.all=true` (3004): лечатся ВСЕ монстры поля; `HealMonsterLog`
+  получил `token_ids`/`healed_total` (`token_id` стал опциональным).
+- `spawn_monster.each_location={"monster": "…"}` (3028): модель
+  `EachLocationMonster` (`effect_models`), `_spawn_locations` отдаёт
+  локации, где лежит монстр с таким именем (без учёта регистра).
+- `discard_condition.select=true` (3013): без `name`/`subtype` — `pending
+  kind="condition"` (`reactions.build_condition_pending`, `_resolve_condition`,
+  ответ `choice={"condition": "<имя>"}`), шаг-продолжение `discard_condition`
+  с `name="$choice.condition"`; `_op_discard_condition` теперь резолвит
+  `name` через `_resolve`; в `DiscardConditionLog` — `pending`/`pending_id`.
+  `PendingChoice.kind` Literal расширен `"condition"` (+ докстринг).
+- Условия: `conditions_at_least` (amount, subtype?; 3013);
+  `omen_symbol_matches` (symbol — строка или ссылка; знамение берётся из
+  состояния, поэтому живёт через паузу pending; 3033);
+  `encounter_deck_empty` (модель была в `CONDITION_MODELS`, а ветки в
+  `evaluate_condition` не было — добавлена: нет ни карт, ни сброса; 3043);
+  `ctx_equals.value` может быть ссылкой (`$choice.symbol`).
+- «Паспорт» монстра в `EffectContext`: `monster_name`, `monster_epic`,
+  `monster_toughness`, `monster_card_external_id`; заполняется в
+  `_op_choose_monster` (один вариант) и `reactions._resolve_monster`; при
+  победе в бою — в `combat._apply_defeat_effects` (там же `on_defeat`
+  активных карт). `bind_deferred` теперь сохраняет `$ctx.<key>` из `keep`
+  (иначе `$ctx.monster_toughness` в pending-ветке превращался в None).
+- В контексте `on_mythos` появились `omen_symbol`/`omen_index`
+  (`mythos.resolve_mythos`). Авто-smoke `_resolve_pending` научился
+  отвечать на `kind="condition"`.
+
+**Разметка (`core.json` — 130 карт, по core-Мифу 29/51):**
+
+- 3004 «Тёмная сила» — `heal_monster` `all=true`, `full=true`.
+- 3013 «У всего есть цена» — `for_each_investigator` → `if
+  conditions_at_least(1)` → `optional` («Взять «Долг», чтобы сбросить 1
+  состояние?») → `discard_condition select` + `gain_condition debt`
+  (сначала сброс, потом Долг — чтобы нельзя было «заплатить» самим Долгом).
+- 3028 «Призыв Старцев» — `spawn_monster each_location={"monster":
+  "Культист"}`.
+- 3032 «Реки крови» — `choose_monster any_location` → `remove_monster
+  $choice.monster_token_id` + `lose health="$ctx.monster_toughness"`.
+- 3033 «То, что гложет» — `choose_gate` → `discard_gates
+  location="$choice.location"` + `if not omen_symbol_matches
+  symbol="$choice.symbol"` → `modify_doom 1`.
+- 3041/3049/3051 «Паутина между мирами» / «Утраченное знание» /
+  «Оседлавший Ветер» — `on_enter`: `spawn_monster` эпического монстра
+  (`card_external_id` 3902/3906/3908) в локацию `space-9`/`space-21`/
+  `space-4`; `extra on_defeat`: `if ctx_equals monster_card_external_id
+  == 3902/3906/3908` → `discard_ongoing`.
+- 3043 «Тайны прошлого» — `passive` `forbid_expedition`; `extra
+  on_reckoning`: `remove_encounter_cards` (deck=expedition, shuffle) →
+  `if encounter_deck_empty(expedition)` → `end_game defeat`.
+
+**Отложено — 22 карты** (backlog «Разметка Мифа (core): отложено до
+механик»): 3003, 3006, 3007, 3011, 3016, 3017, 3018, 3020, 3021, 3022,
+3025, 3026, 3027, 3030, 3031, 3042, 3044, 3045, 3046, 3047, 3048, 3050.
+Плюс в backlog появился раздел «Экспедиции: что есть и чего не хватает»:
+состояние жетона/колода/контакты/спец-локации есть, но нет операции
+постановки жетона и условий «в локации экспедиции» (нужно для 3017).
+
+**Тесты (+30, всего 1060 OK):** `test_effects.py` (+16: heals all ×2,
+each_location monster ×3, условия ×8, discard_condition select ×3);
+`test_mythos.py` (+13: 3004, 3013 ×2, 3028, 3032, 3033 ×2, 3041 ×2, 3049,
+3051, 3043 ×2); `test_passive_rules.py` (+1: 3043 forbid_expedition).
+`mark_effects --validate`: 195 карт, 0 ошибок; `manage.py check` чистый;
+разметка применена к БД.
+

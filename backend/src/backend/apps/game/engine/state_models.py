@@ -1045,6 +1045,10 @@ class PendingChoice(BaseModel):
       `options` (id локаций врат), `choices` (`PendingOption` с названием
       локации и знаком), `steps` (что применить с `$choice.location`).
       Ответ — `/reaction` с `choice={"location": "<id локации>"}`.
+    - `kind="condition"` — выбор состояния сыщика (`op=discard_condition`
+      `select=true`, 3013 «У всего есть цена»): `options` (имена
+      состояний), `steps` (что применить с `$choice.condition`). Ответ —
+      `/reaction` с `choice={"condition": "<имя состояния>"}`.
 
     `source_card_id`/`ongoing_card_id`/`adventure_card_id` — карта-источник
     отложенных шагов (нужна `flip_self`/`discard_self` и `$ctx.*`-ссылкам):
@@ -1064,7 +1068,7 @@ class PendingChoice(BaseModel):
     kind: Literal[
         "reaction", "optional", "grant", "combat", "location", "skill",
         "player", "monster", "confirm", "gate_token", "gate_tokens", "item",
-        "choose_effect", "gate", "check_reroll",
+        "choose_effect", "gate", "condition", "check_reroll",
     ] = "reaction"
     player_id: int
     card_id: int | None = None

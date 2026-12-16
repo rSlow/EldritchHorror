@@ -301,6 +301,7 @@
 | `optional` | Необязательный шаг `op=optional` («можете …») | согласиться/отказаться |
 | `location` | Выбор локации `op=choose_location`        | `location` (id из `options`) |
 | `skill`    | Выбор навыка (`improve_skill` без `skill`; `lose_improvement` без `skill` — `skill_action="lose"`) | `choice={"skill": "..."}` |
+| `condition` | Выбор состояния сыщика (`discard_condition` с `select=true`, 3013) | `choice={"condition": "<имя состояния>"}` |
 | `player`   | Выбор сыщика (`op=choose_player`)         | `choice={"player_id": ...}` |
 | `monster`  | Выбор монстра (`op=choose_monster`)       | `choice={"monster_token_id": N}` |
 | `combat`   | Немедленный бой из эффекта                | через `POST /fight` |
@@ -572,6 +573,10 @@ class EffectContext(BaseModel):
     target_player_id: int | None = None   # другой сыщик (target="other")
     source_card_id: int | None = None     # карта-источник (flip_self/discard_self)
     monster_token_id: int | None = None   # выбранный монстр (бой/урон)
+    monster_name: str = ""                # «паспорт» монстра: имя
+    monster_epic: bool = False            # паспорт: эпический ли
+    monster_toughness: int | None = None  # паспорт: стойкость (3032)
+    monster_card_external_id: int | None = None  # паспорт: external_id карты (3041/3049/3051)
     location: str = ""                    # локация контекста
     zone: str | None = None               # выбранная зона контакта
     use_options: list[str] = []           # выбранные pre-flight опции «можете»
@@ -623,7 +628,7 @@ class EffectContext(BaseModel):
 | `gain_item`       | `target`, `item_type`, `card_id?`/`card_external_id?`, `name?`, `subtype?`, `spell_kind?`, `max_cost?`, `from_reserve?`, `from_discard?` | Получить предмет: по карте (забирается из колоды/сброса/резерва), либо без id — из колоды/резерва по имени или фильтру; `from_reserve`/`from_discard` ОГРАНИЧИВАЮТ источники (только резерв и/или только сброс); `card_id`-ссылка `$choice.x` без выбора — fallback-поиск по фильтру. `from_reserve` с несколькими подходящими картами — `pending kind="item"` (выбор игрока) |
 | `discard_item`    | `target`, `item_type`, `card_id?`/`card_external_id?`, `subtype?` | Сбросить предмет (`card_id` может быть ссылкой `$choice.x`; без id — последний подходящий) — в сброс/колоду по правилам |
 | `gain_condition`  | `target`, `code?`, `subtype?`               | Получить состояние (из колоды по коду/категории или случайное) |
-| `discard_condition` | `target`, `name?`, `subtype?`             | Сбросить состояние по имени или категории |
+| `discard_condition` | `target`, `name?`, `subtype?`, `select?`   | Сбросить состояние по имени или категории; `select: true` (без `name`/`subtype`) — игрок сам выбирает своё состояние (`pending kind="condition"`, ответ `choice={"condition": "<имя>"}`; 3013) |
 | `discard_defeated` | `remove?`                                  | Сбросить всё имущество побеждённых сыщиков (активы/уникальные/заклинания/артефакты/состояния — в колоды/сброс по правилам; билеты/улики/собранность/ресурсы — в коробку/банк); `remove: true` — убрать и самих побеждённых сыщиков из `state.investigators` («фишки и листы в коробку») |
 | `discard_tickets` | `transport?`, `target?` (`all` по умолчанию) | Убрать билеты (все или только указанного транспорта) у всех сыщиков или у цели шага (`self`/`other`/`active`/player_id) |
 | `move`            | `target`, `to_location?`, `random_location?` | Переместить сыщика; `random_location: true` — в случайную локацию (верхний жетон банка улик; пустой банк — выбор ведущего) (1219) |
@@ -714,8 +719,8 @@ combat, monster_token_id, use_options, rng)`. Количество кубико�
 | `damage_monster`  | `token_id?` (или из ctx), `amount`          | Урон монстру (работает и для эпических) |
 | `remove_monster`  | `token_id?`                                 | Убрать монстра эффектом (эпического нельзя) |
 | `remove_monsters_in_location` | `location?`                     | Сбросить ВСЕХ монстров локации (по умолчанию ctx.location); эпические пропускаются (`skipped`) |
-| `spawn_monster`   | `location?`, `each_location?`, `card_external_id?`/`card_id?`, `name?`, `count?`, `toughness?`, `epic?`, `horror?`, `damage?` | Выложить монстра(ов); карта по `external_id` — версионируемая разметка; без карты/имени — вслепую из колоды обычных монстров; `each_location` — фильтр локаций (`named_city` — именные города, `city`/`wild`/`sea` — по типу, `gate` — с вратами): по `count` монстров в КАЖДУЮ (1231); у каждого `on_spawn` |
-| `heal_monster`    | `token_id?`, `amount?`, `full?`             | Восстановить здоровье монстра (снять раны; `full` — полностью) |
+| `spawn_monster`   | `location?`, `each_location?`, `card_external_id?`/`card_id?`, `name?`, `count?`, `toughness?`, `epic?`, `horror?`, `damage?` | Выложить монстра(ов); карта по `external_id` — версионируемая разметка; без карты/имени — вслепую из колоды обычных монстров; `each_location` — фильтр локаций (`named_city` — именные города, `city`/`wild`/`sea` — по типу, `gate` — с вратами, `{"monster": "Культист"}` — локации, где лежит такой монстр: 3028): по `count` монстров в КАЖДУЮ (1231); у каждого `on_spawn` |
+| `heal_monster`    | `token_id?`, `amount?`, `full?`, `all?`     | Восстановить здоровье монстра (снять раны; `full` — полностью; `all: true` — ВСЕ монстры поля, 3004) |
 | `move_monster`    | `token_id?`, `to_location`                  | Переместить монстра                 |
 | `move_toward`     | `target_kind`, `player_id?`/`token_id?`, `toward_player_id?`/`toward_token_id?`/`toward_location?`, `distance?` | Двинуть сыщика/монстра на N локаций к цели по кратчайшему пути (BFS) |
 | `nearest_location`| `target_kind`, `from?`, `exclude?`, `store_as?`, `store_player_as?`, `store_ties_as?` | Ближайшая локация: объект (investigator/monster/clue/gate/expedition) или тип (city/wild/sea); BFS по путям, расстояние — число путей; `store_ties_as` — все равноудалённые ближайшие (при равенстве выбирает игрок) |
@@ -1058,6 +1063,7 @@ pre-flight опции (`engine/options.py`, `pending kind="confirm"`,
 {"type": "has_any_condition", "names": ["A", "B"]}     // любое из
 {"type": "has_item", "item_type": "asset", "card_id": 123}
 {"type": "clues_at_least", "amount": 2}
+{"type": "conditions_at_least", "amount": 1, "subtype": "Безумие"}  // состояния сыщика (subtype? — категория)
 {"type": "skill_at_least", "skill": "Общение", "amount": 3}
 {"type": "location_type", "value": "wild"}   // city | wild | sea
 {"type": "in_location", "location": "Аркхэм"}
@@ -1085,7 +1091,9 @@ pre-flight опции (`engine/options.py`, `pending kind="confirm"`,
 {"type": "adventure_active", "series": "Сны об Ином мире"}  // есть активное приключение
 {"type": "personal_story_resolved", "outcome": "reward"}    // личная история разрешена
 {"type": "ctx_set", "field": "victim"}  // в контексте есть непустое поле
-{"type": "ctx_equals", "field": "zone", "value": "Море"}  // поле == значение
+{"type": "ctx_equals", "field": "zone", "value": "Море"}  // поле == значение (value может быть ссылкой: "$choice.symbol")
+{"type": "omen_symbol_matches", "symbol": "$choice.symbol"}  // знак == текущее знамение (из состояния; 3033)
+{"type": "encounter_deck_empty", "deck": "expedition"}       // колода контактов пуста (нет карт и сброса; 3043)
 {"type": "all", "of": [ ... ]}   // И
 {"type": "any", "of": [ ... ]}   // ИЛИ
 {"type": "not", "of": { ... }}   // НЕ

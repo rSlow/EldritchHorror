@@ -2723,3 +2723,234 @@ class ConditionCodeTests(EffectsTestBase):
                          "колода пуста или все карты уже есть у сыщика")
         conds = self.inv(1)["inventory"]["conditions"]
         self.assertEqual([c["name"] for c in conds], ["Долг"])
+
+
+class HealAllMonstersTests(EffectsTestBase):
+    """op=heal_monster `all=true`: все монстры поля (3004 «Тёмная сила»)."""
+
+    def _add_monster(self, token_id, current_health, location="arkham"):
+        self.game.state["monsters"].append({
+            "token_id": token_id, "name": "Гуль", "location_id": location,
+            "toughness": 5, "current_health": current_health,
+            "horror": None, "damage": None, "epic": False, "abilities": [],
+        })
+        self.game.save(update_fields=["state"])
+
+    def test_heal_all_full(self):
+        self._add_monster(1, 2)
+        self._add_monster(2, 4, location="london")
+        res = effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "heal_monster", "all": True, "full": True}]},
+            {"player_id": 1})
+        self.assertEqual(
+            [m["current_health"] for m in self.game.state["monsters"]],
+            [0, 0])
+        log = res["log"][0]
+        self.assertEqual(log.token_ids, [1, 2])
+        self.assertEqual(log.healed_total, 6)
+
+    def test_heal_all_amount(self):
+        self._add_monster(1, 3)
+        self._add_monster(2, 1, location="london")
+        effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "heal_monster", "all": True, "amount": 2}]},
+            {"player_id": 1})
+        self.assertEqual(
+            [m["current_health"] for m in self.game.state["monsters"]],
+            [1, 0])
+
+
+class SpawnByMonsterLocationTests(EffectsTestBase):
+    """`each_location={"monster": …}` — локации с монстром (3028)."""
+
+    def _spawn_world(self):
+        self.game.state["world"] = {
+            "arkham": {"id": "arkham", "name": "Аркхэм", "type": "city"},
+            "london": {"id": "london", "name": "Лондон", "type": "city"},
+            "space-9": {"id": "space-9", "name": "Клетка 9", "type": "wild"},
+        }
+        self.game.state["monster_deck"] = {"cards": [], "discard": []}
+        self.game.save(update_fields=["state"])
+
+    def _add_monster(self, token_id, name, location):
+        self.game.state["monsters"].append({
+            "token_id": token_id, "name": name, "location_id": location,
+            "toughness": 1, "current_health": 0,
+            "horror": None, "damage": None, "epic": False, "abilities": [],
+        })
+        self.game.save(update_fields=["state"])
+
+    def test_cultist_locations(self):
+        self._spawn_world()
+        self._add_monster(1, "Культист", "arkham")
+        self._add_monster(2, "Культист", "arkham")
+        self._add_monster(3, "Культист", "london")
+        self._add_monster(4, "Гуль", "space-9")
+        eff = {"steps": [{
+            "op": "spawn_monster",
+            "each_location": {"monster": "Культист"},
+            "name": "Тень", "toughness": 2,
+        }]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0].locations, ["arkham", "london"])
+        spawned = [
+            m for m in self.game.state["monsters"] if m["name"] == "Тень"]
+        self.assertEqual(
+            sorted(m["location_id"] for m in spawned), ["arkham", "london"])
+
+    def test_no_matching_monsters_spawns_nothing(self):
+        self._spawn_world()
+        self._add_monster(1, "Гуль", "arkham")
+        eff = {"steps": [{
+            "op": "spawn_monster",
+            "each_location": {"monster": "Культист"}, "name": "Тень"}]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(
+            len(self.game.state["monsters"]), 1)
+
+    def test_unknown_filter_key_invalid(self):
+        errors = effects.validate_effect({"steps": [{
+            "op": "spawn_monster", "each_location": {"nope": "x"}}]})
+        self.assertTrue(errors)
+
+
+class MythosMechanicsConditionsTests(EffectsTestBase):
+    """Условия карт Мифа: `encounter_deck_empty`, `conditions_at_least`,
+    `ctx_equals` со ссылкой в `value`."""
+
+    def test_encounter_deck_empty(self):
+        self.game.state["encounter_decks"] = {
+            "expedition": {"cards": [10, 11], "discard": []}}
+        self.game.save(update_fields=["state"])
+        cond = {"type": "encounter_deck_empty", "deck": "expedition"}
+        self.assertFalse(
+            effects.evaluate_condition(self.game, cond, {"player_id": 1}))
+        self.game.state["encounter_decks"]["expedition"]["cards"] = []
+        self.game.save(update_fields=["state"])
+        self.assertTrue(
+            effects.evaluate_condition(self.game, cond, {"player_id": 1}))
+
+    def test_encounter_deck_discard_counts_as_not_empty(self):
+        self.game.state["encounter_decks"] = {
+            "expedition": {"cards": [], "discard": [10]}}
+        self.game.save(update_fields=["state"])
+        cond = {"type": "encounter_deck_empty", "deck": "expedition"}
+        self.assertFalse(
+            effects.evaluate_condition(self.game, cond, {"player_id": 1}))
+
+    def test_encounter_deck_missing_is_empty(self):
+        cond = {"type": "encounter_deck_empty", "deck": "expedition"}
+        self.assertTrue(
+            effects.evaluate_condition(self.game, cond, {"player_id": 1}))
+
+    def test_conditions_at_least(self):
+        cond = {"type": "conditions_at_least", "amount": 1}
+        self.assertFalse(
+            effects.evaluate_condition(self.game, cond, {"player_id": 1}))
+        card = self.cond_cards["Долг"]
+        self.inv(1)["inventory"]["conditions"].append(
+            {"card_id": card.id, "name": "Долг", "side": 0})
+        self.game.save(update_fields=["state"])
+        self.assertTrue(
+            effects.evaluate_condition(self.game, cond, {"player_id": 1}))
+
+    def test_conditions_at_least_by_category(self):
+        card = Card.objects.create(
+            external_id=99210, name="Галлюцинации", card_type="Состояние",
+            subtype="Безумие", data={"meta": {"code": "hallucinations"}})
+        self.inv(1)["inventory"]["conditions"].append(
+            {"card_id": card.id, "name": "Галлюцинации", "side": 0,
+             "subtype": "Безумие"})
+        self.game.save(update_fields=["state"])
+        self.assertTrue(effects.evaluate_condition(
+            self.game,
+            {"type": "conditions_at_least", "amount": 1,
+             "subtype": "Безумие"},
+            {"player_id": 1}))
+        self.assertFalse(effects.evaluate_condition(
+            self.game,
+            {"type": "conditions_at_least", "amount": 1,
+             "subtype": "Травма"},
+            {"player_id": 1}))
+
+    def test_ctx_equals_with_reference_value(self):
+        cond = {"type": "ctx_equals", "field": "omen_symbol",
+                "value": "$choice.symbol"}
+        self.assertTrue(effects.evaluate_condition(
+            self.game, cond,
+            {"player_id": 1, "omen_symbol": "синий",
+             "choice": {"symbol": "синий"}}))
+        self.assertFalse(effects.evaluate_condition(
+            self.game, cond,
+            {"player_id": 1, "omen_symbol": "красный",
+             "choice": {"symbol": "синий"}}))
+
+    def test_omen_symbol_matches_choice(self):
+        # omen=0 → «зелёный»
+        cond = {"type": "omen_symbol_matches",
+                "symbol": "$choice.symbol"}
+        self.assertTrue(effects.evaluate_condition(
+            self.game, cond,
+            {"player_id": 1, "choice": {"symbol": "зелёный"}}))
+        self.assertFalse(effects.evaluate_condition(
+            self.game, cond,
+            {"player_id": 1, "choice": {"symbol": "красный"}}))
+
+    def test_omen_symbol_matches_uses_state_not_ctx(self):
+        # Знамение берётся из состояния: ctx.omen_symbol не нужен
+        self.game.state["omen"] = 2   # «красный»
+        self.game.save(update_fields=["state"])
+        cond = {"type": "omen_symbol_matches", "symbol": "красный"}
+        self.assertTrue(effects.evaluate_condition(
+            self.game, cond, {"player_id": 1}))
+        # ctx.omen_symbol (устаревший) не влияет — состояние главнее
+        self.assertTrue(effects.evaluate_condition(
+            self.game, cond, {"player_id": 1, "omen_symbol": "зелёный"}))
+
+
+class DiscardConditionSelectTests(EffectsTestBase):
+    """`discard_condition` `select=true`: игрок выбирает состояние (3013)."""
+
+    def test_select_creates_pending_and_resolves(self):
+        debt = self.cond_cards["Долг"]
+        curse = self.cond_cards["Проклятие"]
+        self.inv(1)["inventory"]["conditions"].extend([
+            {"card_id": debt.id, "name": "Долг", "side": 0},
+            {"card_id": curse.id, "name": "Проклятие", "side": 0},
+        ])
+        self.game.save(update_fields=["state"])
+        eff = {"steps": [{"op": "discard_condition", "select": True,
+                          "target": "self"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertTrue(res["log"][0].pending)
+        pending = reactions.get_pending(self.game)
+        self.assertIsNotNone(pending)
+        self.assertEqual(pending.kind, "condition")
+        self.assertEqual(sorted(pending.options), ["Долг", "Проклятие"])
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            choice={"condition": "Проклятие"})
+        self.assertEqual(
+            [c["name"] for c in self.inv(1)["inventory"]["conditions"]],
+            ["Долг"])
+
+    def test_select_without_conditions_skips(self):
+        res = effects.apply_effect(
+            self.game,
+            {"steps": [{"op": "discard_condition", "select": True,
+                        "target": "self"}]},
+            {"player_id": 1})
+        self.assertIsNone(reactions.get_pending(self.game))
+        self.assertEqual(res["log"][0].name, "")
+
+    def test_select_requires_no_name_or_subtype_validation(self):
+        errors = effects.validate_effect(
+            {"steps": [{"op": "discard_condition"}]})
+        self.assertTrue(errors)
+        self.assertEqual(
+            effects.validate_effect(
+                {"steps": [{"op": "discard_condition", "select": True}]}),
+            [])
+

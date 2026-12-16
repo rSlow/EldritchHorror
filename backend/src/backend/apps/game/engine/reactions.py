@@ -551,6 +551,42 @@ def build_gate_pending(
     return pending
 
 
+def build_condition_pending(
+    game: Game,
+    *,
+    player_id: int,
+    options: list[str],
+    steps: list[dict[str, Any]],
+    prompt: str = "",
+    location: str | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="condition") — выбор состояния игроком.
+
+    `options` — имена состояний сыщика; `steps` — отложенные шаги с
+    `$choice.condition` (обычно `discard_condition` с
+    `name="$choice.condition"`). Ответ — `/reaction` с
+    `choice={"condition": "<имя состояния>"}` (3013 «У всего есть цена»).
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="condition",
+        player_id=player_id,
+        target_player_id=player_id,
+        options=list(options),
+        steps=list(steps),
+        prompt=prompt,
+        location=location,
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
 def has_pending_passive(game: Game, player_id: int, op: str) -> bool:
     """Есть ли в очереди выбор-пассивка этого сыщика с данным `op`."""
     for item in get_pending_queue(game):
@@ -922,6 +958,8 @@ def resolve(
         return _resolve_player(game, pending, choice=choice, rng=rng)
     if kind == "skill":
         return _resolve_skill(game, pending, choice=choice, rng=rng)
+    if kind == "condition":
+        return _resolve_condition(game, pending, choice=choice, rng=rng)
     if kind == "monster":
         return _resolve_monster(game, pending, choice=choice, rng=rng)
     if kind == "optional":
@@ -1540,6 +1578,9 @@ def _resolve_monster(
     Ожидает `choice={"monster_token_id": N}` (допускается и `token_id`),
     проверяет, что монстр из `pending.options`, и применяет отложенные
     шаги с `$choice.monster_token_id` и `ctx.monster_token_id = N`.
+    В контекст кладётся «паспорт» монстра (`monster_name`,
+    `monster_toughness`, `monster_epic`, `monster_card_external_id`) —
+    для разметки «потеряйте здоровье, равное стойкости» (3032).
     """
     chosen = Choice.model_validate(choice or {})
     raw = getattr(chosen, "monster_token_id", None)
@@ -1551,10 +1592,25 @@ def _resolve_monster(
         raise ReactionError("Недопустимый монстр")
     if str(token_id) not in pending.options:
         raise ReactionError("Недопустимый монстр")
+    from apps.game.engine.state import load_game_state
+
+    state = load_game_state(game)
+    monster = next(
+        (m for m in state.monsters if m.token_id == token_id), None)
+    external_id = None
+    if monster is not None and monster.card_id:
+        card = Card.objects.filter(id=monster.card_id).first()
+        if card is not None:
+            external_id = card.external_id
     ctx = effects.EffectContext(
         player_id=pending.player_id,
         location=pending.location,
         monster_token_id=token_id,
+        monster_name=(monster.name if monster is not None else ""),
+        monster_epic=(bool(monster.epic) if monster is not None else False),
+        monster_toughness=(
+            int(monster.toughness) if monster is not None else None),
+        monster_card_external_id=external_id,
         choice=Choice(monster_token_id=token_id),
         rng=rng,
         source_card_id=pending.source_card_id,
@@ -1603,6 +1659,40 @@ def _resolve_skill(
         player_id=pending.player_id, skill=skill, amount=amount)]
     return ReactionResolveResult(
         pending=pending, applied=True, log=log)
+
+
+def _resolve_condition(
+    game: Game, pending: PendingChoice, *, rng=None, choice=None
+) -> ReactionResolveResult:
+    """Применяет выбранное игроком состояние (kind=\"condition\").
+
+    Ожидает `choice={"condition": "<имя состояния>"}` из
+    `pending.options` (допускается и `name`). Затем применяет отложенные
+    шаги с `$choice.condition` — обычно `discard_condition` с
+    `name="$choice.condition"` (3013 «У всего есть цена»).
+    """
+    chosen = Choice.model_validate(choice or {})
+    raw = getattr(chosen, "condition", None)
+    if raw is None:
+        raw = getattr(chosen, "name", None)
+    name = str(raw or "").strip()
+    if not name or name not in pending.options:
+        raise ReactionError("Недопустимое состояние")
+    ctx = effects.EffectContext(
+        player_id=pending.player_id,
+        location=pending.location,
+        choice=Choice(condition=name),
+        rng=rng,
+        source_card_id=pending.source_card_id,
+        ongoing_card_id=pending.ongoing_card_id,
+        adventure_card_id=pending.adventure_card_id,
+    )
+    clear_pending(game, pending.id)
+    try:
+        log = effects.apply_steps(game, pending.steps, ctx)
+    except effects.EffectError as e:
+        raise ReactionError(str(e))
+    return ReactionResolveResult(pending=pending, applied=True, log=log)
 
 
 def _resolve_grant(

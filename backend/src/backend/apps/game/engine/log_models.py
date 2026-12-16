@@ -290,11 +290,17 @@ class GainConditionLog(LogEntryBase):
 
 
 class DiscardConditionLog(LogEntryBase):
-    """op=discard_condition: сброс состояния."""
+    """op=discard_condition: сброс состояния.
+
+    `pending=true` — `select=true` без `name`/`subtype`: игроку задан
+    вопрос (`pending kind="condition"`), какое состояние сбросить.
+    """
 
     op: Literal["discard_condition"] = "discard_condition"
     player_id: int
     name: str = ""
+    pending: bool = False
+    pending_id: str | None = None
 
 
 class MoveLog(LogEntryBase):
@@ -401,12 +407,18 @@ class SpawnMonsterLog(LogEntryBase):
 
 
 class HealMonsterLog(LogEntryBase):
-    """op=heal_monster: восстановление монстра."""
+    """op=heal_monster: восстановление монстра (или всех монстров поля).
+
+    `all=true` (3004 «Тёмная сила»): лечатся ВСЕ монстры — тогда
+    `token_ids`/`healed_total` содержат список и сумму, `token_id=None`.
+    """
 
     op: Literal["heal_monster"] = "heal_monster"
-    token_id: int
+    token_id: int | None = None
     healed: int = 0
     current_health: int = 0
+    token_ids: list[int] = Field(default_factory=list)
+    healed_total: int = 0
 
 
 class MoveMonsterLog(LogEntryBase):

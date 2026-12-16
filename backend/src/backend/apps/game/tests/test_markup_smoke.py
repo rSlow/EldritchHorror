@@ -475,6 +475,10 @@ class MarkupSmokeTests(TestCase):
                 reactions.resolve(
                     self.game, pending.player_id, pending.id, True, rng=rng,
                     choice={"skill": first})
+            elif kind == "condition":
+                reactions.resolve(
+                    self.game, pending.player_id, pending.id, True, rng=rng,
+                    choice={"condition": first})
             elif kind == "gate_token":
                 reactions.resolve(
                     self.game, pending.player_id, pending.id, True, rng=rng,

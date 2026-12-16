@@ -777,15 +777,17 @@ class OnSpawnMarkupTests(MythosTestBase):
 class MythosTextMarkupTests(MythosTestBase):
     """Разметка текстов карт Мифа (`on_mythos`) из data/effects/core.json.
 
-    Проверяются core-карты: 3001, 3002, 3005, 3008, 3009, 3010, 3012,
-    3014, 3015, 3019, 3023, 3029, 3034, 3035, 3036, 3037, 3038, 3039;
-    пассивные правила активных карт 3024 (`forbid_rest`) и 3040
-    (`forbid_close_gate`) проверяются в `test_passive_rules.py`.
+    Проверяются core-карты: 3001, 3002, 3004, 3005, 3008, 3009, 3010, 3012,
+    3013, 3014, 3015, 3019, 3023, 3028, 3029, 3032, 3033, 3034, 3035, 3036,
+    3037, 3038, 3039, 3041, 3043, 3049, 3051; пассивные правила активных
+    карт 3024 (`forbid_rest`) и 3040 (`forbid_close_gate`) проверяются в
+    `test_passive_rules.py`.
     В контексте текста `player_id` — ведущий сыщик.
     """
 
-    EXT_IDS = (3001, 3002, 3005, 3008, 3009, 3010, 3012, 3014, 3015, 3019,
-               3023, 3029, 3034, 3035, 3036, 3037, 3038, 3039)
+    EXT_IDS = (3001, 3002, 3004, 3005, 3008, 3009, 3010, 3012, 3013, 3014,
+               3015, 3019, 3023, 3028, 3029, 3032, 3033, 3034, 3035, 3036,
+               3037, 3038, 3039, 3041, 3043, 3049, 3051)
     _seq = 0
 
     def _rng(self, value: int) -> random.Random:
@@ -1184,6 +1186,135 @@ class MythosTextMarkupTests(MythosTestBase):
         inv = self._inv_of(self.player.id)
         self.assertEqual((inv["health"], inv["sanity"]), (5, 5))
 
+    # --- helpers: монстры поля, эпические карты, колода экспедиции ---
+
+    def _add_monster(self, token_id, name="Гуль", location="arkham",
+                     toughness=5, current_health=0, epic=False):
+        self.state()["monsters"].append({
+            "token_id": token_id, "name": name, "location_id": location,
+            "toughness": toughness, "current_health": current_health,
+            "horror": None, "damage": None, "epic": epic, "abilities": [],
+        })
+        self.game.save(update_fields=["state"])
+
+    def _epic_card(self, external_id, name, toughness=5):
+        """Карта эпического монстра в БД (разметка ссылается по external_id)."""
+        return Card.objects.create(
+            external_id=external_id, name=name,
+            card_type="Эпический монстр",
+            data={"meta": {"Стойкость": str(toughness)}, "sides": [{}]},
+            effect={})
+
+    def _defeat_monster(self, token_id):
+        """Победа над монстром (путь боя: паспорт монстра + on_defeat)."""
+        from apps.game.engine import combat
+        from apps.game.engine.state import load_game_state
+
+        state = load_game_state(self.game)
+        monster = next(m for m in state.monsters if m.token_id == token_id)
+        combat._apply_defeat_effects(self.game, monster, self.player.id)
+
+    def _expedition_deck(self, cards):
+        self.state()["encounter_decks"] = {
+            "expedition": {"cards": list(cards), "discard": []}}
+        self.game.save(update_fields=["state"])
+
+    # --- 3004 «Тёмная сила» ---
+
+    def test_3004_heals_all_monsters(self):
+        self._add_monster(1, current_health=3)
+        self._add_monster(2, location="london", current_health=2)
+        res = self._resolve(3004, "Тёмная сила")
+        self.assertEqual(res.effect_errors, [])
+        self.assertEqual(
+            [m["current_health"] for m in self.state()["monsters"]], [0, 0])
+
+    # --- 3013 «У всего есть цена» ---
+
+    def test_3013_without_conditions_no_question(self):
+        res = self._resolve(3013, "У всего есть цена")
+        self.assertEqual(res.effect_errors, [])
+        self.assertIsNone(reactions.get_pending(self.game))
+
+    def test_3013_debt_instead_of_condition(self):
+        self._add_condition(self.player.id, "Проклятие")
+        res = self._resolve(3013, "У всего есть цена")
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        reactions.resolve(self.game, pending.player_id, pending.id, apply=True)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "condition")
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            choice={"condition": "Проклятие"})
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(
+            [c["name"] for c in inv["inventory"]["conditions"]], ["Долг"])
+
+    # --- 3028 «Призыв Старцев» ---
+
+    def test_3028_spawns_monster_in_each_cultist_location(self):
+        self._add_monster(1, name="Культист", location="arkham")
+        self._add_monster(2, name="Культист", location="london")
+        self._add_monster(3, name="Гуль", location="amazon")
+        res = self._resolve(3028, "Призыв Старцев")
+        self.assertEqual(res.effect_errors, [])
+        # Колода монстров пуста → заглушка «Монстр» в каждой локации
+        # с культистом
+        spawned = [
+            m for m in self.state()["monsters"] if m["name"] == "Монстр"
+        ]
+        self.assertEqual(
+            sorted(m["location_id"] for m in spawned), ["arkham", "london"])
+        self.assertEqual(len(spawned), 2)
+
+    # --- 3032 «Реки крови» ---
+
+    def test_3032_discard_chosen_monster_and_lose_its_toughness(self):
+        self._add_monster(1, name="Гуль", location="arkham", toughness=2)
+        self._add_monster(2, name="Глубокий", location="london", toughness=4)
+        res = self._resolve(3032, "Реки крови")
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "monster")
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            choice={"monster_token_id": 2})
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["health"], 1)   # 5 - 4 (стойкость)
+        self.assertEqual(
+            [m["token_id"] for m in self.state()["monsters"]], [1])
+
+    # --- 3033 «То, что гложет» ---
+
+    def test_3033_doom_if_gate_symbol_differs_from_omen(self):
+        self.add_gate("arkham", "зелёный")   # omen=0 → «зелёный»
+        self.add_gate("london", "красный")
+        res = self._resolve(3033, "То, что гложет")
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "gate")
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            location="london")
+        self.assertEqual(self.state()["doom"], 16)
+        self.assertEqual(
+            [g["location_id"] for g in self.state()["gates"]], ["arkham"])
+
+    def test_3033_matching_symbol_raises_no_doom(self):
+        self.add_gate("arkham", "зелёный")
+        self.add_gate("london", "красный")
+        res = self._resolve(3033, "То, что гложет")
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            location="arkham")
+        self.assertEqual(self.state()["doom"], 15)
+        self.assertEqual(
+            [g["location_id"] for g in self.state()["gates"]], ["london"])
+
     # --- 3038 «Покупка информации» ---
 
     def test_3038_clues_equal_successes(self):
@@ -1240,6 +1371,100 @@ class MythosTextMarkupTests(MythosTestBase):
             [c["name"] for c in inv["inventory"]["conditions"]],
             ["Заключение"])
         self.assertEqual(self.state()["processes"], [])
+
+    # --- 3041/3049/3051 слухи: эпический монстр и его победа ---
+
+    def test_3041_enter_spawns_epic_and_its_defeat_ends_rumor(self):
+        self._epic_card(3902, "Прядильщик Сетей")
+        self.state()["world"]["space-9"] = {"type": "wild", "decks": []}
+        self.game.save(update_fields=["state"])
+        res = self._resolve_ongoing(
+            3041, "Паутина между мирами", kind="Процесс — слух")
+        self.assertEqual(res.effect_errors, [])
+        self.assertEqual(
+            [r["name"] for r in self.state()["rumors"]],
+            ["Паутина между мирами"])
+        monsters = self.state()["monsters"]
+        self.assertEqual(
+            [(m["name"], m["location_id"], m["epic"]) for m in monsters],
+            [("Прядильщик Сетей", "space-9", True)])
+        self._defeat_monster(monsters[0]["token_id"])
+        self.assertEqual(self.state()["rumors"], [])
+
+    def test_3041_other_monster_defeat_keeps_rumor(self):
+        self._epic_card(3902, "Прядильщик Сетей")
+        self.state()["world"]["space-9"] = {"type": "wild", "decks": []}
+        self.game.save(update_fields=["state"])
+        self._resolve_ongoing(
+            3041, "Паутина между мирами", kind="Процесс — слух")
+        self._add_monster(99, name="Гуль", location="arkham")
+        self._defeat_monster(99)
+        self.assertEqual(len(self.state()["rumors"]), 1)
+
+    def test_3049_enter_spawns_tik_taki(self):
+        self._epic_card(3906, "Тик-Таки")
+        self.state()["world"]["space-21"] = {"type": "wild", "decks": []}
+        self.game.save(update_fields=["state"])
+        res = self._resolve_ongoing(
+            3049, "Утраченное знание", kind="Процесс — слух")
+        self.assertEqual(res.effect_errors, [])
+        self.assertEqual(
+            [(m["name"], m["location_id"])
+             for m in self.state()["monsters"]],
+            [("Тик-Таки", "space-21")])
+
+    def test_3051_enter_spawns_rider_and_defeat_ends_rumor(self):
+        self._epic_card(3908, "Оседлавший Ветер")
+        self.state()["world"]["space-4"] = {"type": "wild", "decks": []}
+        self.game.save(update_fields=["state"])
+        res = self._resolve_ongoing(
+            3051, "Оседлавший Ветер", kind="Процесс — слух")
+        self.assertEqual(res.effect_errors, [])
+        monsters = self.state()["monsters"]
+        self.assertEqual(
+            [(m["name"], m["location_id"]) for m in monsters],
+            [("Оседлавший Ветер", "space-4")])
+        self._defeat_monster(monsters[0]["token_id"])
+        self.assertEqual(self.state()["rumors"], [])
+
+    # --- 3043 «Тайны прошлого» (пассив + Расплата) ---
+
+    def _expedition_world(self):
+        self.state()["world"]["london"] = {
+            "id": "london", "name": "Лондон", "type": "city", "decks": []}
+        self.state()["expedition"] = {"location_id": "london"}
+        self.game.save(update_fields=["state"])
+
+    def test_3043_reckoning_removes_expedition_cards_and_loses(self):
+        contact = Card.objects.create(
+            external_id=96343, name="Лондон #1",
+            card_type="Экспедиционный контакт",
+            data={"meta": {}, "sides": [{"title": "Лондон"}]}, effect={})
+        self._expedition_world()
+        self._expedition_deck([contact.id])
+        res = self._resolve_ongoing(
+            3043, "Тайны прошлого", kind="Процесс — слух")
+        self.assertEqual(res.effect_errors, [])
+        effect_hooks.apply_reckoning(self.game, rng=self._rng(1))
+        deck = self.state()["encounter_decks"]["expedition"]
+        self.assertEqual(deck["cards"], [])
+        self.assertEqual(self.state()["outcome"], "defeat")
+
+    def test_3043_reckoning_with_other_location_cards_no_defeat(self):
+        other = Card.objects.create(
+            external_id=96344, name="Аркхэм #1",
+            card_type="Экспедиционный контакт",
+            data={"meta": {}, "sides": [{"title": "Аркхэм"}]}, effect={})
+        self._expedition_world()
+        self._expedition_deck([other.id])
+        res = self._resolve_ongoing(
+            3043, "Тайны прошлого", kind="Процесс — слух")
+        self.assertEqual(res.effect_errors, [])
+        effect_hooks.apply_reckoning(self.game, rng=self._rng(1))
+        self.assertIsNone(self.state().get("outcome"))
+        self.assertEqual(len(self.state()["rumors"]), 1)
+        deck = self.state()["encounter_decks"]["expedition"]
+        self.assertEqual(deck["cards"], [other.id])
 
 
 class MythosKindTests(MythosTestBase):

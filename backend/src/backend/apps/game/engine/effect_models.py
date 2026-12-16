@@ -128,6 +128,19 @@ class CluesAtLeastCondition(ConditionBase):
     amount: int
 
 
+class ConditionsAtLeastCondition(ConditionBase):
+    """У сыщика не меньше N состояний (type=conditions_at_least).
+
+    `subtype` — фильтр по категории состояния (необязательно): «есть хотя
+    бы одно безумие» и т.п. Пусто — считаются все состояния.
+    Нужно для «можете взять «Долг», чтобы сбросить 1 состояние» (3013).
+    """
+
+    type: Literal["conditions_at_least"] = "conditions_at_least"
+    amount: int
+    subtype: ConditionCategory | None = None
+
+
 class LocationTypeCondition(ConditionBase):
     """Локация сыщика указанного типа: city/wild/sea (type=location_type)."""
 
@@ -229,11 +242,26 @@ class CtxEqualsCondition(ConditionBase):
 
     Например, ветвление контакта по зоне:
     `{"type": "ctx_equals", "field": "zone", "value": "Море"}`.
+    `value` может быть ссылкой (`$choice.symbol` и т.п.).
     """
 
     type: Literal["ctx_equals"] = "ctx_equals"
     field: str
     value: str
+
+
+class OmenSymbolMatchesCondition(ConditionBase):
+    """Знак равен текущему знамению (type=omen_symbol_matches).
+
+    `symbol` — знак (`"красный"` / `"red"`) или ссылка на контекст
+    (`"$choice.symbol"` — знак выбранных врат: 3033 «То, что гложет»).
+    Текущее знамение берётся из состояния партии (`omen`), поэтому условие
+    работает и после паузы на выбор игрока (в контексте ответа
+    `omen_symbol` не хранится). «Знак отличается» — через `not`.
+    """
+
+    type: Literal["omen_symbol_matches"] = "omen_symbol_matches"
+    symbol: str
 
 
 class MysteryAtLeastCondition(ConditionBase):
@@ -389,6 +417,8 @@ CONDITION_MODELS = (
     RoundAtLeastCondition,
     CtxSetCondition,
     CtxEqualsCondition,
+    OmenSymbolMatchesCondition,
+    ConditionsAtLeastCondition,
     MysteryAtLeastCondition,
     MysteryProgressAtLeastCondition,
     AncientAwakenedCondition,
@@ -613,17 +643,23 @@ class DiscardConditionStep(TargetedStep):
     """Сбросить состояние (op=discard_condition).
 
     Указывается `name` или категория `subtype` (`ConditionCategory`).
+    `select: true` — без `name`/`subtype`: игрок сам выбирает, какое своё
+    состояние сбросить (`pending kind="condition"`, ответ
+    `choice={"condition": "<имя состояния>"}`) — «сбросьте 1 состояние»
+    (3013 «У всего есть цена»).
     """
 
     op: Literal["discard_condition"] = "discard_condition"
     name: str = ""
     subtype: ConditionCategory | None = None
+    select: bool = False
 
     @model_validator(mode="after")
     def _require_name_or_subtype(self) -> "DiscardConditionStep":
-        """Нельзя сбросить «что-то» — нужен name или subtype."""
-        if not self.name and not self.subtype:
-            raise ValueError("discard_condition: нужен name или subtype")
+        """Нельзя сбросить «что-то» — нужен name, subtype или select."""
+        if not self.name and not self.subtype and not self.select:
+            raise ValueError(
+                "discard_condition: нужен name, subtype или select=true")
         return self
 
 
@@ -753,6 +789,24 @@ SpawnLocationFilter = Literal[
 ]
 
 
+class EachLocationMonster(BaseModel):
+    """Фильтр `each_location` «локации с монстром» (3028 «Призыв Старцев»).
+
+    `monster` — имя монстра (без учёта регистра): подходят локации, где
+    лежит хотя бы один такой монстр. «Выложите по 1 монстру в каждую
+    локацию, где есть культист» → `{"monster": "Культист"}`.
+    """
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    monster: str
+
+
+# Фильтр локаций для `spawn_monster.each_location`: строка-предустановка
+# (тип локации/врата) или модель «локации с указанным монстром».
+EachLocationFilter = Union[SpawnLocationFilter, EachLocationMonster]
+
+
 class SpawnMonsterStep(StepBase):
     """Выложить монстра(ов) на поле (op=spawn_monster).
 
@@ -760,14 +814,15 @@ class SpawnMonsterStep(StepBase):
     `gate`). `each_location` — фильтр локаций: выложить по `count`
     монстров в КАЖДУЮ подходящую локацию поля (`named_city` — именные
     города: 1231 «Знамения Каркозы»; `city`/`wild`/`sea` — по типу
-    локации; `gate` — локации с открытыми вратами). Монстр берётся: по
+    локации; `gate` — локации с открытыми вратами; `{"monster": "…"}` —
+    локации, где лежит такой монстр: 3028). Монстр берётся: по
     карте (`card_id`/`card_external_id`), по имени `name` (параметры
     `toughness`/`epic`) или вслепую из колоды обычных монстров.
     """
 
     op: Literal["spawn_monster"] = "spawn_monster"
     location: str | None = None
-    each_location: SpawnLocationFilter | None = None
+    each_location: EachLocationFilter | None = None
     count: int | Ref = 1
     card_id: int | None = None
     # Версионируемая разметка ссылается на карту по `external_id`
@@ -781,12 +836,19 @@ class SpawnMonsterStep(StepBase):
 
 
 class HealMonsterStep(StepBase):
-    """Восстановить здоровье монстра (op=heal_monster)."""
+    """Восстановить здоровье монстра (op=heal_monster).
+
+    `token_id` — монстр (по умолчанию `ctx.monster_token_id`); `amount` —
+    сколько ран снять; `full` — восстановить полностью; `all` — все
+    монстры на поле («Каждый монстр восстанавливает всё своё здоровье»,
+    3004 «Тёмная сила»): `token_id` игнорируется.
+    """
 
     op: Literal["heal_monster"] = "heal_monster"
     token_id: Ref | None = None
     amount: int | Ref = 0
     full: bool = False
+    all: bool = False
 
 
 class MoveMonsterStep(StepBase):

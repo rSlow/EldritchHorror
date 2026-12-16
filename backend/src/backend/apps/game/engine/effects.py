@@ -191,6 +191,13 @@ class EffectContext(BaseModel):
     target_player_id: int | None = None
     source_card_id: int | None = None
     monster_token_id: int | None = None
+    # Паспорт монстра (заполняется выбором монстра/победой в бою): нужен
+    # разметке «потеряйте здоровье, равное стойкости» (3032) и слухам
+    # «если побеждён этот монстр» (3041/3049/3051).
+    monster_name: str = ""
+    monster_epic: bool = False
+    monster_toughness: int | None = None
+    monster_card_external_id: int | None = None
     location: str = ""
     zone: str | None = None
     # Код колоды контакта (EncounterDeck.code), напр. "otherworld" —
@@ -611,9 +618,17 @@ def bind_deferred(
     (`keep=("monster_token_id",)`) → выбор локации, а шаги локации
     ссылаются на `$choice.monster_token_id` и `$choice.location`.
     Нерезолвящиеся ссылки остаются строками.
+
+    `keep` перечисляет ключи нового выбора, ссылки на которые НЕ
+    подставляются: `$choice.<ключ>` и `$ctx.<ключ>` (последние — поля
+    контекста, которые заполнит сам выбор: например, «паспорт» монстра
+    `monster_toughness` после `choose_monster`, 3032).
     """
     if isinstance(value, str):
         if value.startswith("$ctx."):
+            key = value[len("$ctx."):].split(".")[0]
+            if key in keep:
+                return value
             return _resolve(value, ctx)
         if value.startswith("$choice."):
             key = value[len("$choice."):].split(".")[0]
@@ -1857,7 +1872,26 @@ def _op_discard_condition(game, step: effect_models.DiscardConditionStep, ctx: E
     """
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
-    name = step.name
+    name = _resolve(step.name, ctx) or ""
+    if not name and not step.subtype and step.select:
+        # «Сбросьте 1 состояние» — игрок сам выбирает, какое (3013)
+        from apps.game.engine import reactions
+
+        options = inv.inventory.condition_names()
+        if not options:
+            return log_models.DiscardConditionLog(player_id=pid)
+        continuation = {
+            "op": "discard_condition", "name": "$choice.condition",
+            "target": "self",
+        }
+        pending = reactions.build_condition_pending(
+            game, player_id=pid, options=options, steps=[continuation],
+            prompt="Какое состояние сбросить?",
+            location=ctx.location or None,
+            **_deferred_ids(ctx),
+        )
+        return log_models.DiscardConditionLog(
+            player_id=pid, pending=True, pending_id=pending.id)
     removed_item = None
     if not name and step.subtype:
         for item in reversed(inv.inventory.conditions):
@@ -2176,11 +2210,21 @@ def _spawn_locations(state, filt: str) -> list[str]:
 
     `named_city` — именные города (`world.named_cities`: Аркхэм, Лондон, …;
     «Клетка N» — нет); `city`/`wild`/`sea` — по типу локации
-    (`WorldLocation.type`); `gate` — локации с открытыми вратами.
+    (`WorldLocation.type`); `gate` — локации с открытыми вратами;
+    `EachLocationMonster` (`{"monster": "Культист"}`) — локации, где лежит
+    хотя бы один монстр с таким именем (3028 «Призыв Старцев»).
     Возвращает отсортированный список id локаций (пусто — подходящих нет).
     """
     from apps.game.engine import world as world_mod
 
+    if isinstance(filt, effect_models.EachLocationMonster):
+        wanted = (filt.monster or "").strip().lower()
+        if not wanted:
+            return []
+        return sorted({
+            m.location_id for m in state.monsters
+            if m.location_id and (m.name or "").strip().lower() == wanted
+        })
     if filt == "named_city":
         return world_mod.named_cities(state.world)
     if filt == "gate":
@@ -2320,10 +2364,27 @@ def _op_heal_monster(
     token_id = _resolve(step.token_id, ctx)
     if token_id is None:
         token_id = ctx.monster_token_id
-    if token_id is None:
-        raise EffectError("Не указан монстр для восстановления")
     state = _state(game)
     monsters = list(state.monsters)
+    if step.all:
+        # «Каждый монстр восстанавливает всё своё здоровье» (3004)
+        amount = _amount(step.amount, ctx)
+        token_ids: list[int] = []
+        healed_total = 0
+        for monster in monsters:
+            before = monster.current_health
+            if step.full:
+                monster.current_health = 0
+            else:
+                monster.current_health = max(0, before - amount)
+            token_ids.append(monster.token_id)
+            healed_total += before - monster.current_health
+        state.monsters = monsters
+        _save_state(game, state)
+        return log_models.HealMonsterLog(
+            token_ids=token_ids, healed_total=healed_total)
+    if token_id is None:
+        raise EffectError("Не указан монстр для восстановления")
     target = None
     for m in monsters:
         if m.token_id == int(token_id):
@@ -3259,7 +3320,11 @@ def _op_choose_monster(
         raise EffectError("Не указан сыщик для выбора монстра")
 
     steps = [
-        bind_deferred(s.model_dump(), ctx, keep=("monster_token_id",))
+        bind_deferred(
+            s.model_dump(), ctx,
+            keep=("monster_token_id", "monster_toughness", "monster_name",
+                  "monster_epic"),
+        )
         for s in step.steps
     ]
     if len(options) == 1:
@@ -3267,6 +3332,10 @@ def _op_choose_monster(
         local = EffectContext.from_any(ctx)
         local.choice = Choice(monster_token_id=token_id)
         local.monster_token_id = token_id
+        chosen = candidates[0]
+        local.monster_name = chosen.name or ""
+        local.monster_epic = bool(chosen.epic)
+        local.monster_toughness = int(chosen.toughness or 0)
         if not local.location:
             local.location = (
                 candidates[0].location_id if step.any_location else loc)
@@ -4824,11 +4893,40 @@ def evaluate_condition(
     if ctype == "ctx_equals":
         # Не требует сыщика: сравнение поля контекста (напр. зона контакта
         # или значение безысходности). Числа сравниваем и со строками.
+        # `value` может быть ссылкой (`$choice.symbol` против `omen_symbol`:
+        # 3033 «То, что гложет»).
         value = _resolve(f"$ctx.{condition.field}", ctx)
-        return value == condition.value or str(value) == str(condition.value)
+        expected = condition.value
+        if isinstance(expected, str) and expected.startswith("$"):
+            expected = _resolve(expected, ctx)
+        return value == expected or str(value) == str(expected)
     if ctype == "ancient_awakened":
         # Не требует сыщика: пробуждение Древнего (doom дошёл до нуля).
         return bool(_state(game).ancient_awakened)
+    if ctype == "omen_symbol_matches":
+        # Не требует сыщика: знак совпадает с текущим знамением (3033).
+        # Знамение берём из состояния — переживает паузу на выбор врат.
+        from apps.game.engine import mythos as mythos_mod
+
+        state = _state(game)
+        omen_now = _omen_symbol_of(state)
+        matched = mythos_mod.normalize_symbol(
+            _resolve(condition.symbol, ctx), omen=omen_now)
+        return bool(matched) and matched == omen_now
+    if ctype == "encounter_deck_empty":
+        # Не требует сыщика: колода контактов пуста — нет ни неоткрытых
+        # карт, ни сброса (3043 «Тайны прошлого»: поражение).
+        from apps.game.engine import state as state_mod
+
+        state = _state(game)
+        raw_deck = (condition.deck or "").strip()
+        try:
+            deck_kind = state_mod.EncounterDeck(raw_deck)
+        except ValueError as exc:
+            raise EffectError(
+                f"Неизвестная колода контактов: {raw_deck}") from exc
+        deck = state.encounter_decks.get(deck_kind)
+        return deck is None or deck.is_empty()
     if ctype == "mystery_at_least":
         # Не требует сыщика: сколько тайн разгадано.
         ms = _state(game).mysteries
@@ -4974,6 +5072,11 @@ def evaluate_condition(
 
     if ctype == "has_condition":
         return inv.inventory.has_condition(condition.name)
+    if ctype == "conditions_at_least":
+        count = sum(
+            1 for c in inv.inventory.conditions
+            if _item_matches(c, condition.subtype))
+        return count >= condition.amount
     if ctype == "has_item":
         bucket = _item_bucket(condition.item_type)
         items = getattr(inv.inventory, bucket)

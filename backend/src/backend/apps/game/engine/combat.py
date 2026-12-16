@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from apps.game.models import Game
+from apps.game.models import Card, Game
 from apps.game.engine.results import (
     CardEffectRun,
     CombatAftermathResult,
@@ -738,11 +738,22 @@ def _apply_defeat_effects(
 
     res = effect_hooks.apply_monster_defeat(
         game, monster, player_id=player_id, rng=rng)
+    external_id = None
+    if monster.card_id:
+        card = Card.objects.filter(id=monster.card_id).first()
+        if card is not None:
+            external_id = card.external_id
     effect_hooks.apply_ongoing_trigger(
         game, EffectTrigger.ON_DEFEAT,
         ctx=effects.EffectContext(
             player_id=player_id, location=monster.location_id,
-            monster_token_id=monster.token_id),
+            monster_token_id=monster.token_id,
+            # Паспорт побеждённого монстра — слухам вида «если этот монстр
+            # побеждён, прекратите этот слух» (3041/3049/3051)
+            monster_name=monster.name or "",
+            monster_epic=bool(monster.epic),
+            monster_toughness=int(monster.toughness or 0),
+            monster_card_external_id=external_id),
     )
     if res.applied or res.error:
         return res

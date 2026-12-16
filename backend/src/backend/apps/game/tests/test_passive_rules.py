@@ -193,6 +193,12 @@ class MythosPassiveMarkupTests(PassiveRulesBase):
             self.game, [{"op": "close_gate", "location": "arkham"}])
         self.assertTrue(logs[0].forbidden)
 
+    def test_3043_real_markup_forbids_expedition(self):
+        self.activate(
+            self.make_mythos(self._load(3043), name="Тайны прошлого"))
+        self.assertTrue(
+            effect_hooks.ongoing_has_passive_op(self.game, "forbid_expedition"))
+
 
 class ForbidExpeditionTests(PassiveRulesBase):
     """3043 «Тайны прошлого»: нельзя разыгрывать экспедиционные контакты."""

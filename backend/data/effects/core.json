@@ -5685,6 +5685,16 @@
     ],
     "trigger": "on_mythos"
   },
+  "3004": {
+    "steps": [
+      {
+        "all": true,
+        "full": true,
+        "op": "heal_monster"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
   "3005": {
     "steps": [
       {
@@ -5790,6 +5800,41 @@
         "op": "gain_item",
         "subtype": "Союзник",
         "target": "self"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3013": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "condition": {
+              "amount": 1,
+              "type": "conditions_at_least"
+            },
+            "op": "if",
+            "then": [
+              {
+                "op": "optional",
+                "prompt": "Взять состояние «Долг», чтобы сбросить 1 состояние?",
+                "steps": [
+                  {
+                    "op": "discard_condition",
+                    "select": true,
+                    "target": "self"
+                  },
+                  {
+                    "code": "debt",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       }
     ],
     "trigger": "on_mythos"
@@ -5935,12 +5980,75 @@
     ],
     "trigger": "passive"
   },
+  "3028": {
+    "steps": [
+      {
+        "each_location": {
+          "monster": "Культист"
+        },
+        "op": "spawn_monster"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
   "3029": {
     "steps": [
       {
         "code": "debt",
         "op": "gain_condition",
         "target": "self"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3032": {
+    "steps": [
+      {
+        "any_location": true,
+        "op": "choose_monster",
+        "prompt": "Какого монстра сбросить?",
+        "steps": [
+          {
+            "op": "remove_monster",
+            "token_id": "$choice.monster_token_id"
+          },
+          {
+            "health": "$ctx.monster_toughness",
+            "op": "lose",
+            "target": "self"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3033": {
+    "steps": [
+      {
+        "op": "choose_gate",
+        "prompt": "Выберите врата, которые сбросить",
+        "steps": [
+          {
+            "location": "$choice.location",
+            "op": "discard_gates"
+          },
+          {
+            "condition": {
+              "of": {
+                "symbol": "$choice.symbol",
+                "type": "omen_symbol_matches"
+              },
+              "type": "not"
+            },
+            "op": "if",
+            "then": [
+              {
+                "amount": 1,
+                "op": "modify_doom"
+              }
+            ]
+          }
+        ]
       }
     ],
     "trigger": "on_mythos"
@@ -6088,6 +6196,130 @@
       }
     ],
     "trigger": "passive"
+  },
+  "3041": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "condition": {
+              "field": "monster_card_external_id",
+              "type": "ctx_equals",
+              "value": "3902"
+            },
+            "op": "if",
+            "then": [
+              {
+                "op": "discard_ongoing"
+              }
+            ]
+          }
+        ],
+        "trigger": "on_defeat"
+      }
+    ],
+    "steps": [
+      {
+        "card_external_id": 3902,
+        "location": "space-9",
+        "op": "spawn_monster"
+      }
+    ],
+    "trigger": "on_enter"
+  },
+  "3043": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "deck": "expedition",
+            "op": "remove_encounter_cards",
+            "shuffle": true
+          },
+          {
+            "condition": {
+              "deck": "expedition",
+              "type": "encounter_deck_empty"
+            },
+            "op": "if",
+            "then": [
+              {
+                "op": "end_game",
+                "reason": "Колода экспедиционных контактов пуста",
+                "result": "defeat"
+              }
+            ]
+          }
+        ],
+        "trigger": "on_reckoning"
+      }
+    ],
+    "steps": [
+      {
+        "op": "forbid_expedition"
+      }
+    ],
+    "trigger": "passive"
+  },
+  "3049": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "condition": {
+              "field": "monster_card_external_id",
+              "type": "ctx_equals",
+              "value": "3906"
+            },
+            "op": "if",
+            "then": [
+              {
+                "op": "discard_ongoing"
+              }
+            ]
+          }
+        ],
+        "trigger": "on_defeat"
+      }
+    ],
+    "steps": [
+      {
+        "card_external_id": 3906,
+        "location": "space-21",
+        "op": "spawn_monster"
+      }
+    ],
+    "trigger": "on_enter"
+  },
+  "3051": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "condition": {
+              "field": "monster_card_external_id",
+              "type": "ctx_equals",
+              "value": "3908"
+            },
+            "op": "if",
+            "then": [
+              {
+                "op": "discard_ongoing"
+              }
+            ]
+          }
+        ],
+        "trigger": "on_defeat"
+      }
+    ],
+    "steps": [
+      {
+        "card_external_id": 3908,
+        "location": "space-4",
+        "op": "spawn_monster"
+      }
+    ],
+    "trigger": "on_enter"
   },
   "3602": {
     "back": {
