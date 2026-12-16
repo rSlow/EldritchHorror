@@ -847,6 +847,11 @@ class OptionalCost(BaseModel):
     clues: CostAmount | None = None
     focus: CostAmount | None = None
     resources: CostAmount | None = None
+    # Цена здоровьем/рассудком («теряет здоровье, равное …»): при
+    # `joint=true` платит группа (см. `OptionalStep.joint_exclude_self`;
+    # 3154 «Вместе мы выстоим»), иначе — сам сыщик.
+    health: CostAmount | None = None
+    sanity: CostAmount | None = None
     item_type: ItemType | None = None
     subtype: TraitTag | None = None
 
@@ -1150,6 +1155,9 @@ class PendingChoice(BaseModel):
     # общего числа улик всех сыщиков (сначала ведущий, затем остальные;
     # 3007 «Всё напрасно», 3026 «Извне»).
     joint: bool = False
+    # kind="optional": при `joint` отвечающий сыщик в оплате НЕ участвует
+    # (платят только «остальные»: 3154 «Вместе мы выстоим»).
+    joint_exclude_self: bool = False
     player_id: int
     card_id: int | None = None
     side: int = 0

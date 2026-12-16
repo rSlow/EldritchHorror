@@ -256,6 +256,7 @@ def build_optional_pending(
     use_options: list[str] | None = None,
     replace_id: str | None = None,
     joint: bool = False,
+    joint_exclude_self: bool = False,
     source_card_id: int | None = None,
     ongoing_card_id: int | None = None,
     adventure_card_id: int | None = None,
@@ -273,12 +274,15 @@ def build_optional_pending(
     `adventure_card_id` — карта-источник отложенных шагов (для
     `flip_self`/`discard_self` и `$ctx.*`-ссылок). `joint` — «сыщики
     совместно тратят улики»: цена в уликах платится из общего числа улик
-    группы (3007/3026).
+    группы (3007/3026); `joint_exclude_self` — отвечающий в оплате не
+    участвует (3154: платят «остальные»; цена может быть и здоровьем/
+    рассудком).
     """
     pending = PendingChoice(
         id=uuid.uuid4().hex,
         kind="optional",
         joint=joint,
+        joint_exclude_self=bool(joint_exclude_self),
         player_id=player_id,
         steps=list(steps or []),
         else_steps=list(else_steps or []),
@@ -1298,6 +1302,52 @@ def _resolve_optional(
             if inv.inventory.resource_count() < amount:
                 raise ReactionError("Недостаточно ресурсов для оплаты")
             inv.inventory.spend_resources(amount)
+        if cost is not None and cost.health is not None:
+            amount = int(cost.health)
+            if pending.joint:
+                try:
+                    log.extend(effects.pay_group_stat(
+                        game, "health", amount,
+                        first_player_id=player_id,
+                        exclude_player_id=(
+                            player_id if pending.joint_exclude_self else None),
+                    ))
+                except effects.EffectError:
+                    raise ReactionError(
+                        "Недостаточно здоровья для совместной оплаты")
+                inv = get_investigator(game, player_id) or inv
+            else:
+                if inv.health < amount:
+                    raise ReactionError("Недостаточно здоровья для оплаты")
+                inv.health -= amount
+                if inv.health <= 0:
+                    inv.defeated = True
+                log.append(log_models.LoseLog(
+                    player_id=player_id, health=inv.health,
+                    sanity=inv.sanity, defeated=inv.defeated))
+        if cost is not None and cost.sanity is not None:
+            amount = int(cost.sanity)
+            if pending.joint:
+                try:
+                    log.extend(effects.pay_group_stat(
+                        game, "sanity", amount,
+                        first_player_id=player_id,
+                        exclude_player_id=(
+                            player_id if pending.joint_exclude_self else None),
+                    ))
+                except effects.EffectError:
+                    raise ReactionError(
+                        "Недостаточно рассудка для совместной оплаты")
+                inv = get_investigator(game, player_id) or inv
+            else:
+                if inv.sanity < amount:
+                    raise ReactionError("Недостаточно рассудка для оплаты")
+                inv.sanity -= amount
+                if inv.sanity <= 0:
+                    inv.defeated = True
+                log.append(log_models.LoseLog(
+                    player_id=player_id, health=inv.health,
+                    sanity=inv.sanity, defeated=inv.defeated))
         if cost is not None and cost.item_type is not None:
             bucket = effects._item_bucket(cost.item_type)
             items = getattr(inv.inventory, bucket)
@@ -1319,6 +1369,7 @@ def _resolve_optional(
             cost is not None
             and (cost.clues is not None or cost.focus is not None
                  or cost.resources is not None
+                 or cost.health is not None or cost.sanity is not None
                  or cost.item_type is not None)
         )
         if pending.joint and cost is not None and cost.clues is not None:
@@ -1328,13 +1379,15 @@ def _resolve_optional(
         save_investigator(game, player_id, inv)
 
         try:
-            log = effects.apply_steps(game, pending.steps, ctx)
+            log = list(log) + list(effects.apply_steps(
+                game, pending.steps, ctx))
         except effects.EffectError as e:
             raise ReactionError(str(e))
     elif pending.else_steps:
         # Отказ: «В противном случае …»
         try:
-            log = effects.apply_steps(game, pending.else_steps, ctx)
+            log = list(log) + list(effects.apply_steps(
+                game, pending.else_steps, ctx))
         except effects.EffectError as e:
             raise ReactionError(str(e))
 

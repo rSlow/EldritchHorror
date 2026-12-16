@@ -1,4 +1,56 @@
 {
+  "328": {
+    "front": {
+      "steps": [
+        {
+          "count": 3,
+          "op": "look_gate_tokens",
+          "prompt": "Положите любые из них под низ стопки врат, остальные верните наверх в любом порядке"
+        },
+        {
+          "op": "discard_self"
+        }
+      ],
+      "trigger": "on_acquire"
+    }
+  },
+  "955": {
+    "back": {
+      "steps": [
+        {
+          "count": 2,
+          "op": "look_gate_tokens",
+          "prompt": "Положите любые из них под низ стопки врат, остальные верните наверх в любом порядке",
+          "steps": [
+            {
+              "op": "flip_self"
+            }
+          ]
+        }
+      ],
+      "trigger": "passive"
+    },
+    "front": {
+      "extra": [
+        {
+          "steps": [
+            {
+              "op": "reveal_other_condition"
+            }
+          ],
+          "trigger": "passive"
+        }
+      ],
+      "steps": [
+        {
+          "amount": 1,
+          "op": "reroll_dice",
+          "skill": "Знания"
+        }
+      ],
+      "trigger": "on_check"
+    }
+  },
   "3150": {
     "steps": [
       {
@@ -179,6 +231,74 @@
       }
     ],
     "trigger": "on_mythos"
+  },
+  "3154": {
+    "trigger": "on_mythos",
+    "steps": [
+      {
+        "op": "count",
+        "what": "investigators",
+        "store_as": "n_inv"
+      },
+      {
+        "op": "optional",
+        "target": "self",
+        "joint": true,
+        "joint_exclude_self": true,
+        "cost": {
+          "health": "$ctx.n_inv"
+        },
+        "prompt": "Остальные сыщики совместно теряют здоровье, равное [число сыщиков], чтобы ведущий сыщик не потерял всё здоровье?",
+        "steps": [
+          {
+            "op": "log",
+            "message": "Остальные сыщики совместно потеряли здоровье"
+          }
+        ],
+        "else": [
+          {
+            "op": "count",
+            "what": "health",
+            "target": "self",
+            "store_as": "lead_health"
+          },
+          {
+            "op": "lose",
+            "target": "self",
+            "health": "$ctx.lead_health"
+          }
+        ]
+      },
+      {
+        "op": "optional",
+        "target": "self",
+        "joint": true,
+        "joint_exclude_self": true,
+        "cost": {
+          "sanity": "$ctx.n_inv"
+        },
+        "prompt": "Остальные сыщики совместно теряют рассудок, равный [числу сыщиков], чтобы ведущий сыщик не потерял весь рассудок?",
+        "steps": [
+          {
+            "op": "log",
+            "message": "Остальные сыщики совместно потеряли рассудок"
+          }
+        ],
+        "else": [
+          {
+            "op": "count",
+            "what": "sanity",
+            "target": "self",
+            "store_as": "lead_sanity"
+          },
+          {
+            "op": "lose",
+            "target": "self",
+            "sanity": "$ctx.lead_sanity"
+          }
+        ]
+      }
+    ]
   },
   "3155": {
     "steps": [
@@ -688,21 +808,6 @@
     ],
     "trigger": "on_encounter"
   },
-  "328": {
-    "front": {
-      "steps": [
-        {
-          "count": 3,
-          "op": "look_gate_tokens",
-          "prompt": "Положите любые из них под низ стопки врат, остальные верните наверх в любом порядке"
-        },
-        {
-          "op": "discard_self"
-        }
-      ],
-      "trigger": "on_acquire"
-    }
-  },
   "4528": {
     "back": {
       "steps": [
@@ -876,43 +981,6 @@
           "amount": 2,
           "op": "bonus_dice",
           "skill": "Воля"
-        }
-      ],
-      "trigger": "on_check"
-    }
-  },
-  "955": {
-    "back": {
-      "steps": [
-        {
-          "count": 2,
-          "op": "look_gate_tokens",
-          "prompt": "Положите любые из них под низ стопки врат, остальные верните наверх в любом порядке",
-          "steps": [
-            {
-              "op": "flip_self"
-            }
-          ]
-        }
-      ],
-      "trigger": "passive"
-    },
-    "front": {
-      "extra": [
-        {
-          "steps": [
-            {
-              "op": "reveal_other_condition"
-            }
-          ],
-          "trigger": "passive"
-        }
-      ],
-      "steps": [
-        {
-          "amount": 1,
-          "op": "reroll_dice",
-          "skill": "Знания"
         }
       ],
       "trigger": "on_check"

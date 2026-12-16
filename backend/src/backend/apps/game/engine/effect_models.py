@@ -1983,6 +1983,12 @@ class OptionalStep(TargetedStep):
     платится из ОБЩЕГО числа улик всех сыщиков (сначала ведущий, затем
     остальные; ответ даёт ведущий сыщик). Цена считается доступной, если
     улик хватает всей группе (3007 «Всё напрасно», 3026 «Извне»).
+
+    `joint_exclude_self: true` (вместе с `joint`) — отвечающий сыщик в
+    оплате НЕ участвует, платят только «остальные» (3154 «Вместе мы
+    выстоим»: ведущий не скидывается). Цена может быть и здоровьем/
+    рассудком (`cost.health`/`cost.sanity`): `joint` — общий запас группы
+    (с учётом `joint_exclude_self`), без `joint` — платит сам сыщик.
     """
 
     op: Literal["optional"] = "optional"
@@ -1991,6 +1997,7 @@ class OptionalStep(TargetedStep):
     steps: list["Step"] = Field(default_factory=list)
     else_steps: list["Step"] = Field(default_factory=list, alias="else")
     joint: bool = False
+    joint_exclude_self: bool = False
 
 
 class ChooseGateTokenStep(StepBase):

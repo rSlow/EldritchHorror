@@ -427,6 +427,86 @@ def pay_clues(
     return (clues, sanity)
 
 
+def _joint_stat_pool(
+    game: Game, kind: str, *, exclude_player_id: int | None = None
+) -> int:
+    """Суммарный запас здоровья/рассудка группы для совместной оплаты.
+
+    kind — "health" | "sanity"; выбывшие (`defeated`) не считаются.
+    `exclude_player_id` — кого исключить из плательщиков (3154: ведущий,
+    который отвечает на выбор, не платит).
+    """
+    state = _state(game)
+    total = 0
+    for pid_str, inv in state.investigators.items():
+        if (exclude_player_id is not None
+                and int(pid_str) == int(exclude_player_id)):
+            continue
+        if inv.defeated:
+            continue
+        total += inv.health if kind == "health" else inv.sanity
+    return total
+
+
+def pay_group_stat(
+    game: Game,
+    kind: str,
+    amount: int,
+    *,
+    first_player_id: int | None = None,
+    exclude_player_id: int | None = None,
+) -> list[log_models.LoseLog]:
+    """Совместная трата здоровья/рассудка («остальные сыщики совместно…»).
+
+    Списывает суммарно `amount` здоровья (`kind="health"`) или рассудка
+    (`kind="sanity"`): первым платит `first_player_id` (если он не
+    исключён), затем остальные сыщики в порядке партии; каждый отдаёт
+    сколько может, но не больше остатка долга. Достигшие нуля помечаются
+    выбывшими (`defeated`). Возвращает список логов потерь (`LoseLog`).
+    Нехватка у группы — `EffectError` (3154 «Вместе мы выстоим»).
+    """
+    state = _state(game)
+    need = max(0, int(amount or 0))
+    if need <= 0:
+        return []
+    order: list[int] = []
+    if (first_player_id is not None
+            and int(first_player_id) != exclude_player_id):
+        order.append(int(first_player_id))
+    for pid_str in state.investigators:
+        pid = int(pid_str)
+        if pid == exclude_player_id or pid in order:
+            continue
+        order.append(pid)
+    logs: list[log_models.LoseLog] = []
+    left = need
+    for pid in order:
+        if left <= 0:
+            break
+        inv = state.investigators.get(pid)
+        if inv is None or inv.defeated:
+            continue
+        have = inv.health if kind == "health" else inv.sanity
+        take = min(have, left)
+        if take <= 0:
+            continue
+        if kind == "health":
+            inv.health -= take
+        else:
+            inv.sanity -= take
+        if inv.health <= 0 or inv.sanity <= 0:
+            inv.defeated = True
+        _save_inv(game, pid, inv)
+        left -= take
+        logs.append(log_models.LoseLog(
+            player_id=pid, health=inv.health, sanity=inv.sanity,
+            defeated=inv.defeated))
+    if left > 0:
+        raise EffectError(
+            "Недостаточно здоровья или рассудка для совместной оплаты")
+    return logs
+
+
 def group_clue_count(game: Game) -> int:
     """Сколько улик у всех сыщиков вместе (совместная трата, 3007/3026).
 
@@ -640,7 +720,7 @@ def _resolve_cost(cost: Any, ctx: EffectContext) -> OptionalCost | None:
     if not isinstance(cost, OptionalCost):
         cost = OptionalCost.model_validate(cost)
     data = cost.model_dump()
-    for key in ("clues", "focus", "resources"):
+    for key in ("clues", "focus", "resources", "health", "sanity"):
         value = data.get(key)
         if isinstance(value, str) and value.startswith("$"):
             resolved = _resolve(value, ctx)
@@ -5987,6 +6067,26 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
         if (cost.resources is not None
                 and inv.inventory.resource_count() < cost.resources):
             return _skip_with_else("недостаточно resources")
+        if cost.health is not None:
+            if step.joint:
+                # Совместная оплата здоровьем: общий запас группы (при
+                # `joint_exclude_self` — без отвечающего сыщика; 3154).
+                pool = _joint_stat_pool(
+                    game, "health",
+                    exclude_player_id=(pid if step.joint_exclude_self else None))
+            else:
+                pool = inv.health
+            if pool < cost.health:
+                return _skip_with_else("недостаточно здоровья")
+        if cost.sanity is not None:
+            if step.joint:
+                pool = _joint_stat_pool(
+                    game, "sanity",
+                    exclude_player_id=(pid if step.joint_exclude_self else None))
+            else:
+                pool = inv.sanity
+            if pool < cost.sanity:
+                return _skip_with_else("недостаточно рассудка")
         if cost.item_type is not None:
             bucket = _item_bucket(cost.item_type)
             items = getattr(inv.inventory, bucket)
@@ -6016,6 +6116,7 @@ def _op_optional(game, step: effect_models.OptionalStep, ctx: EffectContext):
         monster_token_id=ctx.monster_token_id,
         use_options=list(ctx.use_options),
         joint=bool(step.joint),
+        joint_exclude_self=bool(step.joint_exclude_self),
         replace_id=active_combat.id if active_combat else None,
         **_deferred_ids(ctx),
     )

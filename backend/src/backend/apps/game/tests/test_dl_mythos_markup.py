@@ -1,8 +1,8 @@
 """Тесты разметки карт Мифа Мира грёз (dl) и механик блока 21.
 
 Карты Мифа «Мир грёз» (`data/effects/dl.json`): 3150–3157, 3159, 3160,
-3162–3173 (отложены 3154 «Вместе мы выстоим» и 3166 «Нет пути назад» —
-см. `docs/backlog.md`). Механики блока: `count what=health/sanity/focus`,
+3162–3173 (3154 «Вместе мы выстоим» размечена в блоке 23; отложена только
+3166 «Нет пути назад» — см. `docs/backlog.md`). Механики блока: `count what=health/sanity/focus`,
 `discard_items all=true`, `choose_player condition/most_items`, условия
 `alone` и `location_has_item`, операции `discard_portals`/`spawn_portal`/
 `shuffle_gates`/`gate_token_location`, `open_gate from_discard` (+`count`,
@@ -974,3 +974,170 @@ class DlMythosMarkupTests(DlMythosBase):
         self.assertEqual(pending.cost.clues, 1)
         reactions.resolve(self.game, pending.player_id, pending.id, apply=True)
         self.assertEqual(self.state()["rumors"], [])
+
+
+class DlJointHealth3154Tests(DlMythosBase):
+    """Совместная трата здоровья/рассудка + разметка 3154.
+
+    Механики блока 23: `OptionalCost.health`/`sanity`,
+    `OptionalStep.joint_exclude_self` (при `joint` отвечающий в оплате не
+    участвует — платят «остальные»), `effects._joint_stat_pool`,
+    `effects.pay_group_stat`; цена `optional` может быть и личной
+    (без `joint` — платит сам сыщик).
+    """
+
+    def _apply(self, steps, *, player_id=None, **ctx):
+        return effects.apply_steps(
+            self.game, steps,
+            {"player_id": player_id or self.player.id, **ctx})
+
+    def _set_stats(self, player_id: int, **fields) -> None:
+        inv = self._inv_of(player_id)
+        inv.update(fields)
+        self.game.save(update_fields=["state"])
+
+    def _other(self, *, health: int, sanity: int) -> Player:
+        player = self._add_investigator("london")
+        self._set_stats(player.id, health=health, sanity=sanity)
+        return player
+
+    def test_joint_health_paid_by_others_excluding_responder(self):
+        self._set_stats(self.player.id, health=5, sanity=5)
+        other = self._other(health=4, sanity=4)
+        self._apply([
+            {"op": "optional", "target": "self", "joint": True,
+             "joint_exclude_self": True, "cost": {"health": 2},
+             "prompt": "Остальные скидываются здоровьем?",
+             "steps": [{"op": "log", "message": "paid"}]},
+        ])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertTrue(pending.joint)
+        self.assertTrue(pending.joint_exclude_self)
+        self.assertEqual(pending.cost.health, 2)
+        res = reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            rng=self._rng(1))
+        self.assertTrue(res.paid)
+        self.assertEqual(self._inv_of(self.player.id)["health"], 5)
+        self.assertEqual(self._inv_of(other.id)["health"], 2)
+        self.assertTrue(any(e.op == "lose" for e in res.log))
+
+    def test_joint_health_distributed_across_others(self):
+        self._set_stats(self.player.id, health=5, sanity=5)
+        other1 = self._other(health=1, sanity=4)
+        other2 = self._other(health=4, sanity=4)
+        self._apply([
+            {"op": "optional", "target": "self", "joint": True,
+             "joint_exclude_self": True, "cost": {"health": 3},
+             "prompt": "?"},
+        ])
+        pending = reactions.get_pending(self.game)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            rng=self._rng(1))
+        self.assertEqual(self._inv_of(self.player.id)["health"], 5)
+        self.assertEqual(self._inv_of(other1.id)["health"], 0)
+        self.assertTrue(self._inv_of(other1.id)["defeated"])
+        self.assertEqual(self._inv_of(other2.id)["health"], 2)
+
+    def test_joint_health_insufficient_applies_else(self):
+        self._set_stats(self.player.id, health=5, sanity=5)
+        self._other(health=1, sanity=4)
+        self._apply([
+            {"op": "optional", "target": "self", "joint": True,
+             "joint_exclude_self": True, "cost": {"health": 3},
+             "prompt": "?",
+             "else": [
+                 {"op": "count", "what": "health", "target": "self",
+                  "store_as": "lead_health"},
+                 {"op": "lose", "target": "self",
+                  "health": "$ctx.lead_health"},
+             ]},
+        ])
+        self.assertIsNone(reactions.get_pending(self.game))
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["health"], 0)
+        self.assertTrue(inv["defeated"])
+
+    def test_joint_sanity_paid_by_others(self):
+        self._set_stats(self.player.id, health=5, sanity=5)
+        other = self._other(health=4, sanity=4)
+        self._apply([
+            {"op": "optional", "target": "self", "joint": True,
+             "joint_exclude_self": True, "cost": {"sanity": 2},
+             "prompt": "?"},
+        ])
+        pending = reactions.get_pending(self.game)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            rng=self._rng(1))
+        self.assertEqual(self._inv_of(self.player.id)["sanity"], 5)
+        self.assertEqual(self._inv_of(other.id)["sanity"], 2)
+
+    def test_self_health_cost_in_optional(self):
+        """Без `joint` цену здоровьем платит сам сыщик."""
+        self._set_stats(self.player.id, health=5, sanity=5)
+        self._apply([
+            {"op": "optional", "target": "self",
+             "cost": {"health": 1}, "prompt": "Потратить здоровье?"},
+        ])
+        pending = reactions.get_pending(self.game)
+        self.assertFalse(pending.joint)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            rng=self._rng(1))
+        self.assertEqual(self._inv_of(self.player.id)["health"], 4)
+
+    def test_3154_markup_paid_by_others(self):
+        """3154: ведущий не платит; здоровье и рассудок — отдельные выборы."""
+        self._set_stats(self.player.id, health=5, sanity=5)
+        other1 = self._other(health=4, sanity=4)
+        other2 = self._other(health=4, sanity=4)
+        self._resolve(3154, "Вместе мы выстоим", rng=self._rng(1))
+        # [число сыщиков] = 3 (все сыщики в партии)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.cost.health, 3)
+        self.assertTrue(pending.joint)
+        self.assertTrue(pending.joint_exclude_self)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            rng=self._rng(1))
+        self.assertEqual(self._inv_of(self.player.id)["health"], 5)
+        self.assertEqual(self._inv_of(other1.id)["health"], 1)
+        self.assertEqual(self._inv_of(other2.id)["health"], 4)
+        # второй выбор — рассудок; отказ: ведущий теряет весь рассудок
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.cost.sanity, 3)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=False,
+            rng=self._rng(1))
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["sanity"], 0)
+        self.assertTrue(inv["defeated"])
+
+    def test_3154_markup_refuse_health_loses_all_health(self):
+        self._set_stats(self.player.id, health=5, sanity=5)
+        other1 = self._other(health=4, sanity=4)
+        other2 = self._other(health=4, sanity=4)
+        self._resolve(3154, "Вместе мы выстоим", rng=self._rng(1))
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.cost.health, 3)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=False,
+            rng=self._rng(1))
+        # отказ от оплаты здоровьем: ведущий теряет всё здоровье
+        self.assertEqual(self._inv_of(self.player.id)["health"], 0)
+        self.assertTrue(self._inv_of(self.player.id)["defeated"])
+        # затем рассудок: остальные соглашаются оплатить
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "optional")
+        self.assertEqual(pending.cost.sanity, 3)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            rng=self._rng(1))
+        self.assertEqual(self._inv_of(self.player.id)["sanity"], 5)
+        self.assertEqual(self._inv_of(other1.id)["sanity"], 1)
+        self.assertEqual(self._inv_of(other2.id)["sanity"], 4)
