@@ -14,7 +14,7 @@ from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from apps.game.engine.state_models import CardItem, GateToken
+from apps.game.engine.state_models import CardItem, DreamPortal, GateToken
 
 
 class LogEntryBase(BaseModel):
@@ -468,6 +468,52 @@ class DrawMythosLog(LogEntryBase):
     error: str = ""
 
 
+class DiscardPortalsLog(LogEntryBase):
+    """op=discard_portals: сброшены все порталы снов (3162).
+
+    `count` — сколько порталов сброшено; `portals` — сброшенные порталы.
+    """
+
+    op: Literal["discard_portals"] = "discard_portals"
+    count: int = 0
+    portals: list[DreamPortal] = Field(default_factory=list)
+
+
+class SpawnPortalLog(LogEntryBase):
+    """op=spawn_portal: открыты порталы снов (3162).
+
+    `portals` — открытые порталы (`DreamPortal`: локация на поле и
+    локация Мира грёз); `requested` — сколько просили открыть.
+    """
+
+    op: Literal["spawn_portal"] = "spawn_portal"
+    requested: int = 0
+    portals: list[DreamPortal] = Field(default_factory=list)
+
+
+class ShuffleGatesLog(LogEntryBase):
+    """op=shuffle_gates: стопка жетонов врат перемешана (3170).
+
+    `shuffled` — стопка перемешана (False — модель жетонов не
+    используется / стопка и сброс пусты).
+    """
+
+    op: Literal["shuffle_gates"] = "shuffle_gates"
+    shuffled: bool = False
+
+
+class GateTokenLocationLog(LogEntryBase):
+    """op=gate_token_location: локация верхнего жетона стопки врат (3172).
+
+    `location` — локация верхнего жетона (пусто — стопка пуста);
+    `store_as` — поле контекста, куда положено значение.
+    """
+
+    op: Literal["gate_token_location"] = "gate_token_location"
+    location: str = ""
+    store_as: str = "gate_location"
+
+
 class MoveMonsterLog(LogEntryBase):
     """op=move_monster: перемещение монстра."""
 
@@ -501,13 +547,24 @@ class NearestLocationLog(LogEntryBase):
 
 
 class OpenGateLog(LogEntryBase):
-    """op=open_gate: открытие врат."""
+    """op=open_gate: открытие врат.
+
+    `locations`/`symbols`/`monster_token_ids` — ВСЕ открытые врата шага
+    (несколько при `from_discard` с `count` > 1: 3165 «Прорыв врат»);
+    одиночные `location_id`/`symbol`/`monster_token_id` — последние из
+    них (обратная совместимость). `from_discard` — врата открывались из
+    сброса жетонов врат.
+    """
 
     op: Literal["open_gate"] = "open_gate"
     location_id: str
     symbol: str | None = None
     monster_token_id: int | None = None
     doom: int = 0
+    from_discard: bool = False
+    locations: list[str] = Field(default_factory=list)
+    symbols: list[str] = Field(default_factory=list)
+    monster_token_ids: list[int] = Field(default_factory=list)
 
 
 class CloseGateLog(LogEntryBase):
@@ -1250,6 +1307,10 @@ LOG_MODELS = (
     HealMonsterLog,
     SurgeLog,
     DrawMythosLog,
+    DiscardPortalsLog,
+    SpawnPortalLog,
+    ShuffleGatesLog,
+    GateTokenLocationLog,
     MoveMonsterLog,
     MoveTowardLog,
     NearestLocationLog,

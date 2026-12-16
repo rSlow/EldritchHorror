@@ -91,6 +91,10 @@ OPS = (
     "heal_monster",
     "surge",
     "draw_mythos",
+    "discard_portals",
+    "spawn_portal",
+    "shuffle_gates",
+    "gate_token_location",
     "move_monster",
     "move_toward",
     "nearest_location",
@@ -243,6 +247,9 @@ class EffectContext(BaseModel):
     # Символ верхнего перевёрнутого жетона врат (`reveal_gate_tokens`) —
     # для разметки «сбросьте врата с таким же символом» (4528).
     revealed_gate_symbol: str | None = None
+    # Локация последних открытых врат (`open_gate` / `gate_token_location`) —
+    # для разметки «выложите монстра в эту локацию» (3172 «Рвущий завесу»).
+    gate_location: str = ""
     # Ключ разметки "$self.x" (не путать с первым аргументом методов).
     self: dict[str, Any] | None = None
 
@@ -1925,7 +1932,17 @@ def _op_discard_items(game, step: effect_models.DiscardItemsStep, ctx: EffectCon
             options=[item.card_id for item in candidates],
         )
 
-    card_ids = _card_id_list(step.card_ids, ctx)
+    if step.all and step.card_ids is None:
+        # «Сбрасывает все свои вещи» (3159 «Переменчивая фортуна»):
+        # сбрасываются ВСЕ подходящие предметы инвентаря без выбора.
+        card_ids = [
+            int(item.card_id)
+            for bucket in buckets
+            for item in getattr(inv.inventory, bucket)
+            if _item_matches(item, step.subtype)
+        ]
+    else:
+        card_ids = _card_id_list(step.card_ids, ctx)
     removed: list[int] = []
     for card_id in card_ids:
         for bucket in buckets:
@@ -2542,8 +2559,16 @@ def _op_spawn_monster(
     if step.each_location:
         locations = _spawn_locations(state, step.each_location)
     else:
-        locations = [_board_location(
-            state, _resolve(step.location, ctx), ctx.location)]
+        explicit = _resolve(step.location, ctx)
+        fallback = ctx.location
+        if not explicit and step.player_id is not None:
+            # «В локацию с этим сыщиком» (3167 «Подменён другим»):
+            # локация сыщика по `player_id` (напр. `"$ctx.player_id"`).
+            target_inv = state.investigators.get(
+                _to_int(_resolve(step.player_id, ctx)))
+            if target_inv is not None:
+                fallback = target_inv.location_id
+        locations = [_board_location(state, explicit, fallback)]
     card = None
     card_id = _resolve(step.card_id, ctx)
     if card_id is not None:
@@ -2740,6 +2765,103 @@ def _op_draw_mythos(
     )
 
 
+def _op_discard_portals(
+    game, step: effect_models.DiscardPortalsStep, ctx: EffectContext
+):
+    """Сбрасывает все порталы снов с поля (op=discard_portals; 3162).
+
+    Очищает `GameState.portals`; число сброшенных порталов кладётся в
+    контекст `ctx.<store_as>` (по умолчанию `ctx.portals`) — чтобы затем
+    открыть столько же (`spawn_portal` со ссылкой `"$ctx.portals"`).
+    """
+    state = _state(game)
+    removed = list(state.portals)
+    state.portals = []
+    _save_state(game, state)
+    if step.store_as:
+        setattr(ctx, step.store_as, len(removed))
+    return log_models.DiscardPortalsLog(count=len(removed), portals=removed)
+
+
+def _op_spawn_portal(
+    game, step: effect_models.SpawnPortalStep, ctx: EffectContext
+):
+    """Открывает порталы снов (op=spawn_portal; 3162 «Сдвиг измерений»).
+
+    Открывает `count` порталов: цель каждого — локация Мира грёз из
+    жетонов порталов (`portals.PORTAL_TARGETS`), ещё не занятая порталом;
+    портал ложится в первую подходящую локацию по стопке врат
+    (`portals.spawn_portal`). Если подходящих локаций Мира грёз нет /
+    стопка и сброс врат пусты — портал не открывается (меньше `count`).
+    """
+    from apps.game.engine import portals
+
+    state = _state(game)
+    count = max(0, _amount(step.count, ctx, 1))
+    opened = []
+    for _ in range(count):
+        targets = [
+            target for target in portals.PORTAL_TARGETS
+            if target in state.world
+            and not any(
+                p.dreamlands_location_id == target for p in state.portals)
+        ]
+        if not targets:
+            targets = [
+                target for target in portals.PORTAL_TARGETS
+                if target in state.world
+            ]
+        for target in targets:
+            portal = portals.spawn_portal(state, target, rng=ctx.rng)
+            if portal is not None:
+                opened.append(portal)
+                break
+    _save_state(game, state)
+    return log_models.SpawnPortalLog(requested=count, portals=opened)
+
+
+def _op_shuffle_gates(
+    game, step: effect_models.ShuffleGatesStep, ctx: EffectContext
+):
+    """Перемешивает стопку жетонов врат (op=shuffle_gates; 3170).
+
+    `tokens.shuffle_gate_stack`: перевёрнутые лицом вверх жетоны снова
+    ложатся лицом вниз; пустая стопка перемешивается из сброса. Модель
+    жетонов не используется / стопка и сброс пусты — `shuffled=False`.
+    """
+    from apps.game.engine import tokens
+
+    state = _state(game)
+    deck = state.gate_deck
+    if deck is None or (not deck.cards and not deck.discard):
+        return log_models.ShuffleGatesLog(shuffled=False)
+    tokens.shuffle_gate_stack(state, rng=ctx.rng)
+    _save_state(game, state)
+    return log_models.ShuffleGatesLog(shuffled=True)
+
+
+def _op_gate_token_location(
+    game, step: effect_models.GateTokenLocationStep, ctx: EffectContext
+):
+    """Локация верхнего жетона стопки врат (op=gate_token_location).
+
+    Кладёт локацию верхнего жетона (`gate_deck.cards[0]`, стопка не
+    меняется) в `ctx.<store_as>` (по умолчанию `ctx.gate_location`);
+    стопка пуста / модель жетонов не используется — пустая строка.
+    Нужно для «переместите монстра в локацию, указанную на верхнем
+    жетоне врат в стопке» (3172 «Рвущий завесу»).
+    """
+    state = _state(game)
+    deck = state.gate_deck
+    location = ""
+    if deck is not None and deck.cards:
+        location = deck.cards[0].location_id
+    if step.store_as:
+        setattr(ctx, step.store_as, location)
+    return log_models.GateTokenLocationLog(
+        location=location, store_as=step.store_as)
+
+
 def _op_move_monster(
     game, step: effect_models.MoveMonsterStep, ctx: EffectContext
 ):
@@ -2890,15 +3012,25 @@ def _op_open_gate(
         location?        — локация (по умолчанию ctx.location);
         symbol?          — знак врат (по умолчанию текущее знамение);
         random_location? — открыть в случайной локации без врат
-                           (когда локация не указана на карте).
+                           (когда локация не указана на карте);
+        from_discard?    — открыть врата из сброса жетонов врат (3165);
+        count?           — сколько врат открыть (для `from_discard` по
+                           умолчанию — по памятке фазы Мифа).
+
+    После открытия локация последних врат кладётся в `ctx.gate_location`
+    («выложите монстра в эту локацию»: 3172 «Рвущий завесу»).
     """
     from apps.game.engine import mythos
 
+    if step.from_discard:
+        return _open_gates_from_discard(game, step, ctx)
     explicit = _resolve(step.location, ctx)
     if step.random_location and not explicit:
         # Врата открываются по стопке жетонов врат (локация/знак с жетона).
         res = mythos.open_gate(
             game, None, symbol=step.symbol, rng=ctx.rng)
+        if res.location_id:
+            ctx.gate_location = res.location_id
         return log_models.OpenGateLog(**res.model_dump())
     location = _board_location(_state(game), explicit, ctx.location)
     if not location:
@@ -2908,7 +3040,62 @@ def _op_open_gate(
         symbol=step.symbol,
         rng=ctx.rng,
     )
+    if res.location_id:
+        ctx.gate_location = res.location_id
     return log_models.OpenGateLog(**res.model_dump())
+
+
+def _open_gates_from_discard(
+    game, step: effect_models.OpenGateStep, ctx: EffectContext
+) -> log_models.OpenGateLog:
+    """Открывает врата из СБРОСА жетонов врат (open_gate from_discard).
+
+    «Откройте из стопки сброса столько врат, сколько указано на памятке»
+    (3165 «Прорыв врат»): жетоны берутся по одному с верха сброса
+    (`tokens.draw_gate_token_from_discard`), локация и знак — с жетона;
+    в локацию приходит монстр (как при обычном `mythos.open_gate`).
+    `count` по умолчанию — число врат по памятке фазы Мифа
+    (`mythos.mythos_scaling(game).gates`). Сброс пуст / жетоны кончились
+    — открывается меньше врат (в логе — фактически открытые).
+    """
+    from apps.game.engine import mythos, tokens
+
+    if step.count is not None:
+        count = max(0, _amount(step.count, ctx, 1))
+    else:
+        count = mythos.mythos_scaling(game).gates
+    locations: list[str] = []
+    symbols: list[str] = []
+    token_ids: list[int] = []
+    doom = int(_state(game).doom)
+    for _ in range(count):
+        state = _state(game)
+        token = tokens.draw_gate_token_from_discard(state)
+        if token is None:
+            break
+        _save_state(game, state)
+        location = _board_location(state, token.location_id)
+        if not location:
+            continue
+        res = mythos.open_gate(
+            game, location, symbol=token.symbol, rng=ctx.rng)
+        doom = res.doom
+        if res.location_id:
+            locations.append(res.location_id)
+            symbols.append(res.symbol or "")
+            if res.monster_token_id is not None:
+                token_ids.append(res.monster_token_id)
+            ctx.gate_location = res.location_id
+    return log_models.OpenGateLog(
+        location_id=locations[-1] if locations else "",
+        symbol=symbols[-1] if symbols else None,
+        monster_token_id=token_ids[-1] if token_ids else None,
+        doom=doom,
+        from_discard=True,
+        locations=locations,
+        symbols=symbols,
+        monster_token_ids=token_ids,
+    )
 
 
 def _op_close_gate(game, step: effect_models.CloseGateStep, ctx: EffectContext):
@@ -3709,6 +3896,10 @@ def _op_choose_player(
     """Игрок выбирает сыщика; шаги применяются после ответа.
 
     Варианты — сыщики партии (кроме выбирающего, если `exclude_self`).
+    Фильтры: `location_type` (тип локации), `condition` (условие для
+    кандидата как цели: 3153 «Ложные обвинения» — «у которого есть хотя
+    бы 1 актив-союзник»), `most_items` (только сыщик(и) с наибольшим
+    числом карт-предметов: 3159 «Переменчивая фортуна»).
     Один вариант — шаги сразу (без вопроса). Иначе
     `pending_choice(kind="player")`; ответ — `/reaction` с
     `choice={"player_id": ...}` (или `player_id` в choice).
@@ -3737,6 +3928,29 @@ def _op_choose_player(
             if place is not None and place.type == step.location_type:
                 filtered.append(pid)
         options = filtered
+    if step.condition is not None:
+        filtered = []
+        for pid in options:
+            cand = ctx.model_copy(
+                update={"player_id": pid, "target_player_id": pid})
+            if evaluate_condition(game, step.condition, cand):
+                filtered.append(pid)
+        options = filtered
+    if step.most_items:
+        counts: dict[int, int] = {}
+        for pid in options:
+            inv = state.investigators.get(pid)
+            counts[pid] = (
+                sum(
+                    1
+                    for bucket in _item_buckets_for(None)
+                    for _item in getattr(inv.inventory, bucket)
+                )
+                if inv is not None else 0
+            )
+        if counts:
+            best = max(counts.values())
+            options = [pid for pid in options if counts.get(pid) == best]
     if not options:
         return log_models.ChoosePlayerLog(skipped="нет вариантов")
 
@@ -4542,6 +4756,19 @@ def _op_count(
     elif what == "clues_inventory":
         pid = _target_player_id(step, ctx)
         count = _inv(game, pid).inventory.clue_count()
+    elif what == "health":
+        # Текущее здоровье сыщика: «теряет всё здоровье, кроме 1»
+        # (3156 «Работа на грани») — count + subtract → lose.
+        pid = _target_player_id(step, ctx)
+        count = _inv(game, pid).health
+    elif what == "sanity":
+        # Текущий рассудок сыщика (3163 «Всё могло быть и хуже»).
+        pid = _target_player_id(step, ctx)
+        count = _inv(game, pid).sanity
+    elif what == "focus":
+        # Жетоны собранности сыщика (проверка «есть ли собранность»: 3151).
+        pid = _target_player_id(step, ctx)
+        count = _inv(game, pid).inventory.focus_count()
     elif what == "destroyed_cities":
         count = len(state.destroyed_cities)
     elif what == "adventures":
@@ -5415,6 +5642,10 @@ _HANDLERS = {
     "heal_monster": _op_heal_monster,
     "surge": _op_surge,
     "draw_mythos": _op_draw_mythos,
+    "discard_portals": _op_discard_portals,
+    "spawn_portal": _op_spawn_portal,
+    "shuffle_gates": _op_shuffle_gates,
+    "gate_token_location": _op_gate_token_location,
     "move_monster": _op_move_monster,
     "move_toward": _op_move_toward,
     "nearest_location": _op_nearest_location,
@@ -5557,7 +5788,8 @@ def evaluate_condition(
             number = int(value)
         except (TypeError, ValueError):
             number = 0
-        return number >= condition.amount
+        # `amount` может быть ссылкой `$ctx.*` (сравнение двух полей).
+        return number >= _amount(condition.amount, ctx, 0)
     if ctype == "ancient_awakened":
         # Не требует сыщика: пробуждение Древнего (doom дошёл до нуля).
         return bool(_state(game).ancient_awakened)
@@ -5670,7 +5902,7 @@ def evaluate_condition(
                     state, pid, kind=condition.kind)
                 if pid is not None else 0
             )
-            return count >= condition.amount
+            return count >= _amount(condition.amount, ctx, 0)
         from apps.game.engine import ongoing as ongoing_mod
 
         card_id = (
@@ -5678,7 +5910,8 @@ def evaluate_condition(
             if condition.card_id is not None else None
         )
         return ongoing_mod.count_card_tokens(
-            state, kind=condition.kind, card_id=card_id) >= condition.amount
+            state, kind=condition.kind, card_id=card_id) >= _amount(
+                condition.amount, ctx, 0)
     if ctype == "city_destroyed":
         # Не требует сыщика: разрушен ли город («Разрушенные города»).
         state = _state(game)
@@ -5744,6 +5977,42 @@ def evaluate_condition(
             # «Имеющий оружие» (3020), «есть хотя бы 1 актив-союзник» (3031)
             return any(_item_matches(x, condition.subtype) for x in items)
         return bool(items)
+    if ctype == "alone":
+        # Сыщик один в своей локации (3164 «Не доверяй никому»).
+        state_cond = _state(game)
+        my_loc = inv.location_id
+        if not my_loc:
+            return True
+        return not any(
+            int(other_key) != pid
+            and not other.defeated
+            and other.location_id == my_loc
+            for other_key, other in state_cond.investigators.items()
+        )
+    if ctype == "location_has_item":
+        # У любого сыщика в локации есть предмет (3172 «Рвущий завесу»:
+        # «если у сыщика в этой локации нет артефакта Пентакль планов»).
+        state_cond = _state(game)
+        loc = _board_location(
+            state_cond, _resolve(condition.location, ctx) or ctx.location)
+        if not loc:
+            return False
+        bucket = _item_bucket(condition.item_type)
+        wanted = (condition.name or "").strip().lower()
+        for other in state_cond.investigators.values():
+            if other.defeated or other.location_id != loc:
+                continue
+            for item in getattr(other.inventory, bucket):
+                if (condition.card_id is not None
+                        and item.card_id != condition.card_id):
+                    continue
+                if wanted and (item.name or "").strip().lower() != wanted:
+                    continue
+                if (condition.subtype
+                        and not _item_matches(item, condition.subtype)):
+                    continue
+                return True
+        return False
     if ctype == "clues_at_least":
         return inv.inventory.clue_count() >= condition.amount
     if ctype == "in_location":

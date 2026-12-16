@@ -117,6 +117,21 @@ def draw_gate_token(
     return state.gate_deck.take_top(rng or random.Random())
 
 
+def draw_gate_token_from_discard(
+    state: GameState,
+) -> GateToken | None:
+    """Берёт верхний жетон из СБРОСА врат (последний сброшенный).
+
+    Нужно для «откройте из стопки сброса столько врат, сколько указано
+    на памятке» (3165 «Прорыв врат»). None — модель жетонов не
+    используется (`gate_deck is None`) или сброс пуст.
+    """
+    deck = state.gate_deck
+    if deck is None or not deck.discard:
+        return None
+    return deck.discard.pop()
+
+
 def ensure_gate_tokens(
     state: GameState, count: int, rng: random.Random | None = None
 ) -> None:

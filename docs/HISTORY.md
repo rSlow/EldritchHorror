@@ -2763,3 +2763,74 @@ core: 218 (`discard_self`), 828/830 (`flip_self`) после `optional`.
 
 **Прогресс Мифа:** размечено 57 из 217 (core 51/51, fl 6/6). Осталось 160:
 dl 22 (2 из 24), sr 20, soc 24, cir 24, utp 22, mom 26, mon 20.
+
+### Сессия 16.12.2026 (продолжение-30) — механики блока 21 + разметка Мифа dl (22 из 24)
+
+**Разметка (`data/effects/dl.json` — 26 карт).** Размечены 22 карты Мифа
+«Мира грёз»: 3150–3157, 3159, 3160, 3162–3173 (3158 и 3161 были
+размечены ранее). Отложены 2 карты (см. `docs/backlog.md`): 3154 «Вместе мы
+выстоим» (нужна совместная трата здоровья) и 3166 «Нет пути назад» (в
+данных парсера нет блоков эффектов по числу разгаданных тайн).
+
+**Новые операции (`effects.py` OPS + `_op_*` + `_HANDLERS`, модели в
+`effect_models.py`/`log_models.py`):**
+- `discard_portals` (`DiscardPortalsStep`/`DiscardPortalsLog`): сбросить
+  все порталы снов, число — в `ctx.<store_as>` (3162);
+- `spawn_portal` (`SpawnPortalStep`/`SpawnPortalLog`): открыть `count`
+  порталов (`portals.spawn_portal`, цели — свободные локации из
+  `PORTAL_TARGETS`, 3162);
+- `shuffle_gates` (`ShuffleGatesStep`/`ShuffleGatesLog`): перемешать
+  стопку жетонов врат (`tokens.shuffle_gate_stack`, 3170);
+- `gate_token_location` (`GateTokenLocationStep`/`GateTokenLocationLog`):
+  локация верхнего жетона стопки врат → `ctx.<store_as>` (3172).
+
+**Новые параметры существующих операций:**
+- `count what="health"/"sanity"/"focus"` (текущее здоровье/рассудок,
+  жетоны собранности; 3156/3163/3151);
+- `discard_items all=true` — сбросить все подходящие предметы (3159);
+- `choose_player condition` (фильтр кандидатов условием, 3153) и
+  `most_items` (сыщик(и) с наибольшим числом карт-предметов; равенство —
+  выбор игрока, 3159);
+- `open_gate from_discard` + `count` (по умолчанию — врат по памятке
+  фазы Мифа, `mythos.mythos_scaling`), жетоны берутся с верха сброса
+  (`tokens.draw_gate_token_from_discard`, 3165); локация открытых врат —
+  в `ctx.gate_location`; `OpenGateLog` дополнен `from_discard` и
+  списками `locations`/`symbols`/`monster_token_ids`;
+- `spawn_monster player_id` — локация сыщика, если `location` не задана
+  (3167, `player_id: "$ctx.player_id"`).
+
+**Новые условия:** `alone` (сыщик один в своей локации, 3164) и
+`location_has_item` (у любого сыщика в локации есть предмет:
+`location`/`item_type`/`card_id`/`name`/`subtype`, 3172 «Пентакль
+планов»). `amount` в `ctx_at_least` и `card_tokens_at_least` теперь может
+быть ссылкой `$ctx.*` (сравнение двух полей контекста, 3171).
+
+**Контекст on_enter активных карт Мифа** (`ongoing.register_ongoing`):
+`player_id` — ведущий сыщик (target `self` в 3163/3164), `location` —
+локация слуха (3172 «в эту локацию»). В `EffectContext` добавлено поле
+`gate_location`.
+
+**Откаченная попытка:** сначала локацию ведущего клали в контекст
+`on_mythos` (`resolve_mythos`) — это сломало `count what="gates"` без
+локации (3023/3035: счёт пошёл только по локации ведущего). Откатано,
+вместо этого — `spawn_monster player_id`.
+
+**Тесты (+57, всего 1244 OK):** новый файл `tests/test_dl_mythos_markup.py`:
+`DlMythosOpsTests` (18: count health/sanity/focus, lose-all-but-one,
+`discard_items all`, `choose_player` condition ×2 и most_items ×2, `alone`,
+`location_has_item`, `ctx_at_least`-ссылка, `gate_token_location` ×2,
+`shuffle_gates`, `open_gate from_discard` ×3, `discard_portals` +
+`spawn_portal`, `spawn_monster player_id`) и `DlMythosMarkupTests` (39:
+3150 ×3, 3151 ×5, 3152 ×2, 3153 ×2, 3155, 3156, 3157, 3159, 3160 ×2,
+3162, 3163 ×2, 3164 ×3, 3165, 3167, 3168, 3169 ×2, 3170 ×2, 3171 ×3,
+3172 ×4, 3173). В авто-smoke `dl.json` проверяется целиком (26 карт).
+`manage.py check` чистый, `mark_effects --validate`: 243 карты, 0 ошибок;
+разметка применена к БД (`mark_effects --file dl.json`).
+
+**Документация:** `docs/effects.md` — новые операции/параметры/условия;
+`docs/backlog.md` — статус Мифа (79 из 217) и раздел про dl + отложенные
+3154/3166.
+
+**Прогресс Мифа:** размечено 79 из 217 (core 51/51, fl 6/6, dl 22/24).
+Осталось 138: dl 2 (отложены), sr 20, soc 24, cir 24, utp 22, mom 26,
+mon 20.

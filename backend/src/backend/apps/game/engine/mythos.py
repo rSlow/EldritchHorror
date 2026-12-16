@@ -889,6 +889,11 @@ def resolve_mythos(
     # В контексте `player_id` — ведущий сыщик: карты вида «Ведущий сыщик
     # берёт …» адресуются `target: "self"`, а «Каждый сыщик …» обходят
     # всех через `for_each_investigator`.
+    # ВНИМАНИЕ: `location` в on_mythos НЕ заполняется (пустая): от неё
+    # зависит «своя локация» в `count`/`discard_gates` без параметров
+    # (3023/3035). Локацию ведущего для «в локацию с ведущим сыщиком»
+    # (3167) даёт `spawn_monster` с `player_id` (по умолчанию —
+    # `ctx.player_id`).
     kind = _card_kind(card)
     lead_id = game.lead_investigator_id
     ctx = EffectContext(

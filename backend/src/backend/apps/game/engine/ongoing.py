@@ -162,10 +162,21 @@ def register_ongoing(
         state.processes.append(entry)
     save_game_state(game, state)
 
-    # «Когда эта карта входит в игру, …»
+    # «Когда эта карта входит в игру, …»: в контексте — ведущий сыщик
+    # (target: "self" — «Ведущий сыщик задержан», 3164 «Не доверяй
+    # никому») и локация слуха (для процессов пусто) — «выложите
+    # эпического монстра … в эту локацию» (3172 «Рвущий завесу»).
+    lead_id = getattr(game, "lead_investigator_id", None)
+    if lead_id not in state.investigators:
+        lead_id = min(state.investigators) if state.investigators else None
     effect_hooks.apply_ongoing_trigger(
         game, EffectTrigger.ON_ENTER,
-        ctx=effects.EffectContext(rng=rng), card_id=card.id)
+        ctx=effects.EffectContext(
+            rng=rng,
+            location=location,
+            player_id=int(lead_id) if lead_id is not None else None,
+        ),
+        card_id=card.id)
     return entry
 
 

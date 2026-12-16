@@ -1,10 +1,300 @@
 {
+  "3150": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "condition": {
+              "type": "location_has_gate"
+            },
+            "op": "if",
+            "then": [
+              {
+                "op": "optional",
+                "prompt": "Взять состояние «Затерян во времени и пространстве», чтобы закрыть врата в своей локации?",
+                "steps": [
+                  {
+                    "code": "lost_in_time",
+                    "op": "gain_condition",
+                    "target": "self"
+                  },
+                  {
+                    "op": "close_gate"
+                  }
+                ],
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3151": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "op": "optional",
+            "prompt": "Воспользоваться одним из вариантов?",
+            "steps": [
+              {
+                "op": "choose_effect",
+                "prompt": "Что сделать?",
+                "variants": [
+                  {
+                    "label": "Получить 1 собранность",
+                    "steps": [
+                      {
+                        "focus": 1,
+                        "op": "gain",
+                        "target": "self"
+                      }
+                    ]
+                  },
+                  {
+                    "label": "Потратить 1 собранность, чтобы получить 1 улику",
+                    "steps": [
+                      {
+                        "op": "count",
+                        "store_as": "focus",
+                        "target": "self",
+                        "what": "focus"
+                      },
+                      {
+                        "condition": {
+                          "amount": 1,
+                          "field": "focus",
+                          "type": "ctx_at_least"
+                        },
+                        "op": "if",
+                        "then": [
+                          {
+                            "focus": 1,
+                            "op": "spend",
+                            "target": "self"
+                          },
+                          {
+                            "clues": 1,
+                            "op": "gain",
+                            "target": "self"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "label": "Потратить 1 улику, чтобы взять состояние-талант",
+                    "steps": [
+                      {
+                        "condition": {
+                          "amount": 1,
+                          "type": "clues_at_least"
+                        },
+                        "op": "if",
+                        "then": [
+                          {
+                            "clues": 1,
+                            "op": "spend",
+                            "target": "self"
+                          },
+                          {
+                            "op": "gain_condition",
+                            "subtype": "Талант",
+                            "target": "self"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "target": "self"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3152": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "condition": {
+              "amount": 1,
+              "subtype": "Талант",
+              "type": "conditions_at_least"
+            },
+            "op": "if",
+            "then": [
+              {
+                "op": "optional",
+                "prompt": "Взять состояние «Проклятие»?",
+                "steps": [
+                  {
+                    "code": "curse",
+                    "op": "gain_condition",
+                    "target": "self"
+                  }
+                ],
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3153": {
+    "steps": [
+      {
+        "condition": {
+          "item_type": "asset",
+          "subtype": "Союзник",
+          "type": "has_item"
+        },
+        "exclude_self": false,
+        "op": "choose_player",
+        "prompt": "Кто сбрасывает актив-союзника и берёт «Заключение»?",
+        "steps": [
+          {
+            "item_type": "asset",
+            "op": "discard_item",
+            "subtype": "Союзник",
+            "target": "$choice.player_id"
+          },
+          {
+            "code": "imprisonment",
+            "op": "gain_condition",
+            "target": "$choice.player_id"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3155": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "condition": {
+              "amount": 1,
+              "subtype": "Талант",
+              "type": "conditions_at_least"
+            },
+            "op": "if",
+            "then": [
+              {
+                "op": "lose",
+                "sanity": 3,
+                "target": "self"
+              },
+              {
+                "op": "discard_condition",
+                "subtype": "Талант",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3156": {
+    "steps": [
+      {
+        "op": "count",
+        "store_as": "lose_health",
+        "subtract": 1,
+        "target": "self",
+        "what": "health"
+      },
+      {
+        "health": "$ctx.lose_health",
+        "op": "lose",
+        "target": "self"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3157": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "steps": [
+          {
+            "condition": {
+              "name": "Затерян во времени и пространстве",
+              "type": "has_condition"
+            },
+            "op": "if",
+            "then": [
+              {
+                "op": "defeat",
+                "target": "self"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
   "3158": {
     "steps": [
       {
         "count": 1,
         "op": "reveal_gate_tokens",
         "shuffle": true
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3159": {
+    "steps": [
+      {
+        "exclude_self": false,
+        "most_items": true,
+        "op": "choose_player",
+        "prompt": "Сыщик с наибольшим количеством вещей сбрасывает все свои вещи",
+        "steps": [
+          {
+            "all": true,
+            "op": "discard_items",
+            "target": "$choice.player_id"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3160": {
+    "steps": [
+      {
+        "op": "optional",
+        "prompt": "Взять состояние «Затерян во времени и пространстве», чтобы продвинуться в разгадке тайны на 1?",
+        "steps": [
+          {
+            "code": "lost_in_time",
+            "op": "gain_condition",
+            "target": "self"
+          },
+          {
+            "amount": 1,
+            "op": "advance_mystery"
+          }
+        ],
+        "target": "self"
       }
     ],
     "trigger": "on_mythos"
@@ -17,6 +307,386 @@
       }
     ],
     "trigger": "on_mythos"
+  },
+  "3162": {
+    "steps": [
+      {
+        "op": "discard_portals",
+        "store_as": "portals"
+      },
+      {
+        "count": "$ctx.portals",
+        "op": "spawn_portal"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3163": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "op": "lose",
+            "sanity": 1,
+            "target": "self"
+          },
+          {
+            "op": "discard_ongoing"
+          }
+        ],
+        "trigger": "on_reckoning"
+      }
+    ],
+    "steps": [
+      {
+        "op": "count",
+        "store_as": "lose_sanity",
+        "subtract": 1,
+        "target": "self",
+        "what": "sanity"
+      },
+      {
+        "op": "lose",
+        "sanity": "$ctx.lose_sanity",
+        "target": "self"
+      }
+    ],
+    "trigger": "on_enter"
+  },
+  "3164": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "op": "for_each_investigator",
+            "steps": [
+              {
+                "condition": {
+                  "type": "alone"
+                },
+                "op": "if",
+                "then": [
+                  {
+                    "op": "lose",
+                    "sanity": 2,
+                    "target": "self"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "discard_ongoing"
+          }
+        ],
+        "trigger": "on_reckoning"
+      }
+    ],
+    "steps": [
+      {
+        "op": "delay",
+        "target": "self"
+      }
+    ],
+    "trigger": "on_enter"
+  },
+  "3165": {
+    "steps": [
+      {
+        "from_discard": true,
+        "op": "open_gate"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3167": {
+    "steps": [
+      {
+        "card_external_id": 3916,
+        "op": "spawn_monster",
+        "player_id": "$ctx.player_id"
+      }
+    ],
+    "trigger": "on_mythos"
+  },
+  "3168": {
+    "steps": [
+      {
+        "op": "for_each_investigator",
+        "same_location": true,
+        "steps": [
+          {
+            "code": "lost_in_time",
+            "op": "gain_condition",
+            "target": "self"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_gate_open"
+  },
+  "3169": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "count": 1,
+            "op": "discard_elder_token",
+            "place": "ongoing"
+          }
+        ],
+        "trigger": "on_reckoning"
+      }
+    ],
+    "steps": [
+      {
+        "modifier": -1,
+        "op": "check",
+        "skill": "Внимание",
+        "target": "self",
+        "then": [
+          {
+            "op": "count",
+            "store_as": "need",
+            "what": "investigators"
+          },
+          {
+            "cost": {
+              "clues": "$ctx.need"
+            },
+            "op": "optional",
+            "prompt": "Потратить улики, чтобы прекратить этот слух?",
+            "steps": [
+              {
+                "op": "discard_ongoing"
+              }
+            ],
+            "target": "self"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "3170": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "op": "shuffle_gates"
+          },
+          {
+            "count": 1,
+            "op": "discard_elder_token",
+            "place": "ongoing"
+          }
+        ],
+        "trigger": "on_reckoning"
+      }
+    ],
+    "steps": [
+      {
+        "op": "check",
+        "skill": "Внимание",
+        "target": "self",
+        "then": [
+          {
+            "op": "count",
+            "store_as": "need",
+            "what": "investigators"
+          },
+          {
+            "cost": {
+              "clues": "$ctx.need"
+            },
+            "op": "optional",
+            "prompt": "Потратить улики, чтобы прекратить этот слух?",
+            "steps": [
+              {
+                "op": "discard_ongoing"
+              }
+            ],
+            "target": "self"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
+  },
+  "3171": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "count": 1,
+            "op": "discard_elder_token",
+            "place": "ongoing"
+          }
+        ],
+        "trigger": "on_reckoning"
+      }
+    ],
+    "steps": [
+      {
+        "half": true,
+        "op": "count",
+        "store_as": "need",
+        "what": "investigators"
+      },
+      {
+        "cost": {
+          "clues": 1
+        },
+        "op": "optional",
+        "prompt": "Потратить 1 улику, чтобы положить 1 улику на эту карту?",
+        "steps": [
+          {
+            "count": 1,
+            "kind": "clue",
+            "op": "place_card_token"
+          },
+          {
+            "condition": {
+              "amount": "$ctx.need",
+              "card_id": "$ctx.ongoing_card_id",
+              "kind": "clue",
+              "type": "card_tokens_at_least"
+            },
+            "op": "if",
+            "then": [
+              {
+                "op": "discard_ongoing"
+              }
+            ]
+          }
+        ],
+        "target": "self"
+      }
+    ],
+    "trigger": "on_rest"
+  },
+  "3172": {
+    "extra": [
+      {
+        "steps": [
+          {
+            "condition": {
+              "field": "monster_card_external_id",
+              "type": "ctx_equals",
+              "value": "3935"
+            },
+            "op": "if",
+            "then": [
+              {
+                "op": "discard_ongoing"
+              }
+            ]
+          }
+        ],
+        "trigger": "on_defeat"
+      },
+      {
+        "steps": [
+          {
+            "op": "gate_token_location",
+            "store_as": "gate_loc"
+          },
+          {
+            "condition": {
+              "field": "gate_loc",
+              "type": "ctx_set"
+            },
+            "op": "if",
+            "then": [
+              {
+                "any_location": true,
+                "name": "Рвущий завесу",
+                "op": "choose_monster",
+                "prompt": "Переместить Рвущего завесу к верхнему жетону врат?",
+                "steps": [
+                  {
+                    "op": "move_monster",
+                    "to_location": "$ctx.gate_loc",
+                    "token_id": "$choice.monster_token_id"
+                  }
+                ]
+              },
+              {
+                "condition": {
+                  "of": {
+                    "item_type": "artifact",
+                    "location": "$ctx.gate_loc",
+                    "name": "Пентакль планов",
+                    "type": "location_has_item"
+                  },
+                  "type": "not"
+                },
+                "op": "if",
+                "then": [
+                  {
+                    "location": "$ctx.gate_loc",
+                    "op": "open_gate"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "trigger": "on_reckoning"
+      }
+    ],
+    "steps": [
+      {
+        "op": "open_gate",
+        "random_location": true
+      },
+      {
+        "condition": {
+          "field": "gate_location",
+          "type": "ctx_set"
+        },
+        "op": "if",
+        "then": [
+          {
+            "card_external_id": 3935,
+            "location": "$ctx.gate_location",
+            "op": "spawn_monster"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_enter"
+  },
+  "3173": {
+    "steps": [
+      {
+        "modifier": -1,
+        "op": "check",
+        "skill": "Знания",
+        "target": "self",
+        "then": [
+          {
+            "op": "count",
+            "store_as": "need",
+            "what": "investigators"
+          },
+          {
+            "cost": {
+              "clues": "$ctx.need"
+            },
+            "op": "optional",
+            "prompt": "Потратить улики, чтобы прекратить этот слух?",
+            "steps": [
+              {
+                "op": "discard_ongoing"
+              }
+            ],
+            "target": "self"
+          }
+        ]
+      }
+    ],
+    "trigger": "on_encounter"
   },
   "328": {
     "front": {

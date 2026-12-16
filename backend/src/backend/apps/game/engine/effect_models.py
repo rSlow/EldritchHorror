@@ -270,7 +270,9 @@ class CtxAtLeastCondition(ConditionBase):
 
     type: Literal["ctx_at_least"] = "ctx_at_least"
     field: str
-    amount: int
+    # `amount` может быть ссылкой `$ctx.*` — сравнение двух полей контекста
+    # («улики на карте ≥ половины [число сыщиков]»: 3171 «Кошмарные сны»).
+    amount: int | Ref
 
 
 class OmenSymbolMatchesCondition(ConditionBase):
@@ -367,7 +369,8 @@ class CardTokensAtLeastCondition(ConditionBase):
 
     type: Literal["card_tokens_at_least"] = "card_tokens_at_least"
     kind: CardTokenKind = CardTokenKind.CLUE
-    amount: int
+    # `amount` может быть ссылкой `$ctx.*` (порог из шага `count`: 3171).
+    amount: int | Ref
     card_id: Ref | None = None
     # "ongoing" — активная карта Мифа (card_id/сумма), "personal" — карта
     # личной истории сыщика (player_id / target)
@@ -418,6 +421,39 @@ class PersonalStoryResolvedCondition(ConditionBase):
     outcome: Literal["reward", "consequence"] | None = None
 
 
+class AloneCondition(ConditionBase):
+    """Сыщик ОДИН в своей локации (type=alone).
+
+    Истинно, если в локации сыщика нет других (не выбывших) сыщиков.
+    Нужно для «каждый сыщик теряет 2 рассудка, если он не находится в
+    локации с другим сыщиком» (3164 «Не доверяй никому»).
+    """
+
+    type: Literal["alone"] = "alone"
+
+
+class LocationHasItemCondition(ConditionBase):
+    """У любого сыщика в локации есть предмет (type=location_has_item).
+
+    В отличие от `has_item` (предмет у цели-сыщика) проверяет ВСЕХ
+    сыщиков, находящихся в указанной локации: «затем откройте 1 врата,
+    если у сыщика в этой локации нет артефакта Пентакль планов»
+    (3172 «Рвущий завесу» — через `not`).
+
+    `location` — локация (id/имя/спец-жетон, может быть ссылкой
+    `$ctx.gate_loc`); пусто — локация контекста. `item_type` — вид
+    предмета; `card_id`/`name`/`subtype` — уточнение предмета (хотя бы
+    одно из них; пусто — любой предмет этого вида).
+    """
+
+    type: Literal["location_has_item"] = "location_has_item"
+    location: str | None = None
+    item_type: ItemType = "asset"
+    card_id: int | None = None
+    name: str = ""
+    subtype: TraitTag | None = None
+
+
 # Условие — union по полю type (см. effects.evaluate_condition).
 CONDITION_MODELS = (
     AllCondition,
@@ -455,6 +491,8 @@ CONDITION_MODELS = (
     AdventureActiveCondition,
     EncounterDeckEmptyCondition,
     PersonalStoryResolvedCondition,
+    AloneCondition,
+    LocationHasItemCondition,
 )
 Condition = Annotated[
     Union[CONDITION_MODELS],
@@ -666,7 +704,9 @@ class DiscardItemsStep(TargetedStep):
     и среди артефактов. `subtype` — фильтр по признаку (категория/подтип).
 
     Без `select` сбрасываются карты из `card_ids` (список id или ссылка
-    на список выбора, например `"$choice.card_ids"`).
+    на список выбора, например `"$choice.card_ids"`). `all: true` — без
+    выбора сбрасываются ВСЕ подходящие предметы инвентаря («сбрасывает
+    все свои вещи»: 3159 «Переменчивая фортуна»).
     """
 
     op: Literal["discard_items"] = "discard_items"
@@ -674,13 +714,15 @@ class DiscardItemsStep(TargetedStep):
     subtype: TraitTag | None = None
     card_ids: list[Ref] | Ref | None = None
     select: bool = False
+    all: bool = False
     prompt: str = ""
 
     @model_validator(mode="after")
     def _check_mode(self) -> "DiscardItemsStep":
-        """Нужен либо `select=true`, либо список карт `card_ids`."""
-        if not self.select and self.card_ids is None:
-            raise ValueError("discard_items: нужен select=true или card_ids")
+        """Нужен `select=true`, `all=true` или список карт `card_ids`."""
+        if not self.select and not self.all and self.card_ids is None:
+            raise ValueError(
+                "discard_items: нужен select=true, all=true или card_ids")
         return self
 
 
@@ -873,7 +915,11 @@ class SpawnMonsterStep(StepBase):
     """Выложить монстра(ов) на поле (op=spawn_monster).
 
     `location` — одна локация (id/имя, спец-значения `expedition`/`ruins`/
-    `gate`). `each_location` — фильтр локаций: выложить по `count`
+    `gate`). `player_id` — локация указанного сыщика (если `location` не
+    задана и `each_location` нет): «выложите эпического монстра
+    Доппельгангер в локацию с ведущим сыщиком» (3167 «Подменён другим»
+    — `player_id: "$ctx.player_id"`). `each_location` — фильтр локаций:
+    выложить по `count`
     монстров в КАЖДУЮ подходящую локацию поля (`named_city` — именные
     города: 1231 «Знамения Каркозы»; `city`/`wild`/`sea` — по типу
     локации; `gate` — локации с открытыми вратами; `{"monster": "…"}` —
@@ -885,6 +931,7 @@ class SpawnMonsterStep(StepBase):
     op: Literal["spawn_monster"] = "spawn_monster"
     location: str | None = None
     each_location: EachLocationFilter | None = None
+    player_id: Ref | None = None
     count: int | Ref = 1
     card_id: int | None = None
     # Версионируемая разметка ссылается на карту по `external_id`
@@ -1257,12 +1304,73 @@ class OpenGateStep(StepBase):
     `location` не указана — врата открываются в локации контекста; если
     `random_location` — в случайной локации без врат (по правилу жетон
     врат определяет локацию).
+
+    `from_discard: true` — открыть врата из СБРОСА жетонов врат (жетоны
+    берутся по одному с верха сброса; локация и знак — с жетона):
+    «откройте из стопки сброса столько врат, сколько указано на памятке»
+    (3165 «Прорыв врат»). `count` — сколько врат открыть (для
+    `from_discard` по умолчанию — по памятке фазы Мифа, иначе 1). После
+    открытия локация последних врат кладётся в `ctx.gate_location`
+    («выложите монстра в эту локацию»: 3172 «Рвущий завесу»).
     """
 
     op: Literal["open_gate"] = "open_gate"
     location: str | None = None
     symbol: int | str | None = None
     random_location: bool = False
+    from_discard: bool = False
+    count: int | Ref | None = None
+
+
+class DiscardPortalsStep(StepBase):
+    """Сбросить все порталы снов с поля (op=discard_portals; 3162).
+
+    Убирает все жетоны порталов (`GameState.portals` = []); число
+    сброшенных кладётся в контекст `ctx.<store_as>` (по умолчанию
+    `ctx.portals`) — чтобы затем открыть столько же порталов
+    (`spawn_portal` с `count: "$ctx.portals"`).
+    """
+
+    op: Literal["discard_portals"] = "discard_portals"
+    store_as: str = "portals"
+
+
+class SpawnPortalStep(StepBase):
+    """Открыть портал(ы) в Мир грёз (op=spawn_portal; 3162).
+
+    Открывает `count` порталов (`portals.spawn_portal`): каждый — к
+    локации Мира грёз из жетонов порталов (`portals.PORTAL_TARGETS`),
+    в порядке списка, свободной от уже открытого портала. Портал ложится
+    в первую подходящую локацию по стопке врат (перевёрнутые жетоны
+    остаются наверху лицом вверх — правило Мира грёз).
+    """
+
+    op: Literal["spawn_portal"] = "spawn_portal"
+    count: int | Ref = 1
+
+
+class ShuffleGatesStep(StepBase):
+    """Перемешать стопку жетонов врат (op=shuffle_gates; 3170).
+
+    `tokens.shuffle_gate_stack`: все перевёрнутые лицом вверх жетоны
+    снова ложатся лицом вниз; пустая стопка перемешивается из сброса.
+    """
+
+    op: Literal["shuffle_gates"] = "shuffle_gates"
+
+
+class GateTokenLocationStep(StepBase):
+    """Локация верхнего жетона стопки врат (op=gate_token_location).
+
+    Смотрит верхний жетон (`gate_deck.cards[0]`, стопка не меняется) и
+    кладёт его локацию в `ctx.<store_as>` (по умолчанию
+    `ctx.gate_location`); стопка пуста — пустая строка. Нужно для
+    «переместите монстра в локацию, указанную на верхнем жетоне врат в
+    стопке» (3172 «Рвущий завесу»).
+    """
+
+    op: Literal["gate_token_location"] = "gate_token_location"
+    store_as: str = "gate_location"
 
 
 class CloseGateStep(StepBase):
@@ -1837,12 +1945,21 @@ class ChoosePlayerStep(StepBase):
     можно фильтровать по типу локации `location_type`: city/wild/sea).
     Отложенные `steps` применяются с `$choice.player_id`. Если вариант
     один — шаги применяются сразу без вопроса.
+
+    `condition` — фильтр вариантов условием (условие проверяется для
+    каждого кандидата как для цели: «выбирает сыщика, у которого есть
+    хотя бы 1 актив-союзник»: 3153 «Ложные обвинения»). `most_items` —
+    только сыщик(и) с наибольшим числом карт-предметов инвентаря
+    («сыщик с наибольшим количеством вещей»: 3159 «Переменчивая
+    фортуна»); при равенстве выбирает игрок.
     """
 
     op: Literal["choose_player"] = "choose_player"
     player_id: Ref | None = None
     exclude_self: bool = True
     location_type: LocationType | None = None
+    condition: "Condition | None" = None
+    most_items: bool = False
     steps: list["Step"] = Field(default_factory=list)
     prompt: str = ""
 
@@ -1960,7 +2077,12 @@ class CountStep(StepBase):
         * `tickets` — билеты сыщика (`transport`, цель — `target`);
         * `clues_inventory` — улики в инвентаре сыщика (`target`);
         * `destroyed_cities` — разрушенные города;
-        * `adventures` — активные приключения.
+        * `adventures` — активные приключения;
+        * `health` / `sanity` — текущие здоровье / рассудок сыщика
+          (`target`); «теряет всё здоровье, кроме 1» (3156 «Работа на
+          грани») — `count what="health" subtract=1` → `lose`;
+        * `focus` — жетоны собранности сыщика (`target`), напр. проверка
+          «есть ли собранность» перед тратой (3151).
 
     `location` понимает «специальные» жетоны: `expedition`, `ruins`,
     `gate` (первая локация с вратами), `gate:<знак>`.
@@ -1978,7 +2100,7 @@ class CountStep(StepBase):
         "gates", "monsters", "clues", "rumors", "processes", "ongoing",
         "investigators", "defeated", "delayed", "elder_tokens",
         "card_tokens", "conditions", "items", "tickets", "clues_inventory",
-        "destroyed_cities", "adventures",
+        "destroyed_cities", "adventures", "health", "sanity", "focus",
     ]
     location: str | None = None
     symbol: str | None = None
@@ -2305,6 +2427,10 @@ STEP_MODELS = (
     ReturnSolvedMysteryStep,
     SetDoomStep,
     RemoveAssetsByCostStep,
+    DiscardPortalsStep,
+    SpawnPortalStep,
+    ShuffleGatesStep,
+    GateTokenLocationStep,
 )
 Step = Annotated[
     Union[STEP_MODELS],
