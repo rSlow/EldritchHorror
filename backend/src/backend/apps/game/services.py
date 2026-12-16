@@ -1097,7 +1097,8 @@ def resolve_reaction(
              "grant": "передача действия", "location": "выбор локации",
              "skill": "выбор навыка", "player": "выбор сыщика",
              "monster": "выбор монстра", "confirm": "выбор опций",
-             "item": "выбор предмета", "check_reroll": "выбор переброса",
+             "item": "выбор предмета", "items": "выбор предметов",
+             "check_reroll": "выбор переброса",
              "choose_effect": "выбор эффекта", "gate": "выбор врат"}.get(
                  kind, "выбор")
     log(game, f"{user.name}: {label} {'применён' if apply else 'отклонён'}")

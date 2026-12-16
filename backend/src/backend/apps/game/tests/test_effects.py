@@ -2954,3 +2954,225 @@ class DiscardConditionSelectTests(EffectsTestBase):
                 {"steps": [{"op": "discard_condition", "select": True}]}),
             [])
 
+
+class DiscardItemsTests(EffectsTestBase):
+    """`discard_items` — мультивыбор предметов (`pending kind="items"`).
+
+    Проверяются: постановка множественного выбора (`select=true`), сброс
+    выбранного (и только его), пустой выбор, отказ при чужом id, `count
+    what="items"` (подсчёт оставшихся вещей/заклинаний), фактические потери
+    в контексте (`ctx.lost_sanity`) + условие `ctx_at_least`, спец-локация
+    `expedition` в условиях `in_location`/`in_neighbor_location`.
+    """
+
+    def _item_card(self, ext_id, name, card_type, *, subtype="", sides=None):
+        """Создаёт карту-предмет (актив/артефакт/заклинание) в БД."""
+        data = {"meta": {}}
+        if sides is not None:
+            data["sides"] = sides
+        return Card.objects.create(
+            external_id=ext_id, name=name, card_type=card_type,
+            data=data, effect={}, subtype=subtype)
+
+    def _give(self, bucket, card, subtype="", side=0, pid=1):
+        """Кладёт карту в инвентарь сыщика (с признаком для фильтров)."""
+        self.inv(pid)["inventory"][bucket].append({
+            "card_id": card.id, "name": card.name, "side": side,
+            "subtype": subtype,
+        })
+        self.game.save(update_fields=["state"])
+
+    def _set_deck(self, attr, cards=(), discard=()):
+        self.game.state[attr] = {"cards": list(cards), "discard": list(discard)}
+        self.game.save(update_fields=["state"])
+
+    def _select_effect(self, **extra):
+        step = {"op": "discard_items", "target": "self", "select": True}
+        step.update(extra)
+        return {"steps": [step]}
+
+    def test_select_builds_pending_and_discards_only_chosen(self):
+        knife = self._item_card(
+            93001, "Нож", "Актив", subtype="Вещь — Оружие")
+        idol = self._item_card(
+            93002, "Идол", "Артефакт", subtype="Вещь — Волшебная")
+        self._give("assets", knife, subtype="Вещь — Оружие")
+        self._give("artifacts", idol, subtype="Вещь — Волшебная")
+        self._set_deck("asset_deck")
+        self._set_deck("artifact_deck")
+        res = effects.apply_effect(
+            self.game, self._select_effect(subtype="Вещь"), {"player_id": 1})
+        self.assertTrue(res["log"][0].pending)
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "items")
+        self.assertEqual(pending.player_id, 1)
+        self.assertEqual(
+            sorted(pending.options), sorted([str(knife.id), str(idol.id)]))
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            choice={"card_ids": [knife.id]})
+        self.assertEqual(self.inv(1)["inventory"]["assets"], [])
+        self.assertEqual(
+            [a["card_id"] for a in self.inv(1)["inventory"]["artifacts"]],
+            [idol.id])
+        deck = state_module.load_game_state(self.game).asset_deck
+        self.assertEqual(deck.discard, [knife.id])
+        self.assertIsNone(reactions.get_pending(self.game))
+
+    def test_empty_selection_keeps_all_items(self):
+        knife = self._item_card(
+            93003, "Нож", "Актив", subtype="Вещь — Оружие")
+        self._give("assets", knife, subtype="Вещь — Оружие")
+        effects.apply_effect(
+            self.game, self._select_effect(subtype="Вещь"), {"player_id": 1})
+        pending = reactions.get_pending(self.game)
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            choice={"card_ids": []})
+        self.assertEqual(
+            [a["card_id"] for a in self.inv(1)["inventory"]["assets"]],
+            [knife.id])
+        self.assertIsNone(reactions.get_pending(self.game))
+
+
+    def test_invalid_choice_is_rejected(self):
+        knife = self._item_card(
+            93004, "Нож", "Актив", subtype="Вещь — Оружие")
+        self._give("assets", knife, subtype="Вещь — Оружие")
+        effects.apply_effect(
+            self.game, self._select_effect(subtype="Вещь"), {"player_id": 1})
+        pending = reactions.get_pending(self.game)
+        with self.assertRaises(reactions.ReactionError):
+            reactions.resolve(
+                self.game, pending.player_id, pending.id, apply=True,
+                choice={"card_ids": [999999]})
+        with self.assertRaises(reactions.ReactionError):
+            reactions.resolve(
+                self.game, pending.player_id, pending.id, apply=True,
+                choice={})
+        self.assertIsNotNone(reactions.get_pending(self.game))
+
+    def test_no_matching_items_no_pending(self):
+        ally = self._item_card(
+            93005, "Помощник", "Актив", subtype="Союзник — Персонаж")
+        self._give("assets", ally, subtype="Союзник — Персонаж")
+        res = effects.apply_effect(
+            self.game, self._select_effect(subtype="Вещь"), {"player_id": 1})
+        self.assertFalse(res["log"][0].pending)
+        self.assertIsNone(reactions.get_pending(self.game))
+
+    def test_chain_loses_health_per_remaining_item(self):
+        knife = self._item_card(
+            93006, "Нож", "Актив", subtype="Вещь — Оружие")
+        idol = self._item_card(
+            93007, "Идол", "Артефакт", subtype="Вещь — Волшебная")
+        ally = self._item_card(
+            93008, "Помощник", "Актив", subtype="Союзник — Персонаж")
+        self._give("assets", knife, subtype="Вещь — Оружие")
+        self._give("artifacts", idol, subtype="Вещь — Волшебная")
+        self._give("assets", ally, subtype="Союзник — Персонаж")
+        eff = {"steps": [
+            {"op": "discard_items", "target": "self", "subtype": "Вещь",
+             "select": True},
+            {"op": "count", "what": "items", "target": "self",
+             "subtype": "Вещь", "store_as": "remaining"},
+            # Ссылка на ещё не посчитанное поле остаётся строкой
+            # (`bind_continuation`) и разрешается после ответа игрока.
+            {"op": "lose", "target": "self", "health": "$ctx.remaining"},
+        ]}
+        effects.apply_effect(self.game, eff, {"player_id": 1})
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "items")
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            choice={"card_ids": [knife.id]})
+        # Осталась одна вещь (идол); союзник — не «вещь».
+        self.assertEqual(self.inv(1)["health"], 2)
+
+    def test_count_items_with_item_type(self):
+        charm1 = self._item_card(93009, "Око", "Заклинание", subtype="Ореол")
+        charm2 = self._item_card(93010, "Карта", "Заклинание",
+                                 subtype="Ритуал")
+        asset = self._item_card(93011, "Нож", "Актив",
+                                subtype="Вещь — Оружие")
+        self._give("spells", charm1, subtype="Ореол")
+        self._give("spells", charm2, subtype="Ритуал")
+        self._give("assets", asset, subtype="Вещь — Оружие")
+        eff = {"steps": [{"op": "count", "what": "items", "target": "self",
+                          "item_type": "spell"}]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertEqual(res["log"][0].count, 2)
+
+
+    def test_lose_reports_lost_sanity_and_ctx_at_least(self):
+        # `lose` кладёт фактическую потерю в ctx (внутренняя копия
+        # apply_steps) — проверяем следующим шагом цепочки (`if`).
+        eff = {"steps": [
+            {"op": "lose", "target": "self", "sanity": 2},
+            {"op": "if",
+             "condition": {"type": "ctx_at_least", "field": "lost_sanity",
+                           "amount": 1},
+             "then": [{"op": "log", "message": "потерян рассудок"}]},
+            {"op": "if",
+             "condition": {"type": "ctx_at_least", "field": "lost_health",
+                           "amount": 1},
+             "then": [{"op": "log", "message": "потеряно здоровье"}]},
+        ]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertTrue(res["log"][1].condition_met)
+        self.assertFalse(res["log"][2].condition_met)
+
+    def test_lose_counts_actual_sanity_only(self):
+        # Рассудка 3: теряем 5 — фактически потеряно 3 (не 5).
+        eff = {"steps": [
+            {"op": "lose", "target": "self", "sanity": 5},
+            {"op": "if",
+             "condition": {"type": "ctx_at_least", "field": "lost_sanity",
+                           "amount": 4},
+             "then": [{"op": "log", "message": "потеряно 5"}]},
+            {"op": "if",
+             "condition": {"type": "ctx_at_least", "field": "lost_sanity",
+                           "amount": 3},
+             "then": [{"op": "log", "message": "потеряно 3"}]},
+        ]}
+        res = effects.apply_effect(self.game, eff, {"player_id": 1})
+        self.assertFalse(res["log"][1].condition_met)
+        self.assertTrue(res["log"][2].condition_met)
+        self.assertEqual(self.inv(1)["sanity"], 0)
+
+    def test_lose_prevented_by_reaction_not_counted(self):
+        eff = {"steps": [
+            {"op": "lose", "target": "self", "sanity": 2},
+            {"op": "if",
+             "condition": {"type": "ctx_at_least", "field": "lost_sanity",
+                           "amount": 1},
+             "then": [{"op": "log", "message": "потерян рассудок"}]},
+        ]}
+        res = effects.apply_effect(
+            self.game, eff,
+            {"player_id": 1, "loss_guard": lambda event, amount, pid: True})
+        self.assertFalse(res["log"][1].condition_met)
+        self.assertEqual(self.inv(1)["sanity"], 3)
+
+    def test_expedition_special_location_in_conditions(self):
+        self.game.state["expedition"] = {"location_id": "london"}
+        self.game.save(update_fields=["state"])
+        # Сыщик 1 в arkham (соседняя с london), сыщик 2 в london.
+        in_exp = {"type": "in_location", "location": "expedition"}
+        near_exp = {"type": "in_neighbor_location", "location": "expedition"}
+        self.assertTrue(effects.evaluate_condition(
+            self.game, in_exp, {"player_id": 2}))
+        self.assertFalse(effects.evaluate_condition(
+            self.game, in_exp, {"player_id": 1}))
+        self.assertTrue(effects.evaluate_condition(
+            self.game, near_exp, {"player_id": 1}))
+        self.assertFalse(effects.evaluate_condition(
+            self.game, near_exp, {"player_id": 2}))
+        # Жетона экспедиции нет — условия ложны.
+        self.game.state["expedition"] = None
+        self.game.save(update_fields=["state"])
+        self.assertFalse(effects.evaluate_condition(
+            self.game, in_exp, {"player_id": 2}))
+        self.assertFalse(effects.evaluate_condition(
+            self.game, near_exp, {"player_id": 1}))
+

@@ -250,6 +250,22 @@ class CtxEqualsCondition(ConditionBase):
     value: str
 
 
+class CtxAtLeastCondition(ConditionBase):
+    """Числовое поле контекста не меньше N (type=ctx_at_least).
+
+    Например, «каждый сыщик, потерявший рассудок из-за этого эффекта»
+    (3018 «Предательская магия»): шаг `lose` кладёт ФАКТИЧЕСКИ
+    потерянные здоровье и рассудок в `ctx.lost_health` / `ctx.lost_sanity`
+    (с учётом реакций и ограничения текущим запасом), поэтому условие
+    `{"type": "ctx_at_least", "field": "lost_sanity", "amount": 1}`
+    отбирает именно тех, кто рассудок потерял.
+    """
+
+    type: Literal["ctx_at_least"] = "ctx_at_least"
+    field: str
+    amount: int
+
+
 class OmenSymbolMatchesCondition(ConditionBase):
     """Знак равен текущему знамению (type=omen_symbol_matches).
 
@@ -417,6 +433,7 @@ CONDITION_MODELS = (
     RoundAtLeastCondition,
     CtxSetCondition,
     CtxEqualsCondition,
+    CtxAtLeastCondition,
     OmenSymbolMatchesCondition,
     ConditionsAtLeastCondition,
     MysteryAtLeastCondition,
@@ -620,6 +637,39 @@ class DiscardItemStep(TargetedStep):
     card_id: Ref | None = None
     card_external_id: int | None = None
     subtype: TraitTag | None = None
+
+
+class DiscardItemsStep(TargetedStep):
+    """Сбросить несколько предметов (op=discard_items).
+
+    «Сбросьте сколько угодно своих вещей»: `select: true` — игрок сам
+    выбирает ЛЮБОЕ число подходящих предметов (можно ни одного) через
+    `pending kind="items"` (ответ `/reaction` с
+    `choice={"card_ids": [...]}`); остаток цепочки шагов выполняется
+    после ответа.
+
+    `item_type` — вид предмета (`asset`/`spell`/…); без него ищем по всем
+    картам-предметам инвентаря (активы, уникальные активы, заклинания,
+    артефакты) — так «вещи» (`subtype="Вещь"`) находятся и среди активов,
+    и среди артефактов. `subtype` — фильтр по признаку (категория/подтип).
+
+    Без `select` сбрасываются карты из `card_ids` (список id или ссылка
+    на список выбора, например `"$choice.card_ids"`).
+    """
+
+    op: Literal["discard_items"] = "discard_items"
+    item_type: ItemType | None = None
+    subtype: TraitTag | None = None
+    card_ids: list[Ref] | Ref | None = None
+    select: bool = False
+    prompt: str = ""
+
+    @model_validator(mode="after")
+    def _check_mode(self) -> "DiscardItemsStep":
+        """Нужен либо `select=true`, либо список карт `card_ids`."""
+        if not self.select and self.card_ids is None:
+            raise ValueError("discard_items: нужен select=true или card_ids")
+        return self
 
 
 class GainConditionStep(TargetedStep):
@@ -1835,6 +1885,11 @@ class CountStep(StepBase):
           без `card_id` — сумма по всем активным картам Мифа);
         * `conditions` — состояния сыщика (`subtype` — фильтр категории,
           напр. «Травма»; цель — `target`);
+        * `items` — карты-предметы инвентаря сыщика (`item_type` — вид
+          предмета; без него — все карты-предметы: активы, уникальные
+          активы, заклинания, артефакты; `subtype` — фильтр признака,
+          напр. «Вещь»/«Оружие»; цель — `target`). Нужно для «потеряйте
+          1 здоровье за каждую оставшуюся вещь» (3016);
         * `tickets` — билеты сыщика (`transport`, цель — `target`);
         * `clues_inventory` — улики в инвентаре сыщика (`target`);
         * `destroyed_cities` — разрушенные города;
@@ -1850,7 +1905,7 @@ class CountStep(StepBase):
     what: Literal[
         "gates", "monsters", "clues", "rumors", "processes", "ongoing",
         "investigators", "defeated", "delayed", "elder_tokens",
-        "card_tokens", "conditions", "tickets", "clues_inventory",
+        "card_tokens", "conditions", "items", "tickets", "clues_inventory",
         "destroyed_cities", "adventures",
     ]
     location: str | None = None
@@ -1859,6 +1914,8 @@ class CountStep(StepBase):
     card_id: Ref | None = None
     name: str = ""
     subtype: str | None = None
+    # what="items": вид предмета инвентаря (`None` — все карты-предметы).
+    item_type: ItemType | None = None
     place: Literal[
         "omen", "doom", "location", "investigator", "ongoing",
     ] | None = None
@@ -1967,6 +2024,7 @@ STEP_MODELS = (
     LoseImprovementStep,
     GainItemStep,
     DiscardItemStep,
+    DiscardItemsStep,
     GainConditionStep,
     DiscardConditionStep,
     MoveStep,

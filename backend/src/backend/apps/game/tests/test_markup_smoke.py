@@ -463,6 +463,10 @@ class MarkupSmokeTests(TestCase):
                 reactions.resolve(
                     self.game, pending.player_id, pending.id, True, rng=rng,
                     choice={"card_id": int(first)})
+            elif kind == "items":
+                reactions.resolve(
+                    self.game, pending.player_id, pending.id, True, rng=rng,
+                    choice={"card_ids": [int(first)]})
             elif kind == "monster":
                 reactions.resolve(
                     self.game, pending.player_id, pending.id, True, rng=rng,

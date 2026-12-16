@@ -778,16 +778,16 @@ class MythosTextMarkupTests(MythosTestBase):
     """Разметка текстов карт Мифа (`on_mythos`) из data/effects/core.json.
 
     Проверяются core-карты: 3001, 3002, 3004, 3005, 3008, 3009, 3010, 3012,
-    3013, 3014, 3015, 3019, 3023, 3028, 3029, 3032, 3033, 3034, 3035, 3036,
-    3037, 3038, 3039, 3041, 3043, 3049, 3051; пассивные правила активных
-    карт 3024 (`forbid_rest`) и 3040 (`forbid_close_gate`) проверяются в
-    `test_passive_rules.py`.
+    3013, 3014, 3015, 3016, 3017, 3018, 3019, 3023, 3028, 3029, 3032, 3033,
+    3034, 3035, 3036, 3037, 3038, 3039, 3041, 3043, 3049, 3051; пассивные
+    правила активных карт 3024 (`forbid_rest`) и 3040 (`forbid_close_gate`)
+    проверяются в `test_passive_rules.py`.
     В контексте текста `player_id` — ведущий сыщик.
     """
 
     EXT_IDS = (3001, 3002, 3004, 3005, 3008, 3009, 3010, 3012, 3013, 3014,
-               3015, 3019, 3023, 3028, 3029, 3032, 3033, 3034, 3035, 3036,
-               3037, 3038, 3039, 3041, 3043, 3049, 3051)
+               3015, 3016, 3017, 3018, 3019, 3023, 3028, 3029, 3032, 3033,
+               3034, 3035, 3036, 3037, 3038, 3039, 3041, 3043, 3049, 3051)
     _seq = 0
 
     def _rng(self, value: int) -> random.Random:
@@ -1251,6 +1251,122 @@ class MythosTextMarkupTests(MythosTestBase):
         inv = self._inv_of(self.player.id)
         self.assertEqual(
             [c["name"] for c in inv["inventory"]["conditions"]], ["Долг"])
+
+    # --- 3016 «Бремя алчности» / 3017 «Мир содрогается» / 3018 ---
+
+    def _item_card(self, ext_id: int, name: str, card_type: str,
+                   subtype: str = "") -> Card:
+        """Создаёт карту-предмет (актив/артефакт/заклинание) в БД."""
+        return Card.objects.create(
+            external_id=ext_id, name=name, card_type=card_type,
+            subtype=subtype, data={"meta": {}})
+
+    def _give_item(self, player_id: int, bucket: str, card: Card,
+                   subtype: str = "") -> None:
+        """Кладёт карту в инвентарь сыщика (с признаком для фильтров)."""
+        inv = self._inv_of(player_id)
+        inv["inventory"].setdefault(bucket, []).append(
+            {"card_id": card.id, "name": card.name, "side": 0,
+             "subtype": subtype})
+        self.game.save(update_fields=["state"])
+
+    def _madness_card(self) -> Card:
+        """Добавляет в колоду состояний карту-«Безумие» (для 3018)."""
+        card = Card.objects.create(
+            external_id=93901, name="Безумие", card_type="Состояние",
+            subtype="Безумие", data={"meta": {"code": "amnesia"}})
+        self.state()["condition_deck"]["cards"].append(card.id)
+        self.game.save(update_fields=["state"])
+        return card
+
+    def test_3016_discard_any_items_then_lose_health_per_remaining(self):
+        knife = self._item_card(93601, "Нож", "Актив", "Вещь — Оружие")
+        idol = self._item_card(93602, "Идол", "Артефакт",
+                               "Вещь — Волшебная")
+        ally = self._item_card(93603, "Помощник", "Актив",
+                               "Союзник — Персонаж")
+        self._give_item(self.player.id, "assets", knife, "Вещь — Оружие")
+        self._give_item(self.player.id, "artifacts", idol, "Вещь — Волшебная")
+        self._give_item(self.player.id, "assets", ally, "Союзник — Персонаж")
+        res = self._resolve(3016, "Бремя алчности")
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "items")
+        self.assertEqual(pending.player_id, self.player.id)
+        self.assertEqual(
+            sorted(pending.options), sorted([str(knife.id), str(idol.id)]))
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            choice={"card_ids": [knife.id]})
+        inv = self._inv_of(self.player.id)
+        # Осталась одна вещь (идол); союзник — не «вещь».
+        self.assertEqual(inv["health"], 4)
+        self.assertEqual(
+            [a["card_id"] for a in inv["inventory"]["assets"]], [ally.id])
+        self.assertEqual(
+            [a["card_id"] for a in inv["inventory"]["artifacts"]], [idol.id])
+
+    def test_3017_expedition_and_neighbor_lose_health_and_delayed(self):
+        inside = self._add_investigator("london")
+        far = self._add_investigator("space-2")
+        self.state()["expedition"] = {"location_id": "london"}
+        self.state()["world"]["london"]["name"] = "Лондон"
+        london_card = Card.objects.create(
+            external_id=93701, name="Лондон #1",
+            card_type="Экспедиционный контакт",
+            data={"sides": [{"side": 0, "title": "Лондон"}]})
+        paris_card = Card.objects.create(
+            external_id=93702, name="Париж #1",
+            card_type="Экспедиционный контакт",
+            data={"sides": [{"side": 0, "title": "Париж"}]})
+        self.state()["encounter_decks"] = {"expedition": {
+            "cards": [london_card.id, paris_card.id], "discard": []}}
+        self.game.save(update_fields=["state"])
+        res = self._resolve(3017, "Мир содрогается")
+        self.assertEqual(res.effect_errors, [])
+        # Ведущий (arkham — соседняя с london) и сыщик в самой локации
+        # экспедиции теряют 2 здоровья и задержаны; дальний — нет.
+        for pid in (self.player.id, inside.id):
+            inv = self._inv_of(pid)
+            self.assertEqual(inv["health"], 3, pid)
+            self.assertTrue(inv["delayed"], pid)
+        far_inv = self._inv_of(far.id)
+        self.assertEqual(far_inv["health"], 5)
+        self.assertFalse(far_inv["delayed"])
+        deck = self.state()["encounter_decks"]["expedition"]
+        self.assertEqual(deck["cards"], [paris_card.id])
+
+    def test_3018_discard_spells_then_lose_sanity_and_madness(self):
+        self._madness_card()
+        eye = self._item_card(93801, "Око", "Заклинание", "Ореол")
+        sigil = self._item_card(93802, "Печать", "Заклинание", "Ритуал")
+        self._give_item(self.player.id, "spells", eye, "Ореол")
+        self._give_item(self.player.id, "spells", sigil, "Ритуал")
+        res = self._resolve(3018, "Предательская магия")
+        self.assertEqual(res.effect_errors, [])
+        pending = reactions.get_pending(self.game)
+        self.assertEqual(pending.kind, "items")
+        self.assertEqual(
+            sorted(pending.options), sorted([str(eye.id), str(sigil.id)]))
+        reactions.resolve(
+            self.game, pending.player_id, pending.id, apply=True,
+            choice={"card_ids": [sigil.id]})
+        inv = self._inv_of(self.player.id)
+        # Сброшено одно заклинание → осталось одно → 1 рассудок и безумие.
+        self.assertEqual(inv["sanity"], 4)
+        self.assertEqual(
+            [c["name"] for c in inv["inventory"]["conditions"]], ["Безумие"])
+        self.assertEqual(
+            [s["card_id"] for s in inv["inventory"]["spells"]], [eye.id])
+
+    def test_3018_without_spells_nothing_happens(self):
+        self._madness_card()
+        res = self._resolve(3018, "Предательская магия")
+        self.assertEqual(res.effect_errors, [])
+        self.assertIsNone(reactions.get_pending(self.game))
+        inv = self._inv_of(self.player.id)
+        self.assertEqual(inv["sanity"], 5)
+        self.assertEqual(inv["inventory"]["conditions"], [])
 
     # --- 3028 «Призыв Старцев» ---
 

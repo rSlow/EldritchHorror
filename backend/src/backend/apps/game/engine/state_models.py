@@ -282,6 +282,13 @@ ITEM_BUCKETS: dict[str, str] = {
 }
 # Корзины карт инвентаря (в порядке `ITEM_BUCKETS`) — для обхода/передачи.
 INVENTORY_BUCKETS: tuple[str, ...] = tuple(ITEM_BUCKETS.values())
+# Корзины карт-предметов (без состояний) — для фильтров «вещи»/«заклинания»
+# в разметке, когда вид предмета не задан явно (`op=discard_items`,
+# `op=count what="items"`: «сбросьте сколько угодно своих вещей» — «Вещь»
+# встречается и у активов, и у артефактов).
+ITEM_CARD_BUCKETS: tuple[str, ...] = tuple(
+    ITEM_BUCKETS[key] for key in ("asset", "unique", "spell", "artifact")
+)
 # Все корзины инвентаря, обнуляемые при сбросе имущества сыщика
 # (карты + жетоны: билеты, улики, собранность, ресурсы).
 INVENTORY_ALL_BUCKETS: tuple[str, ...] = INVENTORY_BUCKETS + (
@@ -1036,6 +1043,13 @@ class PendingChoice(BaseModel):
       строками), `choices` (`PendingOption` с названием/ценой), `steps`
       (что применить с `$choice.card_id`), `prompt`. Ответ — `/reaction`
       с `choice={"card_id": N}`.
+    - `kind="items"` — множественный выбор предметов инвентаря
+      («сбросьте сколько угодно своих вещей», `op=discard_items` с
+      `select=true`): `options` (id карт строками), `choices`
+      (`PendingOption` с названием/признаком), `steps` (что применить с
+      `$choice.card_ids` — списком выбранных id карт), `prompt`. Пустой
+      список допустим («может сбросить сколько угодно»). Ответ —
+      `/reaction` с `choice={"card_ids": [...]}`.
     - `kind="choose_effect"` — выбор ветки эффектов («Разыграйте 1 эффект
       на свой выбор», `op=choose_effect`): `options` (индексы вариантов
       строками), `choices` (`PendingOption` с подписью), `variants`
@@ -1068,7 +1082,7 @@ class PendingChoice(BaseModel):
     kind: Literal[
         "reaction", "optional", "grant", "combat", "location", "skill",
         "player", "monster", "confirm", "gate_token", "gate_tokens", "item",
-        "choose_effect", "gate", "condition", "check_reroll",
+        "items", "choose_effect", "gate", "condition", "check_reroll",
     ] = "reaction"
     player_id: int
     card_id: int | None = None

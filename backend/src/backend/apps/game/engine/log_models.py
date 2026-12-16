@@ -269,6 +269,22 @@ class DiscardItemLog(LogEntryBase):
     player_id: int
 
 
+class DiscardItemsLog(LogEntryBase):
+    """op=discard_items: сброс нескольких карт-предметов.
+
+    `card_ids` — какие карты реально сброшены (после ответа игрока —
+    выбранные им). `pending=true` — игроку задан множественный выбор
+    (`pending kind="items"`), `options` — id карт-кандидатов.
+    """
+
+    op: Literal["discard_items"] = "discard_items"
+    player_id: int
+    card_ids: list[int] = Field(default_factory=list)
+    pending: bool = False
+    pending_id: str | None = None
+    options: list[int] = Field(default_factory=list)
+
+
 class GainConditionLog(LogEntryBase):
     """op=gain_condition: получение состояния (replaced — заменённое).
 
@@ -1099,6 +1115,7 @@ LOG_MODELS = (
     LoseImprovementLog,
     GainItemLog,
     DiscardItemLog,
+    DiscardItemsLog,
     GainConditionLog,
     DiscardConditionLog,
     MoveLog,

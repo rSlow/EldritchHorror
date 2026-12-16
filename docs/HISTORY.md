@@ -2354,3 +2354,58 @@ each_location monster ×3, условия ×8, discard_condition select ×3);
 `mark_effects --validate`: 195 карт, 0 ошибок; `manage.py check` чистый;
 разметка применена к БД.
 
+### Сессия 16.12.2026 (продолжение-24) — Мультивыбор предметов (pending kind="items") + 3016/3017/3018
+
+**Задача:** закрыть механики, блокировавшие 3016/3018 и 3017: множественный
+выбор предметов (`pending kind="items"`), подсчёт предметов инвентаря,
+«потерял рассудок из-за этого эффекта» → безумие, условия «в локации
+экспедиции / соседней с ней».
+
+**Новые механики:**
+
+- `op=discard_items` (`DiscardItemsStep`, `DiscardItemsLog`, OPS + `_HANDLERS`):
+  `select=true` — игрок выбирает ЛЮБОЕ число подходящих карт инвентаря
+  (можно ни одного): `pending kind="items"` (`reactions.build_items_pending`,
+  `_resolve_items`, ответ `/reaction` с `choice={"card_ids": [...]}`),
+  отложенный шаг — `discard_items` с `card_ids="$choice.card_ids"`.
+  Без `select` — сбрасываются карты из `card_ids` (список id или ссылка на
+  список). Фильтры: `item_type?` (вид предмета), `subtype?` (признак,
+  напр. «Вещь»); без `item_type` поиск по всем картам-предметам инвентаря —
+  `state_models.ITEM_CARD_BUCKETS` (активы, уникальные активы, заклинания,
+  артефакты). Сброшенные карты возвращаются `return_card_to_deck`.
+- `PendingChoice.kind` расширен `"items"` (+ докстринг); `kind="items"`
+  добавлен в `CONTINUATION_KINDS` — остаток цепочки выполняется после ответа
+  игрока; в `services.resolve_reaction`/`test_markup_smoke` — подписи и
+  авто-ответ (`choice={"card_ids": [первый]}`).
+- `count what="items"` + поле `count.item_type` (`CountStep`): считаются
+  карты-предметы инвентаря сыщика (фильтры `item_type`/`subtype`).
+- `lose` копит ФАКТИЧЕСКИ потерянные здоровье/рассудок в контексте
+  (`ctx.lost_health`/`ctx.lost_sanity`; реакции/недостаток запаса
+  учитываются) + новое условие `ctx_at_least` (`field`, `amount`,
+  `CtxAtLeastCondition` + ветка в `evaluate_condition`).
+- `in_location`/`in_neighbor_location` понимают «специальные» жетоны
+  (`expedition`, `ruins`, `gate`): локация резолвится `_board_location`.
+- `bind_continuation` (в `_stop_for_pending` вместо `bind_ctx`):
+  неразрешившиеся ссылки `$ctx.*` в остатке цепочки остаются строками —
+  иначе `lose: {"health": "$ctx.remaining"}` после `count` превращался в
+  None ещё до ответа игрока.
+
+**Разметка (`core.json` — 133 карты, по core-Мифу 32/51):**
+
+- 3016 «Бремя алчности» — `for_each_investigator`: `discard_items`
+  `subtype="Вещь"` `select` → `count what="items" subtype="Вещь"` →
+  `lose health="$ctx.remaining"`.
+- 3017 «Мир содрогается» — `for_each_investigator` → `if any(in_location
+  expedition, in_neighbor_location expedition)` → `lose health=2` +
+  `delay`; затем `remove_encounter_cards` (колода `expedition`, `shuffle`).
+- 3018 «Предательская магия» — `for_each_investigator`: `discard_items`
+  `item_type="spell"` `select` → `count what="items" item_type="spell"` →
+  `lose sanity="$ctx.remaining"` → `if ctx_at_least(lost_sanity, 1)` →
+  `gain_condition subtype="Безумие"`.
+
+**Тесты (+14, всего 1074 OK):** `test_effects.py` — `DiscardItemsTests`
+(10: pending/сброс выбранного, пустой выбор, отказ при чужом id, нет
+подходящих, цепочка `count` → `lose`, `count items` по `item_type`,
+`ctx_at_least` ×3, спец-локация `expedition` в условиях); `test_mythos.py`
+(+4: 3016, 3017, 3018 ×2, EXT_IDS дополнены). `mark_effects --validate`:
+198 карт, 0 ошибок; `manage.py check` чистый; разметка применена к БД.

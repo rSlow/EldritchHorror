@@ -40,6 +40,7 @@ from apps.game.engine.state_models import (
     INVENTORY_ALL_BUCKETS,
     INVENTORY_BUCKETS,
     ITEM_BUCKETS,
+    ITEM_CARD_BUCKETS,
     Choice,
     ClueOnBoard,
     GameState,
@@ -72,6 +73,7 @@ OPS = (
     "lose_improvement",
     "gain_item",
     "discard_item",
+    "discard_items",
     "gain_condition",
     "discard_condition",
     "move",
@@ -607,6 +609,29 @@ def bind_ctx(value: Any, ctx: EffectContext) -> Any:
     return value
 
 
+def bind_continuation(value: Any, ctx: EffectContext) -> Any:
+    """Привязка ссылок `$ctx.*` для остатка цепочки отложенных шагов.
+
+    Как `bind_ctx`, но НЕразрешившиеся ссылки `$ctx.*` остаются строками:
+    их заполнят шаги цепочки, которые выполнятся уже после ответа игрока
+    (например, `count` кладёт `ctx.remaining`, а отложенный шаг теряет
+    здоровье `"$ctx.remaining"` — 3016 «Бремя алчности»).
+    """
+    if isinstance(value, str):
+        if value.startswith("$ctx."):
+            resolved = _resolve(value, ctx)
+            return value if resolved is None else resolved
+        return value
+    if isinstance(value, list):
+        return [bind_continuation(item, ctx) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: bind_continuation(item, ctx)
+            for key, item in value.items()
+        }
+    return value
+
+
 def bind_deferred(
     value: Any, ctx: EffectContext, *, keep: tuple[str, ...] = ()
 ) -> Any:
@@ -784,7 +809,7 @@ def apply_steps(
 
 # Виды выборов-значений, после ответа на которые выполняются отложенные
 # шаги: к ним можно дописать остаток цепочки (`_stop_for_pending`).
-CONTINUATION_KINDS = ("item",)
+CONTINUATION_KINDS = ("item", "items")
 # Виды выборов, ПРИОСТАНАВЛИВАЮЩИХ цепочку шагов: ответ игрока определит
 # итог (например, проверка с выбором переброса кубиков). Остаток цепочки
 # откладывается всегда (даже если он пуст — цепочка всё равно встаёт).
@@ -803,10 +828,11 @@ def _stop_for_pending(
 ) -> bool:
     """Останавливает цепочку и откладывает оставшиеся шаги до ответа.
 
-    - `kind="item"` (`CONTINUATION_KINDS`): `gain_item` из резерва ставит
-      выбор карты — шаги цепочки ПОСЛЕ него выполняются с выбранной
-      картой (дописываем `rest` в `pending.steps`; ссылки `$ctx.*`
-      привязываются, `$choice.*` разрешит ответ).
+    - `kind="item"` / `kind="items"` (`CONTINUATION_KINDS`): `gain_item` из
+      резерва / `discard_items` с `select=true` ставят выбор карты(карт) —
+      шаги цепочки ПОСЛЕ него выполняются с выбранным значением
+      (дописываем `rest` в `pending.steps`; ссылки `$ctx.*` привязываются
+      через `bind_continuation`, `$choice.*` разрешит ответ).
     - `kind="check_reroll"` (`PAUSING_KINDS`): проверка приостановлена
       ради выбора переброса — цепочка встаёт всегда; `rest` тоже
       дописывается в `pending.steps` и выполнится после завершения
@@ -829,7 +855,7 @@ def _stop_for_pending(
     if not targets:
         return False
     bound = [
-        bind_ctx(
+        bind_continuation(
             step.model_dump() if hasattr(step, "model_dump") else step, ctx)
         for step in rest
     ]
@@ -891,24 +917,38 @@ def _op_lose(game, step: effect_models.LoseStep, ctx: EffectContext):
 
     Страж вызывается отдельно для здоровья (health_lost) и рассудка
     (sanity_lost): это разные события.
+
+    ФАКТИЧЕСКИ потерянные здоровье и рассудок накапливаются в контексте
+    (`ctx.lost_health` / `ctx.lost_sanity`): отложенная реакцией потеря
+    сюда не входит, потеря сверх текущего запаса считается по факту.
+    Нужно для условий вида «сыщик потерял рассудок из-за этого эффекта»
+    (`ctx_at_least`, 3018 «Предательская магия»).
     """
     pid = _target_player_id(step, ctx)
     inv = _inv(game, pid)
     guard = ctx.loss_guard
     deferred: list[str] = []
+    lost_health = 0
+    lost_sanity = 0
 
     if step.health is not None:
         amount = _amount(step.health, ctx)
         if amount > 0 and guard is not None and guard("health_lost", amount, pid):
             deferred.append("health")
         else:
+            before = inv.health
             inv.health = max(0, inv.health - amount)
+            lost_health = before - inv.health
     if step.sanity is not None:
         amount = _amount(step.sanity, ctx)
         if amount > 0 and guard is not None and guard("sanity_lost", amount, pid):
             deferred.append("sanity")
         else:
+            before = inv.sanity
             inv.sanity = max(0, inv.sanity - amount)
+            lost_sanity = before - inv.sanity
+    ctx.lost_health = int(getattr(ctx, "lost_health", 0) or 0) + lost_health
+    ctx.lost_sanity = int(getattr(ctx, "lost_sanity", 0) or 0) + lost_sanity
 
     defeated = inv.health <= 0 or inv.sanity <= 0
     if defeated:
@@ -1682,6 +1722,132 @@ def _item_bucket(item_type: str) -> str:
     if bucket is None:
         raise EffectError(f"Неизвестный тип предмета: {item_type}")
     return bucket
+
+
+def _item_buckets_for(item_type: str | None) -> tuple[str, ...]:
+    """Корзины для поиска предметов: вид задан — одна, иначе все карты-предметы.
+
+    Без `item_type` ищем по активам, уникальным активам, заклинаниям и
+    артефактам (`state_models.ITEM_CARD_BUCKETS`) — так «вещи» находятся и
+    среди активов, и среди артефактов.
+    """
+    if item_type:
+        return (_item_bucket(item_type),)
+    return ITEM_CARD_BUCKETS
+
+
+ITEMS_PROMPT = "Выберите предметы (можно ни одного)"
+
+
+def _op_discard_items(game, step: effect_models.DiscardItemsStep, ctx: EffectContext):
+    """Сбросить несколько предметов (op=discard_items).
+
+    `select=true` — множественный выбор игрока (`pending kind="items"`,
+    ответ `choice={"card_ids": [...]}`, пустой список допустим): в очередь
+    встаёт выбор подходящих предметов инвентаря, а отложенным шагом —
+    сам сброс выбранных карт (`card_ids="$choice.card_ids"`). Остаток
+    цепочки эффекта выполняется после ответа (`CONTINUATION_KINDS`).
+
+    Без `select` сбрасываются карты из `card_ids` (список id или ссылка
+    на список выбора). Сброшенные карты возвращаются в колоду по правилам
+    сброса (`return_card_to_deck`).
+    """
+    pid = _target_player_id(step, ctx)
+    inv = _inv(game, pid)
+    buckets = _item_buckets_for(step.item_type)
+
+    if step.select and step.card_ids is None:
+        from apps.game.engine import reactions
+
+        candidates = [
+            item
+            for bucket in buckets
+            for item in getattr(inv.inventory, bucket)
+            if _item_matches(item, step.subtype)
+        ]
+        if not candidates:
+            return log_models.DiscardItemsLog(player_id=pid)
+        choices = [
+            PendingOption(
+                id=str(item.card_id),
+                owner_id=pid,
+                kind="item",
+                label=item.name,
+                description=item.subtype or "",
+                data={
+                    "card_id": item.card_id,
+                    "name": item.name,
+                    "subtype": item.subtype or "",
+                },
+            )
+            for item in candidates
+        ]
+        continuation: dict[str, Any] = {
+            "op": "discard_items",
+            "target": "self",
+            "card_ids": "$choice.card_ids",
+        }
+        if step.item_type:
+            continuation["item_type"] = step.item_type
+        pending = reactions.build_items_pending(
+            game,
+            player_id=pid,
+            choices=choices,
+            steps=[continuation],
+            prompt=step.prompt or ITEMS_PROMPT,
+            location=ctx.location or None,
+            **_deferred_ids(ctx),
+        )
+        return log_models.DiscardItemsLog(
+            player_id=pid,
+            pending=True,
+            pending_id=pending.id,
+            options=[item.card_id for item in candidates],
+        )
+
+    card_ids = _card_id_list(step.card_ids, ctx)
+    removed: list[int] = []
+    for card_id in card_ids:
+        for bucket in buckets:
+            lst = getattr(inv.inventory, bucket)
+            found = next(
+                (x for x in lst
+                 if int(x.card_id) == card_id
+                 and _item_matches(x, step.subtype)),
+                None,
+            )
+            if found is not None:
+                lst.remove(found)
+                removed.append(int(found.card_id))
+                break
+    _save_inv(game, pid, inv)
+    if removed:
+        from apps.game.engine.state import return_card_to_deck
+
+        for card_id in removed:
+            card = Card.objects.filter(id=card_id).first()
+            if card is not None:
+                return_card_to_deck(game, card, rng=ctx.rng)
+    return log_models.DiscardItemsLog(player_id=pid, card_ids=removed)
+
+
+def _card_id_list(value: Any, ctx: EffectContext) -> list[int]:
+    """Список id карт из значения разметки (ссылка на список/одиночный id).
+
+    `"$choice.card_ids"` (список выбора игрока), список id или один id.
+    Нечисловые элементы и нерезолвящиеся ссылки отбрасываются.
+    """
+    resolved = _resolve(value, ctx)
+    if resolved is None:
+        return []
+    items = list(resolved) if isinstance(resolved, (list, tuple)) else [resolved]
+    out: list[int] = []
+    for item in items:
+        try:
+            out.append(int(item))
+        except (TypeError, ValueError):
+            continue
+    return out
 
 
 def _op_gain_condition(game, step: effect_models.GainConditionStep, ctx: EffectContext):
@@ -4080,6 +4246,17 @@ def _op_count(
         count = sum(
             1 for c in inv.inventory.conditions
             if _item_matches(c, step.subtype))
+    elif what == "items":
+        # Карты-предметы инвентаря (вещи/заклинания и т.п.): «потеряйте 1
+        # здоровье за каждую оставшуюся у него вещь» (3016).
+        pid = _target_player_id(step, ctx)
+        inv = _inv(game, pid)
+        count = sum(
+            1
+            for bucket in _item_buckets_for(step.item_type)
+            for item in getattr(inv.inventory, bucket)
+            if _item_matches(item, step.subtype)
+        )
     elif what == "tickets":
         pid = _target_player_id(step, ctx)
         inv = _inv(game, pid)
@@ -4761,6 +4938,7 @@ _HANDLERS = {
     "lose_improvement": _op_lose_improvement,
     "gain_item": _op_gain_item,
     "discard_item": _op_discard_item,
+    "discard_items": _op_discard_items,
     "gain_condition": _op_gain_condition,
     "discard_condition": _op_discard_condition,
     "move": _op_move,
@@ -4900,6 +5078,16 @@ def evaluate_condition(
         if isinstance(expected, str) and expected.startswith("$"):
             expected = _resolve(expected, ctx)
         return value == expected or str(value) == str(expected)
+    if ctype == "ctx_at_least":
+        # Не требует сыщика: числовое поле контекста не меньше N. Так
+        # проверяется «потерял рассудок из-за этого эффекта» (3018):
+        # шаг `lose` кладёт фактическую потерю в `ctx.lost_sanity`.
+        value = _resolve(f"$ctx.{condition.field}", ctx)
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            number = 0
+        return number >= condition.amount
     if ctype == "ancient_awakened":
         # Не требует сыщика: пробуждение Древнего (doom дошёл до нуля).
         return bool(_state(game).ancient_awakened)
@@ -5086,16 +5274,16 @@ def evaluate_condition(
     if ctype == "clues_at_least":
         return inv.inventory.clue_count() >= condition.amount
     if ctype == "in_location":
-        loc = resolve_location_id(
-            _state(game).world, _resolve(condition.location, ctx)
-        )
-        return inv.location_id == loc
+        # Локация понимает и «специальные» жетоны (`expedition`/`ruins`/
+        # `gate`): «сыщик в локации текущей экспедиции» (3017). Нет жетона
+        # на поле — локация пустая, условие ложно.
+        state_cond = _state(game)
+        loc = _board_location(state_cond, _resolve(condition.location, ctx))
+        return bool(loc) and inv.location_id == loc
     if ctype == "in_neighbor_location":
         from apps.game.engine import paths, portals
         state_cond = _state(game)
-        loc = resolve_location_id(
-            state_cond.world, _resolve(condition.location, ctx)
-        )
+        loc = _board_location(state_cond, _resolve(condition.location, ctx))
         return bool(loc) and (
             paths.are_neighbors(inv.location_id, loc)
             or portals.path_type(

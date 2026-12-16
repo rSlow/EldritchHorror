@@ -313,6 +313,7 @@
 | `choose_effect` | Выбор одного эффекта из вариантов (`op=choose_effect`) | `choice={"variant": N}` |
 | `gate` | Выбор открытых врат на поле (`op=choose_gate`) | `choice={"location": "<id>"}` |
 | `item`     | Выбор карты из резерва (`gain_item` с `from_reserve`, несколько подходящих) | `choice={"card_id": N}` |
+| `items`    | Множественный выбор предметов инвентаря (`discard_items` с `select=true`: «сбросьте сколько угодно своих вещей») | `choice={"card_ids": [...]}` (пустой список допустим) |
 
 Поля модели:
 - `id`, `kind`, `player_id` — обязательные;
@@ -617,7 +618,7 @@ class EffectContext(BaseModel):
 | op                | Параметры                                   | Что делает                          |
 |-------------------|---------------------------------------------|-------------------------------------|
 | `restore`         | `target`, `health?`, `sanity?`              | Восстановить здоровье/рассудок (до max) |
-| `lose`            | `target`, `health?`, `sanity?`              | Потерять здоровье/рассудок          |
+| `lose`            | `target`, `health?`, `sanity?`              | Потерять здоровье/рассудок. ФАКТИЧЕСКИ потерянное (с учётом реакций и запаса) копится в `ctx.lost_health` / `ctx.lost_sanity` (условие `ctx_at_least`, 3018) |
 | `exchange_health_sanity` | `target`, `source?` (health/sanity), `amount?` | Потратить здоровье/рассудок, восстановив столько же другого (Лили); направление/число — из `choice` (`source`/`amount`), если не заданы полями; нехватка — `skipped` |
 | `gain`            | `target`, `clues?`, `focus?`, `resources?`  | Получить улики/собранность/ресурсы  |
 | `spend`           | `target`, `clues?`, `focus?`, `resources?`  | Потратить (ошибка, если не хватает) |
@@ -627,6 +628,7 @@ class EffectContext(BaseModel):
 | `lose_improvement` | `target`, `skill?`                         | Сбросить 1 жетон улучшения (1218): без `skill` — выбор навыка среди имеющих жетон улучшения (`pending kind="skill"`, `skill_action="lose"`); смягчённо: «+2» → «+1», «+1» → жетон сброшен |
 | `gain_item`       | `target`, `item_type`, `card_id?`/`card_external_id?`, `name?`, `subtype?`, `spell_kind?`, `max_cost?`, `from_reserve?`, `from_discard?` | Получить предмет: по карте (забирается из колоды/сброса/резерва), либо без id — из колоды/резерва по имени или фильтру; `from_reserve`/`from_discard` ОГРАНИЧИВАЮТ источники (только резерв и/или только сброс); `card_id`-ссылка `$choice.x` без выбора — fallback-поиск по фильтру. `from_reserve` с несколькими подходящими картами — `pending kind="item"` (выбор игрока) |
 | `discard_item`    | `target`, `item_type`, `card_id?`/`card_external_id?`, `subtype?` | Сбросить предмет (`card_id` может быть ссылкой `$choice.x`; без id — последний подходящий) — в сброс/колоду по правилам |
+| `discard_items`   | `target`, `item_type?`, `subtype?`, `select?`, `card_ids?`, `prompt?` | Сбросить НЕСКОЛЬКО предметов: `select: true` — игрок выбирает любое число подходящих карт инвентаря (можно ни одного; `pending kind="items"`, ответ `choice={"card_ids": [...]}`), остаток цепочки выполняется после ответа (3016/3018); без `select` — сбрасываются карты из `card_ids` (список id или `"$choice.card_ids"`). Без `item_type` ищем по всем картам-предметам (активы, уникальные активы, заклинания, артефакты) — так «вещи» (`subtype="Вещь"`) находятся и среди активов, и среди артефактов |
 | `gain_condition`  | `target`, `code?`, `subtype?`               | Получить состояние (из колоды по коду/категории или случайное) |
 | `discard_condition` | `target`, `name?`, `subtype?`, `select?`   | Сбросить состояние по имени или категории; `select: true` (без `name`/`subtype`) — игрок сам выбирает своё состояние (`pending kind="condition"`, ответ `choice={"condition": "<имя>"}`; 3013) |
 | `discard_defeated` | `remove?`                                  | Сбросить всё имущество побеждённых сыщиков (активы/уникальные/заклинания/артефакты/состояния — в колоды/сброс по правилам; билеты/улики/собранность/ресурсы — в коробку/банк); `remove: true` — убрать и самих побеждённых сыщиков из `state.investigators` («фишки и листы в коробку») |
@@ -669,7 +671,7 @@ class EffectContext(BaseModel):
 | `check`           | `skill`, `modifier?`, `rerolls?`, `then`, `else?` | Проверка навыка; ветвление по успеху |
 | `check_by_successes` | `skill`, `modifier?`, `branches`, `use_ctx_successes?` | Ветвление по числу успехов (0 / 1–2 / 3+); `use_ctx_successes` — взять успехи из `ctx.successes` (оборот по успехам лица) |
 | `if`              | `condition`, `then`, `else?`                | Условное ветвление (без броска)     |
-| `count`           | `what` (`gates`/`monsters`/`clues`/`rumors`/`processes`/`ongoing`/`investigators`/`defeated`/`delayed`/`elder_tokens`/`card_tokens`/`conditions`/`tickets`/`clues_inventory`/`destroyed_cities`/`adventures`), `location?`, `symbol?`, `kind?`, `card_id?`/`name?`, `subtype?`, `place?`, `division?`/`doom_value?`, `target?`, `store_as?` | Посчитать объекты и положить число в контекст: `ctx.<store_as>` (по умолчанию `ctx.count`). Дальше число подставляется ссылкой (`lose: {"sanity": "$ctx.count"}`); `location` понимает спец-значения (`expedition`, `ruins`, `gate`, `gate:<знак>`), `symbol` для врат — `"omen"` (текущий знак жетона знамений) или конкретный знак (`красный`/`red`) |
+| `count`           | `what` (`gates`/`monsters`/`clues`/`rumors`/`processes`/`ongoing`/`investigators`/`defeated`/`delayed`/`elder_tokens`/`card_tokens`/`conditions`/`items`/`tickets`/`clues_inventory`/`destroyed_cities`/`adventures`), `location?`, `symbol?`, `kind?`, `card_id?`/`name?`, `subtype?`, `item_type?`, `place?`, `division?`/`doom_value?`, `target?`, `store_as?` | Посчитать объекты и положить число в контекст: `ctx.<store_as>` (по умолчанию `ctx.count`). Дальше число подставляется ссылкой (`lose: {"sanity": "$ctx.count"}`); `location` понимает спец-значения (`expedition`, `ruins`, `gate`, `gate:<знак>`), `symbol` для врат — `"omen"` (текущий знак жетона знамений) или конкретный знак (`красный`/`red`). `what="items"` — карты-предметы инвентаря сыщика (`item_type?` — вид; `subtype?` — признак, напр. «Вещь»: «потеряйте 1 здоровье за каждую оставшуюся вещь», 3016) |
 
 `then`/`else`/`branches[*].steps` — вложенные списки шагов.
 
@@ -1066,8 +1068,8 @@ pre-flight опции (`engine/options.py`, `pending kind="confirm"`,
 {"type": "conditions_at_least", "amount": 1, "subtype": "Безумие"}  // состояния сыщика (subtype? — категория)
 {"type": "skill_at_least", "skill": "Общение", "amount": 3}
 {"type": "location_type", "value": "wild"}   // city | wild | sea
-{"type": "in_location", "location": "Аркхэм"}
-{"type": "in_neighbor_location", "location": "Аркхэм"}  // в СОСЕДНЕЙ локации
+{"type": "in_location", "location": "Аркхэм"}   // понимает спец-жетоны: expedition/ruins/gate
+{"type": "in_neighbor_location", "location": "Аркхэм"}  // в СОСЕДНЕЙ локации (спец-жетоны тоже; 3017)
 {"type": "health_below", "amount": 3}
 {"type": "sanity_below", "amount": 3}
 {"type": "location_has_gate", "location?": "Аркхэм"}   // врата в локации
@@ -1092,6 +1094,7 @@ pre-flight опции (`engine/options.py`, `pending kind="confirm"`,
 {"type": "personal_story_resolved", "outcome": "reward"}    // личная история разрешена
 {"type": "ctx_set", "field": "victim"}  // в контексте есть непустое поле
 {"type": "ctx_equals", "field": "zone", "value": "Море"}  // поле == значение (value может быть ссылкой: "$choice.symbol")
+{"type": "ctx_at_least", "field": "lost_sanity", "amount": 1}  // числовое поле контекста ≥ N (3018: «потерял рассудок из-за этого эффекта»)
 {"type": "omen_symbol_matches", "symbol": "$choice.symbol"}  // знак == текущее знамение (из состояния; 3033)
 {"type": "encounter_deck_empty", "deck": "expedition"}       // колода контактов пуста (нет карт и сброса; 3043)
 {"type": "all", "of": [ ... ]}   // И

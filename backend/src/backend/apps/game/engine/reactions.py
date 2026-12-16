@@ -433,6 +433,44 @@ def build_item_pending(
     return pending
 
 
+def build_items_pending(
+    game: Game,
+    *,
+    player_id: int,
+    choices: list[PendingOption],
+    steps: list[dict[str, Any]] | None = None,
+    prompt: str = "",
+    location: str | None = None,
+    source_card_id: int | None = None,
+    ongoing_card_id: int | None = None,
+    adventure_card_id: int | None = None,
+) -> PendingChoice:
+    """Создаёт PendingChoice (kind="items") — множественный выбор предметов.
+
+    «Сбросьте сколько угодно своих вещей»: `choices` — подходящие карты
+    инвентаря (`PendingOption`, id — id карты, label — название, data —
+    `card_id`/`name`/`subtype`); `steps` — отложенные шаги с
+    `$choice.card_ids` (список выбранных id карт). Пустой выбор допустим.
+    Ответ — `/reaction` с `choice={"card_ids": [...]}`.
+    """
+    pending = PendingChoice(
+        id=uuid.uuid4().hex,
+        kind="items",
+        player_id=player_id,
+        target_player_id=player_id,
+        options=[choice.id for choice in choices],
+        choices=list(choices),
+        steps=list(steps or []),
+        prompt=prompt,
+        location=location,
+        source_card_id=source_card_id,
+        ongoing_card_id=ongoing_card_id,
+        adventure_card_id=adventure_card_id,
+    )
+    _store_pending(game, pending)
+    return pending
+
+
 def build_choose_effect_pending(
     game: Game,
     *,
@@ -973,6 +1011,8 @@ def resolve(
         return _resolve_gate_tokens(game, pending, choice=choice, rng=rng)
     if kind == "item":
         return _resolve_item(game, pending, choice=choice, rng=rng)
+    if kind == "items":
+        return _resolve_items(game, pending, choice=choice, rng=rng)
     if kind == "grant":
         return _resolve_grant(game, pending, apply, rng=rng)
     if kind == "combat":
@@ -1325,6 +1365,48 @@ def _resolve_item(
             log = effects.apply_steps(game, pending.steps, ctx)
         except effects.EffectError as e:
             raise ReactionError(str(e))
+    return ReactionResolveResult(pending=pending, applied=True, log=log)
+
+
+def _resolve_items(
+    game: Game, pending: PendingChoice, *, rng=None, choice=None
+) -> ReactionResolveResult:
+    """Разрешает множественный выбор предметов (kind="items").
+
+    Ответ — `choice={"card_ids": [...]}` (id карт из `pending.options`;
+    пустой список допустим — «может сбросить сколько угодно»). Применяет
+    отложенные шаги с `$choice.card_ids` (список выбранных id карт):
+    обычно `discard_items` + остаток цепочки эффекта.
+    """
+    chosen = Choice.model_validate(choice or {})
+    raw = getattr(chosen, "card_ids", None)
+    if raw is None:
+        raw = getattr(chosen, "items", None)
+    if not isinstance(raw, (list, tuple)):
+        raise ReactionError("Не указан выбор предметов")
+    try:
+        card_ids = [int(x) for x in raw]
+    except (TypeError, ValueError):
+        raise ReactionError("Недопустимый выбор предметов")
+    allowed = {str(option) for option in pending.options}
+    if any(str(card_id) not in allowed for card_id in card_ids):
+        raise ReactionError("Недопустимый выбор предметов")
+    if len(set(card_ids)) != len(card_ids):
+        raise ReactionError("Недопустимый выбор предметов")
+    ctx = effects.EffectContext(
+        player_id=pending.player_id,
+        location=pending.location,
+        choice=Choice(card_ids=card_ids),
+        rng=rng,
+        source_card_id=pending.source_card_id,
+        ongoing_card_id=pending.ongoing_card_id,
+        adventure_card_id=pending.adventure_card_id,
+    )
+    clear_pending(game, pending.id)
+    try:
+        log = effects.apply_steps(game, pending.steps, ctx)
+    except effects.EffectError as e:
+        raise ReactionError(str(e))
     return ReactionResolveResult(pending=pending, applied=True, log=log)
 
 
