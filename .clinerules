@@ -27,6 +27,14 @@
 - Проект: Django + django-ninja + Channels; код `backend/src/backend/apps/game/`.
 - Тесты: `cd backend && uv run python src/backend/manage.py test apps.game`
   (плюс `manage.py check`, `manage.py mark_effects --validate`).
+- **ПОЛНЫЙ прогон тестов дольше таймаута инструмента (~50с, 1200+ тестов) —
+  ВСЕГДА запускать В ФОНЕ и читать лог** (иначе таймаут 30с и пустой вывод):
+  `cd backend && (uv run python src/backend/manage.py test apps.game --noinput > /tmp/eh_tests.log 2>&1; echo DONE >> /tmp/eh_tests.log) & sleep 3`,
+  затем `sleep 25; tail -c 1500 /tmp/eh_tests.log` (повторять, пока в хвосте нет `DONE`).
+  `--noinput` ОБЯЗАТЕЛЕН: после прерванного прогона остаётся тестовая БД, и без
+  него `manage.py test` падает с `EOFError` на запросе подтверждения её удаления.
+  Точечные прогоны (несколько тест-классов/модулей) укладываются в таймаут и
+  можно запускать обычно.
 - Все проверки навыков — только через `engine/checks.py` (`perform_check`).
 - Данные — pydantic-модели (`engine/state_models.py`), состояние в `Game.state` (JSON);
   JSON-граница: `Card.effect` и `Game.state`.

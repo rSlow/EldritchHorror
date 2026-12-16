@@ -670,6 +670,15 @@
   больше не появляются (файлы на диске остаются).
 - Тесты: cd backend && uv run python src/backend/manage.py test apps.game.
   - **Ускорено**: `manage.py test` автоматически использует
-    `config.settings.test` (быстрый MD5-хешер паролей). Прогон
-    **~3с вместо ~90с** (было: PBKDF2 на каждого `create_user` в setUp).
+    `config.settings.test` (быстрый MD5-хешер паролей). Прогон был
+    **~3с вместо ~90с** (было: PBKDF2 на каждого `create_user` в setUp);
+    сейчас полный прогон **~50с** (1244 теста) — это БОЛЬШЕ таймаута
+    инструмента (30с).
     Переопределить можно через `DJANGO_SETTINGS_MODULE`.
+  - **Полный прогон — ТОЛЬКО В ФОНЕ** (иначе таймаут и пустой вывод):
+    `cd backend && (uv run python src/backend/manage.py test apps.game
+    --noinput > /tmp/eh_tests.log 2>&1; echo DONE >> /tmp/eh_tests.log) &`,
+    затем `sleep 25; tail -c 1500 /tmp/eh_tests.log` (ждать `DONE` в хвосте).
+    `--noinput` ОБЯЗАТЕЛЕН: после прерванного прогона остаётся тестовая БД,
+    и без него `manage.py test` падает с `EOFError` на подтверждении
+    удаления БД. Точечные прогоны (модуль/класс) — обычно, они быстрые.
